@@ -261,6 +261,20 @@ def get_slice(
                 included[related_rule] = path + (related_rule,)
                 worklist.append(included[related_rule])
 
+        # 5b. priority references that name a concept / instrument rather
+        # than a rule: the rules that mention the same referenced concept
+        # belong to the closure, because the priority statement cannot be
+        # interpreted without them.
+        for concept_ref in index.priority_concept_refs.get(rule_id, ()):
+            for other_rule in index.rules_for_symbol(concept_ref):
+                if other_rule not in included:
+                    included[other_rule] = path + (other_rule,)
+                    worklist.append(included[other_rule])
+            for other_rule in index.rules_by_priority_concept.get(concept_ref, ()):
+                if other_rule not in included:
+                    included[other_rule] = path + (other_rule,)
+                    worklist.append(included[other_rule])
+
         # 6. carrier rules for the same carrier concept
         for concept in record.carrier_concepts:
             for other_rule in index.carrier_rules.get(concept, ()):
@@ -268,10 +282,24 @@ def get_slice(
                     included[other_rule] = path + (other_rule,)
                     worklist.append(included[other_rule])
 
-        # 7. background facts that share a symbol with this rule
+        # 7. background facts that share a symbol with this rule, and the
+        # symbols those facts relate. Doc/03 requires the closure to expand
+        # through background facts: a validated fact such as
+        # "eq(A(x), B(x))" links A and B, so a rule that constrains B is
+        # relevant to a target about A and must enter the closure.
         for symbol in record.constraint_symbols:
             for fact_id in index.symbol_to_facts.get(symbol, ()):
                 facts.add(fact_id)
+                fact_symbols = index.fact_symbols.get(fact_id, set())
+                for linked in fact_symbols:
+                    if linked in axiom_symbols or linked in recall_symbols:
+                        continue
+                    axiom_symbols.add(linked)
+                    recall_symbols.add(linked)
+                    for other_rule in index.rules_for_symbol(linked):
+                        if other_rule not in included:
+                            included[other_rule] = path + (other_rule,)
+                            worklist.append(included[other_rule])
 
         # 8. scope hierarchy: rules under a shared chapter prefix
         current_path = index.scope_path(rule_id)
@@ -341,7 +369,11 @@ def get_slice(
         )
 
     unresolved = tuple(
-        sorted(rule_id for rule_id in included if rules[rule_id].has_unresolved)
+        sorted(
+            rule_id
+            for rule_id in included
+            if rule_id in rules and rules[rule_id].has_unresolved
+        )
     )
     if unresolved:
         reasons.append(

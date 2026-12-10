@@ -24,6 +24,7 @@ class ConsistencyReport:
 
     satisfiable: bool = True
     status: str = "sat"
+    #: "sat" | "unsat" | "unknown" | "vacuous" (适用范围永不成立, 空真)
     reason: str = ""
     # rules that take part in a contradiction
     conflicting_rules: tuple[str, ...] = ()
@@ -105,6 +106,36 @@ def check_domain_consistency(
 
     outcome = solver.check()
     elapsed = (time.perf_counter() - started) * 1000.0
+
+    if outcome == z3.unsat and scopes:
+        # The scope guard alone may be unsatisfiable: if the background facts
+        # rule out every applicability domain, the rules are never live and
+        # the set is *vacuously* consistent. That is the empty-truth case
+        # (Doc/02: 不得把永不激活的规则当作覆盖), not a contradiction.
+        #
+        # The discriminator is therefore "is any scope live at all", not
+        # "is the rule set satisfiable without the guard": a genuine
+        # contradiction (a rule that both requires and forbids the same
+        # behaviour) has a satisfiable scope and is only unreachable because
+        # of the rules themselves.
+        scope_only = z3.Solver()
+        scope_only.set("timeout", timeout_ms)
+        for fact in facts:
+            try:
+                scope_only.add(encoder.encode(fact.expr, {}))
+            except ValueError:
+                pass
+        scope_only.add(z3.Or(*scopes))
+        if scope_only.check() != z3.sat:
+            return ConsistencyReport(
+                satisfiable=True,
+                status="vacuous",
+                reason=(
+                    "内规的适用范围在背景事实下永不成立, 规则集合空真而非矛盾"
+                ),
+                checked_rules=len(included),
+                timing_ms=elapsed,
+            )
 
     if outcome == z3.sat:
         return ConsistencyReport(

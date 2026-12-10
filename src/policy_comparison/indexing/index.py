@@ -130,8 +130,17 @@ class DependencyIndex:
     exception_covers: dict[str, set[str]] = field(default_factory=dict)
     covered_by_exception: dict[str, set[str]] = field(default_factory=dict)
 
-    # rule -> rules with priority relations to it
+    # rule -> rules with priority relations to it (只有确实存在的 rule id)
     priority_links: dict[str, set[str]] = field(default_factory=dict)
+
+    # rule -> 被它声明了优先级但并不是规则 id 的引用 (概念/制度 id)。
+    # Doc/02 的 priority_refs 既可能指向另一条条款 (rule id), 也可能指向
+    # 被引用的制度文件或概念 (concept id)。两者必须分开记, 否则闭包会把
+    # 概念 id 当成规则 id 去查 rules[rule_id] 而抛 KeyError。
+    priority_concept_refs: dict[str, set[str]] = field(default_factory=dict)
+
+    # concept id -> 声明了以它为优先级引用的规则
+    rules_by_priority_concept: dict[str, set[str]] = field(default_factory=dict)
 
     # carrier concept -> rules that carry it
     carrier_rules: dict[str, set[str]] = field(default_factory=dict)
@@ -161,6 +170,10 @@ class DependencyIndex:
     # -- construction ----------------------------------------------------
 
     def add_rules(self, norms: Iterable[Norm]) -> None:
+        norms = list(norms)
+        # 优先级引用的语义判定必须与注册顺序无关: 先收集全部 rule id,
+        # 再把 priority_refs 分成"规则 id"与"概念/制度 id"两类。
+        known_rule_ids = {n.rule_id for n in norms} | set(self.rules)
         for norm in norms:
             scope_symbols = expr_symbols(norm.scope)
             condition_symbols = expr_symbols(norm.condition)
@@ -236,9 +249,20 @@ class DependencyIndex:
                 self.exception_covers[norm.rule_id] = set(covers)
 
             if norm.priority_refs:
-                self.priority_links[norm.rule_id] = set(norm.priority_refs)
-                for ref in norm.priority_refs:
-                    self.priority_links.setdefault(ref, set()).add(norm.rule_id)
+                rule_refs = {r for r in norm.priority_refs if r in known_rule_ids}
+                concept_refs = {r for r in norm.priority_refs if r not in known_rule_ids}
+                if rule_refs:
+                    self.priority_links.setdefault(norm.rule_id, set()).update(rule_refs)
+                    for ref in rule_refs:
+                        self.priority_links.setdefault(ref, set()).add(norm.rule_id)
+                if concept_refs:
+                    self.priority_concept_refs.setdefault(
+                        norm.rule_id, set()
+                    ).update(concept_refs)
+                    for ref in concept_refs:
+                        self.rules_by_priority_concept.setdefault(ref, set()).add(
+                            norm.rule_id
+                        )
 
             for concept in carrier_concepts:
                 self.carrier_rules.setdefault(concept, set()).add(norm.rule_id)

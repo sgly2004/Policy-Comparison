@@ -226,6 +226,74 @@ def cmd_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_evaluate(args: argparse.Namespace) -> int:
+    """Evaluate a query set against internal rules and report metrics.
+
+    The input is a JSONL file with one query per line:
+
+        {"id": "...", "target": <Norm JSON>, "rules": [<Norm JSON>, ...],
+         "facts": [<Fact JSON>, ...], "expected": {"disposition": "..."}}
+
+    Output is a JSONL file with one prediction per line plus a metrics
+    summary on stdout. Nothing is filtered: unknown, unsupported and
+    rejected queries stay in the denominator.
+    """
+    from .evaluation.metrics import score_reports
+    from .evaluation.protocol import CompareProtocol
+    from .evaluation.runner import QuerySpec, evaluate_queries
+    from .schemas import Fact, Norm
+
+    specs = []
+    issues = []
+    for line_no, line in enumerate(Path(args.input).read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+            target = Norm.model_validate(payload["target"])
+            rules = tuple(Norm.model_validate(r) for r in payload.get("rules", ()))
+            facts = tuple(Fact.model_validate(f) for f in payload.get("facts", ()))
+        except Exception as exc:  # noqa: BLE001 - 坏行必须显式记录
+            issues.append({"line": line_no, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        specs.append(
+            QuerySpec(
+                id=str(payload.get("id", f"line{line_no}")),
+                t_code=str(payload.get("t_code", "")),
+                title=str(payload.get("title", "")),
+                target=target,
+                rules=rules,
+                facts=facts,
+                expected=dict(payload.get("expected", {})),
+                notes=str(payload.get("notes", "")),
+                unresolved=tuple(payload.get("unresolved", ())),
+            )
+        )
+
+    protocol = CompareProtocol(timeout_ms=args.timeout_ms)
+    results = evaluate_queries(specs, protocol)
+    report = score_reports(results, group=args.group or "evaluate")
+
+    if args.out:
+        rows = [r.to_dict() for r in results]
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False, sort_keys=True) for r in rows)
+            + "\n",
+            encoding="utf-8",
+        )
+
+    summary = report.to_dict()
+    summary["input_issues"] = len(issues)
+    summary["version"] = __version__
+    summary["written"] = str(args.out) if args.out else None
+    if issues:
+        summary["issue_samples"] = issues[:10]
+    _print_json(summary)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="policy-comparison",
@@ -255,6 +323,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--backend", help="model backend (pipechina-glm / pipechina-deepseek)")
     p.add_argument("--review", action="store_true", help="run the independent reviewer")
     p.set_defaults(func=cmd_compile)
+
+    p = sub.add_parser("evaluate", help="evaluate a query set against internal rules")
+    p.add_argument("--input", required=True, help="query JSONL (one query per line)")
+    p.add_argument("--out", help="destination file for the per-query predictions")
+    p.add_argument("--group", help="label used in the metrics report")
+    p.add_argument("--timeout-ms", type=int, default=5000, help="solver timeout")
+    p.set_defaults(func=cmd_evaluate)
 
     return parser
 

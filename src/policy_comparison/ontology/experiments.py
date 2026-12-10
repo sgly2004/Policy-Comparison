@@ -758,11 +758,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.raw_out:
                 raw_report["arms"][name] = arm.to_dict(raw=True)
             report["arms"][name]["order_sensitivity"] = order_sensitivity(
-                spec, items, gold, seeds=args.seeds, k=args.k
+                spec, items, gold, seeds=args.seeds, k=args.k,
+                semantic_encoder=semantic_encoder,
             )
             if args.incremental:
                 report["arms"][name]["incremental_vs_batch"] = compare_incremental_vs_batch(
-                    spec, items, gold, k=args.k, seeds=args.seeds, baseline=arm
+                    spec, items, gold, k=args.k, seeds=args.seeds, baseline=arm,
+                    semantic_encoder=semantic_encoder,
                 )
         except GatewayUnavailable as exc:
             report["interrupted"] = {"arm": name, "error": str(exc), "planned_arms": args.arms}

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from policy_comparison.schemas import Fact, InterpretationStatus, Modality, Norm, Side
+from policy_comparison.solver.background import compile_background
 
 from .index import DependencyIndex
 from .oracle import OracleEncoder, _activation, _constraint, _scope_expr
@@ -84,6 +85,17 @@ def check_domain_consistency(
             background.append(encoder.encode(fact.expr, {}))
         except ValueError as exc:
             return ConsistencyReport(status="unknown", reason=f"fact {fact.id}: {exc}")
+    # 背景理论 B 与求解器/评测协议同源 (Issue #4 / R3-02): 注册表里 validated
+    # 的关系必须进入全域一致性检查, 否则"由关系导致的矛盾"会被漏掉。
+    compiled = compile_background(index.snapshot, facts, internal)
+    for axiom in compiled.axioms:
+        try:
+            background.append(encoder.encode(axiom.expr, {}))
+        except ValueError as exc:
+            return ConsistencyReport(
+                status="unknown",
+                reason=f"background axiom {axiom.id}: {exc}",
+            )
     solver.add(*background)
     background_status = solver.check()
     if background_status != z3.sat:

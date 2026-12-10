@@ -288,7 +288,9 @@ def build_distractor_pool(
         rules = [corpus.rule_by_id(rid) for rid in trial]
         rules = [r for r in rules if r is not None]
         try:
-            outcome = classify(protocol.compare(task.target, rules, task.facts))
+            outcome = classify(
+                protocol.compare(task.target, rules, task.facts, snapshot=corpus.snapshot)
+            )
         except Exception:  # noqa: BLE001 - 不可编码的片段不作为干扰项
             dropped += 1
             continue
@@ -488,22 +490,37 @@ def run_solver_arm(
         started = time.perf_counter()
         try:
             pool = _pool_rules(task, corpus)
+            # 切片完备性在两种模式下都计算: full 模式用全部候选规则求解,
+            # 但"切片是否完备"是同一条依赖闭包的性质, 两边必须同口径, 否则
+            # full/slice 对拍会把完备性差异误读成语义差异。
+            index = DependencyIndex.build(corpus.snapshot, pool, task.facts)
+            slice_result = get_slice(task.target, index)
+            result.slice_completeness[task.id] = slice_result.completeness
             if use_dependency_closure:
-                index = DependencyIndex.build(corpus.snapshot, pool, task.facts)
-                slice_result = get_slice(task.target, index)
-                result.slice_completeness[task.id] = slice_result.completeness
                 rule_ids = slice_result.rule_ids
             else:
                 rule_ids = tuple(r.rule_id for r in pool)
             result.retrieved[task.id] = rule_ids
             wanted = set(rule_ids)
             rules = [r for r in pool if r.rule_id in wanted]
-            protocol_result = protocol.compare(task.target, rules, task.facts)
+            # D 臂必须使用 #4 编译的同一背景理论 B (Issue #6): 注册表里
+            # validated 的关系必须真正进入求解, 否则 E=A/I=B/A≡B 会被误判成缺口。
+            protocol_result = protocol.compare(
+                task.target, rules, task.facts, snapshot=corpus.snapshot
+            )
             # 未决语义必须传播: 目标规则自身带 unresolved (例如"原则上适用,
             # 例外边界未定义") 时, 结论只能是 unknown, 不能报成 covered。
-            merged_unresolved = tuple(
-                str(u.reason) for u in task.target.unresolved
-            ) + tuple(task.unresolved)
+            # 背景编译的未决项与切片不完备同样不得被认证为覆盖 (Issue #4)。
+            merged_unresolved = (
+                tuple(str(u.reason) for u in task.target.unresolved)
+                + tuple(task.unresolved)
+                + tuple(protocol_result.background_unresolved)
+            )
+            if slice_result.completeness != "complete":
+                merged_unresolved = merged_unresolved + (
+                    "切片完备性为 " + slice_result.completeness
+                    + ": " + "; ".join(slice_result.completeness_reasons),
+                )
             outcome = classify(protocol_result, unresolved=merged_unresolved)
 
             # 全域一致性: Doc/03 明确指出"无符号重叠的独立矛盾也会令全库

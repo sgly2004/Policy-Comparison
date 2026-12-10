@@ -79,7 +79,11 @@ def matrix_tasks(corpus: Corpus, protocol: CompareProtocol, max_distractors: int
         reference = None
         if scenario_rules:
             try:
-                outcome = classify(protocol.compare(q.target, scenario_rules, q.facts))
+                outcome = classify(
+                    protocol.compare(
+                        q.target, scenario_rules, q.facts, snapshot=corpus.snapshot
+                    )
+                )
                 reference = outcome.disposition.value
             except Exception:  # noqa: BLE001 - 不可编码场景没有参考结论
                 reference = None
@@ -257,7 +261,7 @@ def main() -> int:
         }
 
     # 冻结矩阵自身的协议判定 (不经过消融 arm), 作为 solver 路径的独立基准
-    base_results = evaluate_queries(MATRIX, protocol)
+    base_results = evaluate_queries(MATRIX, protocol, snapshot=REGISTRY)
     base_matched = sum(1 for r in base_results if r.matches)
     payload["frozen_matrix_protocol"] = {
         "queries": len(base_results),

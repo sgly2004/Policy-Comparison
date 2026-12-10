@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from policy_comparison.schemas import Fact, Norm
+from policy_comparison.schemas import Fact, Norm, RegistrySnapshot
 
 from .classify import CompareOutcome, classify
 from .protocol import CompareProtocol, ProtocolResult
@@ -31,6 +31,8 @@ class QuerySpec:
     unresolved: tuple[str, ...] = ()
     #: 用于 slice/full 对拍的规则全集 (默认等于 rules)
     full_rules: Optional[tuple[Norm, ...]] = None
+    #: 共享概念库快照; 给了它, 背景理论 B 由 #4 的 background compiler 编译
+    snapshot: Optional[RegistrySnapshot] = None
 
 
 @dataclass
@@ -84,14 +86,26 @@ class QueryResult:
 def evaluate_queries(
     specs: Sequence[QuerySpec],
     protocol: Optional[CompareProtocol] = None,
+    snapshot: Optional[RegistrySnapshot] = None,
 ) -> list[QueryResult]:
-    """对每条查询跑一遍协议并分类。"""
+    """对每条查询跑一遍协议并分类。
+
+    snapshot 给定时, 背景理论 B 由 #4 的 background compiler 从注册表的
+    validated 关系编译; 单条查询自己的 snapshot 优先。
+    """
     proto = protocol or CompareProtocol()
     results: list[QueryResult] = []
     for spec in specs:
-        protocol_result = proto.compare(spec.target, spec.rules, spec.facts)
-        merged_unresolved = tuple(spec.unresolved) + tuple(
-            u.reason for u in spec.target.unresolved
+        protocol_result = proto.compare(
+            spec.target,
+            spec.rules,
+            spec.facts,
+            snapshot=spec.snapshot if spec.snapshot is not None else snapshot,
+        )
+        merged_unresolved = (
+            tuple(spec.unresolved)
+            + tuple(u.reason for u in spec.target.unresolved)
+            + tuple(protocol_result.background_unresolved)
         )
         outcome = classify(protocol_result, unresolved=merged_unresolved)
         result = QueryResult(

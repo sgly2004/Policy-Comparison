@@ -304,7 +304,7 @@ def main() -> int:
     parser.add_argument("--groups", default="free,registry,registry+review")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--baseline", action="store_true", help="只跑人工 gold IR 基线")
-    parser.add_argument("--out", default="artifacts/m2/experiment.json")
+    parser.add_argument("--out", default="artifacts/local/m2/experiment.json")
     args = parser.parse_args()
 
     payload: dict = {"version": "m2-experiment-1.0.0"}

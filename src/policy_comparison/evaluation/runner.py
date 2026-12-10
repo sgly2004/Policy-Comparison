@@ -1,0 +1,97 @@
+"""跑一组查询并产出原始预测 (Issue #6 / M5).
+
+原始预测不做任何过滤: 失败、unknown、unsupported 全部保留, 分母按输入
+查询数计算。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional, Sequence
+
+from policy_comparison.schemas import Fact, Norm
+
+from .classify import CompareOutcome, classify
+from .protocol import CompareProtocol, ProtocolResult
+
+
+@dataclass
+class QuerySpec:
+    """一条待判定的目标及其上下文。"""
+
+    id: str
+    t_code: str
+    title: str
+    target: Norm
+    rules: tuple[Norm, ...] = ()
+    facts: tuple[Fact, ...] = ()
+    #: 人工冻结的期望结果
+    expected: dict = field(default_factory=dict)
+    notes: str = ""
+    #: 该查询的未决语义 (来自编译阶段的 unresolved), 会影响结论等级
+    unresolved: tuple[str, ...] = ()
+    #: 用于 slice/full 对拍的规则全集 (默认等于 rules)
+    full_rules: Optional[tuple[Norm, ...]] = None
+
+
+@dataclass
+class QueryResult:
+    spec_id: str
+    t_code: str
+    title: str
+    outcome: CompareOutcome
+    expected: dict
+    protocol: ProtocolResult
+
+    @property
+    def matches(self) -> bool:
+        want = self.expected.get("disposition")
+        if want is None:
+            return False
+        return self.outcome.disposition.value == want
+
+    def to_dict(self) -> dict:
+        d = self.expected.get("disposition")
+        return {
+            "id": self.spec_id,
+            "t_code": self.t_code,
+            "title": self.title,
+            "expected_disposition": d,
+            "expected_solver_status": self.expected.get("solver_status"),
+            "actual_disposition": self.outcome.disposition.value,
+            "actual_solver_status": self.outcome.solver_status.value,
+            "applicability": self.outcome.applicability,
+            "conflict": self.outcome.conflict,
+            "carrier_gap": self.outcome.carrier_gap,
+            "reason": self.outcome.reason,
+            "witness": self.outcome.witness,
+            "unresolved": list(self.outcome.unresolved),
+            "timing_ms": round(self.outcome.timing_ms, 3),
+            "matches": self.matches,
+            "notes": self.spec.notes if hasattr(self, "spec") else "",
+        }
+
+
+def evaluate_queries(
+    specs: Sequence[QuerySpec],
+    protocol: Optional[CompareProtocol] = None,
+) -> list[QueryResult]:
+    """对每条查询跑一遍协议并分类。"""
+    proto = protocol or CompareProtocol()
+    results: list[QueryResult] = []
+    for spec in specs:
+        protocol_result = proto.compare(spec.target, spec.rules, spec.facts)
+        merged_unresolved = tuple(spec.unresolved) + tuple(
+            u.reason for u in spec.target.unresolved
+        )
+        outcome = classify(protocol_result, unresolved=merged_unresolved)
+        result = QueryResult(
+            spec_id=spec.id,
+            t_code=spec.t_code,
+            title=spec.title,
+            outcome=outcome,
+            expected=dict(spec.expected),
+            protocol=protocol_result,
+        )
+        result.spec = spec  # type: ignore[attr-defined]
+        results.append(result)
+    return results

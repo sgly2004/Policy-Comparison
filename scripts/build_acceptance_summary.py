@@ -39,15 +39,27 @@ def _git(*args: str) -> str:
 
 
 def _count_tests() -> str:
+    """收集到的测试总数。
+
+    `pytest -q --collect-only` 的输出是**逐文件**的行 ("tests/x.py: 7"),
+    没有 "N tests collected" 汇总行; 用 `-q` 取最后一行会把总数写成
+    最后一个文件的用例数。这里改用非 quiet 模式的汇总行, 并在 quiet
+    模式下退回到逐行求和。
+    """
     try:
         out = subprocess.run(
-            [str(ROOT / ".venv/bin/python"), "-m", "pytest", "tests/", "-q", "--collect-only"],
+            [str(ROOT / ".venv/bin/python"), "-m", "pytest", "tests/", "--collect-only"],
             capture_output=True, text=True, timeout=300, cwd=str(ROOT),
         ).stdout
         for line in out.splitlines():
             if "tests collected" in line or "test collected" in line:
                 return line.strip()
-        return out.strip().splitlines()[-1] if out.strip() else ""
+        total = 0
+        for line in out.splitlines():
+            tail = line.strip().rsplit(": ", 1)
+            if len(tail) == 2 and tail[1].isdigit():
+                total += int(tail[1])
+        return f"{total} tests collected" if total else ""
     except Exception:  # noqa: BLE001
         return ""
 

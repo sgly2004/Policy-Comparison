@@ -1,0 +1,187 @@
+"""模型后端 (Issue #3).
+
+* HttpChatBackend  -- OpenAI 兼容的 chat/completions (管网 GLM / DeepSeek 等)，
+  不关闭 TLS 校验，密钥只从环境变量读取，不写日志。
+* ScriptedBackend  -- 单元测试用的确定性桩，real=False；实验脚本会拒绝它。
+
+后端必须报告 token 与耗时，实验报告需要这些数字。
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+from .ports import LLMRequest, LLMResponse, LLMUsage
+
+
+def load_dotenv(path: str | Path = ".env") -> None:
+    """把 .env 载入 os.environ (不覆盖已有值)。"""
+    p = Path(path)
+    if not p.is_file():
+        return
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name = name.strip()
+        value = value.strip().strip('"').strip("'")
+        if name and name not in os.environ:
+            os.environ[name] = value
+
+
+class HttpChatBackend:
+    """OpenAI 兼容的 HTTP 后端。"""
+
+    real = True
+
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        model: str,
+        api_key: str,
+        timeout: float = 120.0,
+        extra_headers: Optional[dict[str, str]] = None,
+    ) -> None:
+        self.name = name
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.api_key = api_key
+        self.timeout = timeout
+        self.extra_headers = extra_headers or {}
+
+    @classmethod
+    def from_env(
+        cls,
+        name: str,
+        base_url: str,
+        model: str,
+        api_key_env: str,
+        timeout: float = 120.0,
+    ) -> "HttpChatBackend":
+        key = os.environ.get(api_key_env, "")
+        if not key:
+            raise RuntimeError(f"environment variable {api_key_env} is not set")
+        return cls(name=name, base_url=base_url, model=model, api_key=key, timeout=timeout)
+
+    def chat(self, request: LLMRequest) -> LLMResponse:
+        url = f"{self.base_url}/chat/completions"
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": request.system},
+                {"role": "user", "content": request.user},
+            ],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+        }
+        if request.top_p is not None:
+            body["top_p"] = request.top_p
+        if request.seed is not None:
+            body["seed"] = request.seed
+        if request.json_schema is not None:
+            body["response_format"] = {
+                "type": "json_object",
+            }
+        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        headers.update(self.extra_headers)
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        started = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read()[:400].decode("utf-8", "replace")
+            raise RuntimeError(f"{self.name} HTTP {exc.code}: {detail}") from exc
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        data = json.loads(raw.decode("utf-8"))
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError(f"{self.name} returned no choices")
+        text = choices[0].get("message", {}).get("content") or ""
+        usage_raw = data.get("usage") or {}
+        usage = LLMUsage(
+            prompt_tokens=int(usage_raw.get("prompt_tokens") or 0),
+            completion_tokens=int(usage_raw.get("completion_tokens") or 0),
+            total_tokens=int(
+                usage_raw.get("total_tokens")
+                or (int(usage_raw.get("prompt_tokens") or 0) + int(usage_raw.get("completion_tokens") or 0))
+            ),
+        )
+        return LLMResponse(
+            text=text,
+            model=str(data.get("model") or self.model),
+            usage=usage,
+            latency_ms=latency_ms,
+            raw={"finish_reason": choices[0].get("finish_reason")},
+        )
+
+
+class ScriptedBackend:
+    """单元测试用的确定性后端。real=False，不得用于实验。"""
+
+    real = False
+
+    def __init__(self, responses: list[str], model: str = "scripted-deterministic") -> None:
+        self.name = "scripted"
+        self.model = model
+        self._responses = list(responses)
+        self.calls: list[LLMRequest] = []
+
+    def chat(self, request: LLMRequest) -> LLMResponse:
+        self.calls.append(request)
+        if not self._responses:
+            raise RuntimeError("ScriptedBackend exhausted")
+        text = self._responses.pop(0)
+        return LLMResponse(
+            text=text,
+            model=self.model,
+            usage=LLMUsage(
+                prompt_tokens=len(request.user) // 4,
+                completion_tokens=len(text) // 4,
+                total_tokens=(len(request.user) + len(text)) // 4,
+            ),
+            latency_ms=1.0,
+        )
+
+
+PIPE_CHINA_GLM = {
+    "name": "pipechina-glm",
+    "base_url": "https://maas.pipechina.com.cn/openapi/v1/glm-51-pd",
+    "model": "glm-pro",
+    "api_key_env": "PIPELINE_GLM_PRO_API_KEY",
+}
+
+PIPE_CHINA_DEEPSEEK = {
+    "name": "pipechina-deepseek",
+    "base_url": "https://maas.pipechina.com.cn/openapi/v1/deepseekv4-flash",
+    "model": "deepseek",
+    "api_key_env": "PIPELINE_DEEPSEEK_API_KEY",
+}
+
+
+def build_pipechina_backends() -> dict[str, HttpChatBackend]:
+    """按 Doc/管网AI接口使用.md 构造管网 GLM 与 DeepSeek 后端。"""
+    load_dotenv()
+    backends = {}
+    for spec in (PIPE_CHINA_GLM, PIPE_CHINA_DEEPSEEK):
+        key = os.environ.get(spec["api_key_env"], "")
+        if not key:
+            continue
+        backends[spec["name"]] = HttpChatBackend(
+            name=spec["name"],
+            base_url=spec["base_url"],
+            model=spec["model"],
+            api_key=key,
+        )
+    return backends

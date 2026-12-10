@@ -126,6 +126,106 @@ def cmd_export_schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compile(args: argparse.Namespace) -> int:
+    """把 Item 编译成版本化 typed IR，并可选运行独立审查。
+
+    输出包含: 每条 Item 的原始规则、审查结论与修订链、绑定、未决项、
+    新概念提议，以及可复现的模型与提示词版本。
+    """
+    from .compiler.backends import build_pipechina_backends
+    from .compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item
+    from .compiler.review import run_review
+    from .compiler.render import render_norm
+    from .schemas import RegistrySnapshot
+
+    items, report = load_items_jsonl(Path(args.input))
+    snapshot = RegistrySnapshot.model_validate_json(Path(args.registry).read_text(encoding="utf-8"))
+
+    backends = build_pipechina_backends()
+    backend = None
+    if args.backend:
+        if args.backend not in backends:
+            print(
+                json.dumps(
+                    {
+                        "error": "backend unavailable",
+                        "requested": args.backend,
+                        "available": sorted(backends),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 3
+        backend = backends[args.backend]
+
+    mode = MODE_FREE if args.mode == "free" else MODE_REGISTRY
+    results = []
+    accepted = 0
+    rejected = 0
+    unresolved_total = 0
+    for item in items:
+        entry: dict = {"item_id": item.id, "text": item.text}
+        pipeline = compile_item(
+            item,
+            snapshot,
+            contexts=None,
+            backend=backend,
+            mode=mode,
+        )
+        entry["compile"] = pipeline.to_dict()
+        compile_result = pipeline.compile_result
+        rules = list(compile_result.rules) if compile_result else []
+        entry["original_rules"] = [
+            {
+                "rule": r.model_dump(mode="json"),
+                "rendered": render_norm(r),
+            }
+            for r in rules
+        ]
+        accepted += len(rules)
+        rejected += len(compile_result.rejected) if compile_result else 0
+        unresolved_total += len(compile_result.unresolved) if compile_result else 0
+
+        if args.review and backend is not None and compile_result is not None:
+            outcome = run_review(item, compile_result, backend)
+            entry["review"] = outcome.to_dict()
+            entry["revised_rules"] = [
+                {
+                    "rule": r.model_dump(mode="json"),
+                    "rendered": render_norm(r),
+                }
+                for r in outcome.revised_rules
+            ]
+        results.append(entry)
+
+    payload = {
+        "version": __version__,
+        "mode": mode,
+        "backend": args.backend,
+        "items": len(items),
+        "item_issues": len(report.issues),
+        "accepted_rules": accepted,
+        "rejected_rules": rejected,
+        "unresolved": unresolved_total,
+        "results": results,
+    }
+    text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    if args.out:
+        Path(args.out).write_text(text + "\n", encoding="utf-8")
+    _print_json(
+        {
+            "version": __version__,
+            "mode": mode,
+            "items": len(items),
+            "accepted_rules": accepted,
+            "rejected_rules": rejected,
+            "unresolved": unresolved_total,
+            "written": str(args.out) if args.out else None,
+        }
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="policy-comparison",
@@ -146,6 +246,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("export-schema", help="export the shared JSON Schemas")
     p.add_argument("--out", help="destination file")
     p.set_defaults(func=cmd_export_schema)
+
+    p = sub.add_parser("compile", help="compile an Item List into versioned typed IR")
+    p.add_argument("--input", required=True, help="Item List JSONL")
+    p.add_argument("--registry", required=True, help="RegistrySnapshot JSON")
+    p.add_argument("--out", help="destination file for the versioned IR")
+    p.add_argument("--mode", choices=["registry", "free"], default="registry")
+    p.add_argument("--backend", help="model backend (pipechina-glm / pipechina-deepseek)")
+    p.add_argument("--review", action="store_true", help="run the independent reviewer")
+    p.set_defaults(func=cmd_compile)
 
     return parser
 

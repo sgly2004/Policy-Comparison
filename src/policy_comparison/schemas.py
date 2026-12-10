@@ -525,6 +525,8 @@ class Binder(BaseModel):
     type: ValueType
     domain: Optional[tuple[str, ...]] = None
     evidence: tuple[EvidenceRef, ...] = ()
+    #: 变量的实体类型概念 id；缺省表示尚未绑定具体概念
+    concept_id: Optional[str] = None
 
     @model_validator(mode="after")
     def _check(self) -> "Binder":

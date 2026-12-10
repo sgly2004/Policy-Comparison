@@ -27,12 +27,14 @@ from typing import Optional, Sequence
 
 import z3
 
+from policy_comparison.solver.background import compile_background
 from policy_comparison.schemas import (
     Expr,
     ExprTypeKind,
     Fact,
     Modality,
     Norm,
+    RegistrySnapshot,
     ValueType,
 )
 
@@ -245,8 +247,14 @@ def check_query(
     facts: Sequence[Fact] = (),
     *,
     timeout_ms: int = 5000,
+    snapshot: Optional[RegistrySnapshot] = None,
 ) -> QueryResult:
-    """Decide SAT(B and I and A and not R) for one target and one rule set."""
+    """Decide SAT(B and I and A and not R) for one target and one rule set.
+
+    The background theory B is the one the production backends use: the
+    validated registry relations compiled by solver.background.  The encoding
+    below stays independent on purpose -- only the semantics are shared.
+    """
     started = time.perf_counter()
     encoder = OracleEncoder()
     encoder._var_prefix = target.rule_id
@@ -259,6 +267,16 @@ def check_query(
             return QueryResult(
                 status="unsupported",
                 reason=f"background fact {fact.id} could not be encoded: {exc}",
+                unsupported_detail=str(exc),
+            )
+    compiled = compile_background(snapshot, facts, (target, *rules))
+    for axiom in compiled.axioms:
+        try:
+            background.append(encoder.encode(axiom.expr, _binder_types(target)))
+        except ValueError as exc:
+            return QueryResult(
+                status="unsupported",
+                reason=f"background axiom {axiom.id} could not be encoded: {exc}",
                 unsupported_detail=str(exc),
             )
 
@@ -317,6 +335,8 @@ def replay_witness(
     rules: Sequence[Norm],
     facts: Sequence[Fact],
     witness: dict[str, object],
+    *,
+    snapshot: Optional[RegistrySnapshot] = None,
 ) -> bool:
     """Re-check a witness against the full rule set.
 
@@ -351,6 +371,9 @@ def replay_witness(
     try:
         for fact in facts:
             solver.add(encoder.encode(fact.expr, {}))
+        compiled = compile_background(snapshot, facts, (target, *rules))
+        for axiom in compiled.axioms:
+            solver.add(encoder.encode(axiom.expr, _binder_types(target)))
         for rule in rules:
             constraint = _constraint(rule, encoder)
             if constraint is not None:

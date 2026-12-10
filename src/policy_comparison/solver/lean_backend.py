@@ -43,6 +43,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from policy_comparison.schemas import Expr, ExprTypeKind
 
+from .background import background_assumptions
 from .ir import (
     UnsupportedFragment,
     collect_slots,
@@ -323,7 +324,11 @@ class LeanBackend(SolverBackend):
         )
         if gate:
             raise UnsupportedFragment(gate)
-        table = collect_slots([query.target, *query.rules], admitted_facts(query))
+        table = collect_slots(
+            [query.target, *query.rules],
+            admitted_facts(query),
+            extra=tuple(background_assumptions(query).values()),
+        )
         bounds = _slot_bounds(query, table)
         size = _model_space_size(table, bounds)
         if size > self.max_models:
@@ -340,6 +345,10 @@ class LeanBackend(SolverBackend):
             aid = f"rule:{rule.rule_id}"
             index[aid] = len(assumption_list)
             assumption_list.append((aid, rule_constraint_expr(rule)))
+        # the background axioms (validated registry relations)
+        for aid, expr in background_assumptions(query).items():
+            index[aid] = len(assumption_list)
+            assumption_list.append((aid, expr))
         subs: List[_Sub] = []
         for spec in specs:
             for sub_index, sub in enumerate(spec.subs):

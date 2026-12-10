@@ -173,12 +173,14 @@ def _slot_kind(expr: Expr) -> str:
 def collect_slots(
     norms: Sequence[Norm],
     facts: Sequence[Fact] = (),
+    extra: Sequence[Expr] = (),
 ) -> SlotTable:
     """Collect the propositional and numeric slots of a query.
 
-    The traversal order is fixed (target first, then rules, then facts;
-    scope, condition, consequent, exceptions inside a norm) so that the
-    slot numbering is reproducible.
+    The traversal order is fixed (target first, then rules, then facts,
+    then the extra expressions, which carry the background axioms; scope,
+    condition, consequent, exceptions inside a norm) so that the slot
+    numbering is reproducible.
     """
     bits: list[str] = []
     nums: list[str] = []
@@ -217,6 +219,8 @@ def collect_slots(
             walk(expr)
     for fact in facts:
         walk(fact.expr)
+    for expr in extra:
+        walk(expr)
 
     return SlotTable(
         bits=tuple(bits),

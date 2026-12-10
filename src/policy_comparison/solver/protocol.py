@@ -45,6 +45,7 @@ from policy_comparison.schemas import (
 )
 
 from .ir import IR_VERSION, UnsupportedFragment, action_key
+from .background import BackgroundIR, compile_background
 
 @dataclass(frozen=True)
 class SolverQuery:
@@ -71,6 +72,9 @@ class SolverQuery:
     verified_priority_refs: Tuple[str, ...] = ()
     rational_scales: dict[str, int] = field(default_factory=dict)
     aligned_model_slots: Tuple[str, ...] = ()
+    #: the compiled background theory B (Issue #4 / R3-01).
+    #: when it is None the background is compiled from the snapshot on demand.
+    background: Optional[BackgroundIR] = None
     timeout_ms: int = 10000
     ir_version: str = IR_VERSION
 
@@ -93,6 +97,7 @@ class SolverQuery:
             "verified_priority_refs": list(self.verified_priority_refs),
             "rational_scales": self.rational_scales,
             "aligned_model_slots": list(self.aligned_model_slots),
+            "background_hash": _background_of(self).hash,
             "ir_version": self.ir_version,
         }
 
@@ -307,6 +312,11 @@ def build_specs(query: SolverQuery) -> list:
         raise UnsupportedFragment("solver timeout must be positive")
 
     fact_ids = tuple(f"fact:{f.id}" for f in facts)
+    background = _background_of(query)
+    background_ids = tuple(axiom.id for axiom in background.axioms)
+    # Every question below is asked over B, so the background assumptions (the
+    # validated registry relations) belong to every one of them.
+    assumption_ids = fact_ids + background_ids
     rule_ids = tuple(f"rule:{r.rule_id}" for r in rules)
     activation = activation_expr(target)
     requirement = requirement_expr(target)
@@ -314,18 +324,18 @@ def build_specs(query: SolverQuery) -> list:
 
     specs = []
 
-    specs.append(CheckSpec("background", (SubSpec(fact_ids, TRUE),)))
-    specs.append(CheckSpec("target_active", (SubSpec(fact_ids, activation),)))
+    specs.append(CheckSpec("background", (SubSpec(assumption_ids, TRUE),)))
+    specs.append(CheckSpec("target_active", (SubSpec(assumption_ids, activation),)))
     specs.append(
         CheckSpec(
             "internal_consistent",
-            (SubSpec(fact_ids + rule_ids, TRUE),),
+            (SubSpec(assumption_ids + rule_ids, TRUE),),
         )
     )
     specs.append(
         CheckSpec(
             "target_internal_consistent",
-            (SubSpec(fact_ids + rule_ids, activation),),
+            (SubSpec(assumption_ids + rule_ids, activation),),
         )
     )
 
@@ -335,7 +345,7 @@ def build_specs(query: SolverQuery) -> list:
         specs.append(
             CheckSpec(
                 "counterexample",
-                (SubSpec(fact_ids + rule_ids, and_(activation, not_(requirement), evidence=evidence)),),
+                (SubSpec(assumption_ids + rule_ids, and_(activation, not_(requirement), evidence=evidence)),),
                 primary=True,
             )
         )
@@ -343,7 +353,7 @@ def build_specs(query: SolverQuery) -> list:
             if requirement.op == "and":
                 for index, atom in enumerate(conjuncts(requirement)):
                     goal = and_(activation, not_(atom), evidence=evidence)
-                    specs.append(CheckSpec(f"atom_{index}", (SubSpec(fact_ids + rule_ids, goal),)))
+                    specs.append(CheckSpec(f"atom_{index}", (SubSpec(assumption_ids + rule_ids, goal),)))
 
     # step 5: explicit conflicts
     conflict_subs = []
@@ -354,9 +364,9 @@ def build_specs(query: SolverQuery) -> list:
             not_(requirement),
             evidence=evidence,
         )
-        conflict_subs.append(SubSpec(fact_ids + rule_ids, goal))
+        conflict_subs.append(SubSpec(assumption_ids + rule_ids, goal))
     if not conflict_subs:
-        conflict_subs.append(SubSpec(fact_ids + rule_ids, FALSE))
+        conflict_subs.append(SubSpec(assumption_ids + rule_ids, FALSE))
     specs.append(CheckSpec("conflict", tuple(conflict_subs)))
 
     # step 5: permissions
@@ -366,7 +376,7 @@ def build_specs(query: SolverQuery) -> list:
             if not _same_action(perm, proh):
                 continue
             goal = and_(activation_expr(perm), activation_expr(proh), evidence=evidence)
-            permission_subs.append(SubSpec(fact_ids + rule_ids, goal))
+            permission_subs.append(SubSpec(assumption_ids + rule_ids, goal))
     if not is_permission:
         for perm in permission_rules(query):
             if not _same_action(target, perm):
@@ -378,15 +388,15 @@ def build_specs(query: SolverQuery) -> list:
                 not_(requirement),
                 evidence=evidence,
             )
-            permission_subs.append(SubSpec(fact_ids + rule_ids, goal))
+            permission_subs.append(SubSpec(assumption_ids + rule_ids, goal))
     if target.modality is Modality.PERMISSION and query.protective_permission:
         for proh in prohibition_rules(query):
             if not _same_action(target, proh):
                 continue
             goal = and_(activation, activation_expr(proh), evidence=evidence)
-            permission_subs.append(SubSpec(fact_ids + rule_ids, goal))
+            permission_subs.append(SubSpec(assumption_ids + rule_ids, goal))
     if not permission_subs:
-        permission_subs.append(SubSpec(fact_ids + rule_ids, FALSE))
+        permission_subs.append(SubSpec(assumption_ids + rule_ids, FALSE))
     specs.append(CheckSpec("permission_conflict", tuple(permission_subs)))
 
     # scope and strength checks (only well defined for a single match)
@@ -407,7 +417,7 @@ def build_specs(query: SolverQuery) -> list:
         specs.append(
             CheckSpec(
                 "internal_entails_target",
-                (SubSpec(fact_ids + rule_ids, entails),),
+                (SubSpec(assumption_ids + rule_ids, entails),),
             )
         )
         stricter = and_(
@@ -420,19 +430,19 @@ def build_specs(query: SolverQuery) -> list:
         specs.append(
             CheckSpec(
                 "content_stricter",
-                (SubSpec(fact_ids, stricter),),
+                (SubSpec(assumption_ids, stricter),),
             )
         )
         specs.append(
             CheckSpec(
                 "target_scope_subset",
-                (SubSpec(fact_ids + rule_ids, and_(activation, not_(match_activation), evidence=evidence)),),
+                (SubSpec(assumption_ids + rule_ids, and_(activation, not_(match_activation), evidence=evidence)),),
             )
         )
         specs.append(
             CheckSpec(
                 "internal_scope_subset",
-                (SubSpec(fact_ids + rule_ids, and_(match_activation, not_(activation), evidence=evidence)),),
+                (SubSpec(assumption_ids + rule_ids, and_(match_activation, not_(activation), evidence=evidence)),),
             )
         )
 
@@ -450,6 +460,20 @@ _STATUS_TO_SOLVER = {
     "error": SolverStatus.ERROR,
     "skipped": SolverStatus.UNKNOWN,
 }
+
+def _background_of(query: SolverQuery) -> BackgroundIR:
+    """The background theory B of a query.
+
+    The background is compiled once per query and reused by every backend and
+    by the protocol itself, so that the Z3 backend, the Lean backend and the
+    independent oracle cannot disagree about what the background says.
+    """
+    if query.background is not None:
+        return query.background
+    return compile_background(
+        query.snapshot, query.facts, (query.target, *query.rules)
+    )
+
 
 def admitted_facts(query: SolverQuery) -> tuple[Fact, ...]:
     return tuple(fact for fact in query.facts if fact.status is InterpretationStatus.VALIDATED)
@@ -504,6 +528,8 @@ def _semantic_unresolved(query: SolverQuery) -> list:
     for fact in query.facts:
         if fact.status is not InterpretationStatus.VALIDATED:
             out.append(Unresolved(id=f"fact:{fact.id}", reason="background fact is unvalidated"))
+    for item in _background_of(query).unresolved:
+        out.append(item)
     for fid in query.missing_facts:
         out.append(
             Unresolved(

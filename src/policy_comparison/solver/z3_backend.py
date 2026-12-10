@@ -29,6 +29,7 @@ import z3
 
 from policy_comparison.schemas import Expr, ExprTypeKind, Norm
 
+from .background import background_assumptions
 from .ir import (
     UnsupportedFragment,
     collect_slots,
@@ -74,7 +75,12 @@ class _Encoder:
 
     def __init__(self, query: SolverQuery) -> None:
         self.query = query
-        self.table = collect_slots([query.target, *query.rules], admitted_facts(query))
+        background = background_assumptions(query)
+        self.table = collect_slots(
+            [query.target, *query.rules],
+            admitted_facts(query),
+            extra=tuple(background.values()),
+        )
         self.bits: Dict[str, z3.ExprRef] = {}
         self.nums: Dict[str, z3.ExprRef] = {}
         for key in self.table.bits:
@@ -281,6 +287,8 @@ class Z3Backend(SolverBackend):
             out[f"fact:{fact.id}"] = fact.expr
         for rule in query.rules:
             out[f"rule:{rule.rule_id}"] = rule_constraint_expr(rule)
+        # the background axioms (validated registry relations)
+        out.update(background_assumptions(query))
         return out
 
     def _new_solver(self, timeout_ms: int) -> z3.Solver:

@@ -6,12 +6,17 @@
 | ID  | 输入条件                                             | 排除/定位            |
 |-----|----------------------------------------------------|---------------------|
 | E1  | 当前 v1 词面召回 (整条条款 Top12)                  | 基线                |
-| E2  | M1 混合召回 (逐概念检索) + 条款上下文              | 候选检索影响        |
+| E2L | M1 混合召回 (逐概念检索) + 条款上下文, **hash 词法基线** | 候选检索影响 (词法基线对照) |
+| E2  | 同 E2L, 但检索接入**真实语义 Embedding** (Qwen3-Embedding-4B + 交叉编码重排) | 候选检索影响 (真实语义) |
 | E3  | 完整 gold registry (有限测试域, 预算/截断明确)      | 候选漏召与上下文长度 |
 | E4  | 该 Item 的正确必需 concept IDs + 定义 + 签名        | 排除候选召回        |
 | E5  | E4 + 人工语义分解 + mention->symbol/参数绑定        | 单独测逻辑编译      |
 
 E3/E4/E5 是 **oracle 上界**, 不是可部署性能; 报告里必须标出来。
+
+**hash 与真实语义必须分组**: E2L 是字符 n-gram 哈希词法基线, E2 才是真实语义
+Embedding 实验。E2 的语义服务不可达时必须标 BLOCKED, 不得用 E2L 的结果冒充。
+另外 E5/E6/E7/E4 的 E1 目录里 `E5` 需要人工 gold 分解, 不属于自动流程。
 
 所有 arm 使用同一模型、同一提示词版本族、同一评测口径 (三级行为评价 +
 逐例错误分类), 失败样例逐条留档。
@@ -58,10 +63,13 @@ from run_m2_experiment import (  # noqa: E402
     score_cases,
 )
 
-ARMS = ("E1", "E2", "E3", "E4", "E5")
+ARMS = ("E1", "E2L", "E2", "E3", "E4", "E5")
 
 #: oracle 上界 arm: 输入不是自动流程能拿到的
 ORACLE_ARMS = ("E3", "E4", "E5")
+
+#: 需要真实语义 Embedding 服务的 arm (Issue #3 的 E2 合同)
+SEMANTIC_ARMS = ("E2",)
 
 
 def _cases_by_item() -> dict[str, list]:
@@ -75,7 +83,7 @@ def _concept_by_id() -> dict[str, Concept]:
     return {c.id: c for c in GOLD_REGISTRY.concepts}
 
 
-def build_arm_input(arm: str, gold_item, item, resolver):
+def build_arm_input(arm: str, gold_item, item, resolver, semantic_encoder=None):
     """给出该 arm 的候选表、上下文与提示块。"""
     concepts = _concept_by_id()
     contexts = resolver.contexts_for(item)
@@ -88,8 +96,18 @@ def build_arm_input(arm: str, gold_item, item, resolver):
         candidates = tuple(lexical_candidates(GOLD_REGISTRY, item.text, limit=12))
         contexts = []
         prompt_version = COMPILER_PROMPT_VERSION
-    elif arm == "E2":
+    elif arm == "E2L":
+        # hash 词法基线 + M1 混合召回 (只做逐概念检索, 不含真实语义向量)。
+        # 与 E2 分组报告, 避免把 hash 结果当成语义实验结果。
         retrieval = retrieve_for_clause(GOLD_REGISTRY, item, limit=16)
+        candidates = retrieval.candidates
+        bindings = tuple(retrieval.binding_lines())
+    elif arm == "E2":
+        # Issue #3 的 E2 合同: 同 v1 编译器, 改**真实语义 embedding** +
+        # M1 混合召回。语义服务不可达时该臂必须 BLOCKED, 不得退回 hash。
+        retrieval = retrieve_for_clause(
+            GOLD_REGISTRY, item, limit=16, semantic_encoder=semantic_encoder
+        )
         candidates = retrieval.candidates
         bindings = tuple(retrieval.binding_lines())
     elif arm == "E3":
@@ -114,10 +132,10 @@ def build_arm_input(arm: str, gold_item, item, resolver):
     }
 
 
-def run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
+def run_item(arm: str, gold_item, backend, cases, resolver, semantic_encoder=None) -> dict:
     """跑一条条款。失败被记录而不是中断整轮实验 (分母仍保留)。"""
     try:
-        return _run_item(arm, gold_item, backend, cases, resolver)
+        return _run_item(arm, gold_item, backend, cases, resolver, semantic_encoder)
     except Exception as exc:  # noqa: BLE001
         return {
             "arm": arm,
@@ -152,9 +170,9 @@ def run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
         }
 
 
-def _run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
+def _run_item(arm: str, gold_item, backend, cases, resolver, semantic_encoder=None) -> dict:
     item = gold_item_to_item(gold_item)
-    spec = build_arm_input(arm, gold_item, item, resolver)
+    spec = build_arm_input(arm, gold_item, item, resolver, semantic_encoder)
     started = time.perf_counter()
 
     if arm == "E1":
@@ -246,13 +264,14 @@ def _run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
     }
 
 
-def run_arm(arm: str, backend, items, cases_by_item, resolver) -> dict:
+def run_arm(arm: str, backend, items, cases_by_item, resolver, semantic_encoder=None) -> dict:
     started = time.perf_counter()
     rows: list[dict] = []
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [
             pool.submit(
-                run_item, arm, gold_item, backend, cases_by_item.get(gold_item.id, ()), resolver
+                run_item, arm, gold_item, backend, cases_by_item.get(gold_item.id, ()),
+                resolver, semantic_encoder
             )
             for gold_item in items
         ]
@@ -347,6 +366,11 @@ def main() -> int:
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--out", default="artifacts/local/m2/ablation_e1_e5.json")
+    parser.add_argument(
+        "--semantic-endpoint",
+        default=None,
+        help="真实语义 Embedding 服务端点 (默认取 RETRIEVER_ENDPOINT)",
+    )
     args = parser.parse_args()
 
     from policy_comparison.compiler.backends import build_pipechina_backends
@@ -365,28 +389,64 @@ def main() -> int:
     cases_by_item = _cases_by_item()
     resolver = context_resolver()
 
+    # 真实语义 Embedding 服务 (E2 合同要求)。不可达时 E2 标记 BLOCKED,
+    # 绝不用字符 n-gram 哈希基线冒充语义实验结果。
+    semantic_encoder = None
+    semantic_status: dict = {"enabled": False}
+    if any(arm in SEMANTIC_ARMS for arm in arms):
+        from policy_comparison.ontology.semantic_service import (
+            RemoteSemanticEncoder,
+            SemanticServiceConfig,
+            ensure_endpoint,
+        )
+
+        config = SemanticServiceConfig(
+            endpoint=args.semantic_endpoint
+            or SemanticServiceConfig.from_env().endpoint
+        )
+        config, status = ensure_endpoint(config)
+        semantic_status = {
+            "enabled": bool(status.get("available")),
+            "endpoint": config.endpoint,
+            "model": status.get("model"),
+            "source": status.get("source"),
+            "tunnel": status.get("tunnel"),
+        }
+        if status.get("available"):
+            semantic_encoder = RemoteSemanticEncoder(config)
+        else:
+            semantic_status["reason"] = (
+                "真实语义 embedding 服务不可达 (端点 " + config.endpoint + "); "
+                "E2 必须标记 BLOCKED, 不得退回字符 n-gram 哈希基线。"
+            )
+
     payload: dict = {
-        "version": "m2-ablation-e1e5-1.0.0",
+        "version": "m2-ablation-e1e5-1.1.0",
         "backend": {"name": backend.name, "model": backend.model},
         "items": len(items),
         "gold_sanity": gold_sanity(),
-        "blocked": [
-            {
-                "arm": "E2",
-                "item": "真实语义 embedding 变体",
-                "reason": (
-                    "本机与可用网关均无真实语义 embedding 服务端点: 网关无 /embeddings, "
-                    "上一版的 retriever 服务与模型权重不在本机, huggingface 不可达。"
-                    "E2 本次以 M1 混合召回 (字符 n-gram 哈希词法基线) 实跑, "
-                    "真实语义 embedding 分支标记为 BLOCKED。"
-                ),
-            }
-        ],
+        "semantic_service": semantic_status,
+        "blocked": [],
         "arms": {},
     }
 
     for arm in arms:
-        payload["arms"][arm] = run_arm(arm, backend, items, cases_by_item, resolver)
+        if arm in SEMANTIC_ARMS and semantic_encoder is None:
+            payload["blocked"].append({
+                "arm": arm,
+                "item": "真实语义 embedding 变体",
+                "reason": semantic_status.get("reason", "真实语义服务不可达"),
+            })
+            payload["arms"][arm] = {
+                "arm": arm,
+                "status": "BLOCKED",
+                "reason": semantic_status.get("reason", "真实语义服务不可达"),
+                "items": 0,
+            }
+            continue
+        payload["arms"][arm] = run_arm(
+            arm, backend, items, cases_by_item, resolver, semantic_encoder
+        )
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(

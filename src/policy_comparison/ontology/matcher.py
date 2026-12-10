@@ -349,6 +349,7 @@ def retrieve_candidates(
     k: int = 20,
     channels: Optional[Iterable[RecallChannel]] = None,
     pool: int = 50,
+    semantic_hits: Optional[Sequence[tuple[str, float]]] = None,
 ) -> list[Candidate]:
     """Retrieve candidate concepts for one mention proposal.
 
@@ -369,6 +370,10 @@ def retrieve_candidates(
     ngram_hits: list[str] = []
     lexical_hits: list[str] = []
     embedding_hits: list[str] = []
+    #: 真实语义通道的命中 (Qwen3-Embedding-4B + 交叉编码重排)。
+    #: 由调用方批量查询后注入, 避免每个提及单独往返一次远程服务。
+    #: 注意: 局部名不能与参数同名, 否则参数会被覆盖, 语义命中永远进不了融合。
+    semantic_channel_hits: list[str] = []
     context_hits: list[str] = []
     definition_hits: list[str] = []
 
@@ -455,6 +460,16 @@ def retrieve_candidates(
             )
         ]
 
+    # -- channel 5b: real semantic embedding ----------------------------
+    # 命中由调用方批量查询远程真实语义服务后注入 (Qwen3-Embedding-4B 稠密
+    # 向量 + bge-reranker-v2-m3 交叉编码重排)。这里只做通道归一与融合。
+    if RecallChannel.SEMANTIC in enabled and semantic_hits:
+        semantic_channel_hits = [
+            cid
+            for cid, _score in semantic_hits
+            if cid in allowed_set
+        ]
+
     # -- channel 6: context co-occurrence -------------------------------
     if RecallChannel.CONTEXT in enabled:
         context_hits = [
@@ -478,6 +493,7 @@ def retrieve_candidates(
         (RecallChannel.NGRAM, _dedupe(ngram_hits)),
         (RecallChannel.LEXICAL, _dedupe(lexical_hits)),
         (RecallChannel.EMBEDDING, _dedupe(embedding_hits)),
+        (RecallChannel.SEMANTIC, _dedupe(semantic_channel_hits)),
         (RecallChannel.CONTEXT, _dedupe(context_hits)),
         (RecallChannel.DEFINITION, _dedupe(definition_hits)),
     ]

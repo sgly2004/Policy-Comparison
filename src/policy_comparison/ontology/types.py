@@ -52,7 +52,10 @@ class RecallChannel(str, Enum):
                      the surface under the containment guard);
     * NGRAM       -- character n-gram overlap of the surface and the names;
     * LEXICAL     -- Okapi BM25 over the tokenised concept documents;
-    * EMBEDDING   -- cosine over the hashed character n-gram TF-IDF space;
+    * EMBEDDING   -- cosine over the hashed character n-gram TF-IDF space
+    #               (lexical baseline only);
+    * SEMANTIC    -- dense vectors from a real semantic embedding model
+    #               (Qwen3-Embedding) plus a cross-encoder reranker;
     * CONTEXT     -- co-occurrence of the concepts in the context window of
                      the mention and in the same source item.
 
@@ -65,6 +68,10 @@ class RecallChannel(str, Enum):
     NGRAM = "ngram"
     LEXICAL = "lexical"
     EMBEDDING = "embedding"
+    #: 真实语义 Embedding 通道 (服务器上的 Qwen3-Embedding-4B 稠密向量
+    #: + bge-reranker-v2-m3 交叉编码重排)。与 EMBEDDING 的字符 n-gram
+    #: 哈希词法基线严格区分: 后者只作词法基线, 不能当作语义实验。
+    SEMANTIC = "semantic"
     CONTEXT = "context"
     DEFINITION = "definition"
     LLM_EXPANDED = "llm_expanded"
@@ -88,8 +95,22 @@ class RecallChannel(str, Enum):
 
     @classmethod
     def embedding_only(cls) -> tuple["RecallChannel", ...]:
-        """The channels of arm B (embedding only)."""
+        """The channels of arm B (hashed lexical baseline only)."""
         return (cls.EMBEDDING,)
+
+    @classmethod
+    def semantic_only(cls) -> tuple["RecallChannel", ...]:
+        """The real semantic embedding channel only.
+
+        与 `embedding_only` (字符 n-gram 哈希词法基线) 严格分组: R1-01 要求
+        hash 与真实 embedding 的结果不得混报。
+        """
+        return (cls.SEMANTIC,)
+
+    @classmethod
+    def hybrid_semantic(cls) -> tuple["RecallChannel", ...]:
+        """混合召回 + 真实语义通道 (hash 与真实 embedding 分组的对照臂)。"""
+        return cls.hybrid() + (cls.SEMANTIC,)
 
 
 class JudgeBackend(str, Enum):

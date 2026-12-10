@@ -1,11 +1,17 @@
 """Deterministic local text encoder and vector index for the ontology module.
 
-Doc/01 asks for an *embedding* recall channel.  No pretrained neural encoder
-is available in this environment (torch / transformers are not installed and
-the model hub is not reachable), so the embedding channel uses a deterministic
-hashed character n-gram TF-IDF encoder: it produces a genuine dense vector
-space in which cosine similarity drives retrieval, is reproducible on any
-machine, and needs no key and no network.
+Doc/01 asks for an *embedding* recall channel.  This module provides the
+**lexical baseline** for that channel: a deterministic hashed character n-gram
+TF-IDF encoder.  It produces a dense vector space in which cosine similarity
+drives retrieval, is reproducible on any machine, and needs no key and no
+network.
+
+It is **not** a semantic embedding: the vectors are lexical hashes, so two
+texts with the same characters but different meanings stay close, and two
+paraphrases with different characters stay far apart.  The real semantic
+channel (Qwen3-Embedding-4B + a cross-encoder reranker) lives in
+`ontology/semantic_service.py` and is registered as `RecallChannel.SEMANTIC`;
+R1-01 requires the two to be reported separately and never mixed.
 
 The encoder is fitted on the corpus (for IDF), then vectors are stored in a
 sparse inverted index so that candidate retrieval stays sub-linear in the

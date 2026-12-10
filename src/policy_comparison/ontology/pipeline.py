@@ -72,6 +72,7 @@ from .types import (
     ExtractReport,
     MentionProposal,
     MergeRecord,
+    RecallChannel,
     RelationProposal,
     RegistryDelta,
     SplitRecord,
@@ -243,6 +244,7 @@ class OntologyBuilder:
         judge_k: Optional[int] = None,
         merge_mode: str = "checked",
         extractor: Optional[Extractor] = None,
+        semantic_encoder: Optional[object] = None,
     ) -> None:
         if merge_mode not in ("checked", "pairwise"):
             raise ValueError("merge_mode must be 'checked' or 'pairwise'")
@@ -252,6 +254,9 @@ class OntologyBuilder:
         self.judge_k = self.k if judge_k is None else int(judge_k)
         self.merge_mode = merge_mode
         self.extractor = extractor or RuleExtractor()
+        #: 真实语义编码器 (服务器上的 Qwen3-Embedding-4B 服务)。
+        #: 为 None 时语义通道不参与召回, 词法基线照常工作。
+        self.semantic_encoder = semantic_encoder
 
     def _judge(
         self,
@@ -263,12 +268,67 @@ class OntologyBuilder:
         ctx = JudgementContext(mention=mention, candidate=candidate)
         return self.judge.judge(lhs, rhs, ctx)
 
+    def _semantic_hits(
+        self,
+        proposals: Sequence[MentionProposal],
+        concepts: Sequence[Concept],
+    ) -> dict[str, list[tuple[str, float]]]:
+        """批量查询真实语义服务, 得到每个提及的语义召回命中。
+
+        远程服务一次请求可以带多个查询, 因此必须批量调用; 每个提及单独
+        往返会把延迟与 GPU 占用放大一个数量级。
+        """
+        if self.semantic_encoder is None or not proposals:
+            return {}
+        from .semantic_service import semantic_recall_for_mentions
+
+        if not concepts:
+            return {}
+        surfaces = [proposal.surface for proposal in proposals]
+        recall = semantic_recall_for_mentions(
+            self.semantic_encoder, concepts, surfaces
+        )
+        out: dict[str, list[tuple[str, float]]] = {}
+        for proposal in proposals:
+            out[proposal.id] = list(recall.get(proposal.surface, ()))
+        return out
+
     # -- build -----------------------------------------------------------
     def build(
         self,
         items: Sequence,
         snapshot: Optional[RegistrySnapshot] = None,
         preserve_order: bool = False,
+    ) -> BuildResult:
+        """批量构建注册表。
+
+        启用真实语义通道时需要**两阶段**: 批量构建中概念词表是边建边长的,
+        第一轮结束时才成形, 而语义检索需要一个可匹配的候选词表。因此先跑
+        一轮 bootstrap 建出词表, 再用它作语义召回的候选池重跑一遍。
+
+        bootstrap 只用本地确定性逻辑, 不额外调用模型; 真实语义服务在第二轮
+        真正参与召回。
+        """
+        if (
+            self.channels
+            and RecallChannel.SEMANTIC in self.channels
+            and self.semantic_encoder is not None
+        ):
+            bootstrap = self._build_once(items, snapshot, preserve_order)
+            return self._build_once(
+                items,
+                snapshot,
+                preserve_order,
+                semantic_pool=bootstrap.snapshot.concepts,
+            )
+        return self._build_once(items, snapshot, preserve_order)
+
+    def _build_once(
+        self,
+        items: Sequence,
+        snapshot: Optional[RegistrySnapshot] = None,
+        preserve_order: bool = False,
+        semantic_pool: Optional[Sequence[Concept]] = None,
     ) -> BuildResult:
         """Batch construction of the registry.
 
@@ -294,6 +354,18 @@ class OntologyBuilder:
         index = RegistryIndex.build(base)
         retrieved_by_proposal: dict[str, list[Candidate]] = {}
         premerge_bindings: dict[str, str] = {}
+        # 第二阶段: 用 bootstrap 出来的概念词表作语义召回的候选池。这些概念
+        # 必须先进入 concepts/index, 否则召回命中的 id 会被后续查找丢弃。
+        if semantic_pool:
+            for concept in semantic_pool:
+                concepts.setdefault(concept.id, concept)
+                if concept.id not in index.concepts:
+                    index.add(concept)
+        semantic_hits = (
+            self._semantic_hits(proposals, list(concepts.values()))
+            if semantic_pool
+            else {}
+        )
 
         for proposal in proposals:
             candidates = retrieve_candidates(
@@ -302,6 +374,7 @@ class OntologyBuilder:
                 index=index,
                 k=self.k,
                 channels=self.channels,
+                semantic_hits=semantic_hits.get(proposal.id),
             )
             retrieved_by_proposal[proposal.id] = list(candidates)
             proposal_concept = self._materialise(proposal, concepts)

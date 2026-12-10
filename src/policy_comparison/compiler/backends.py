@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -20,10 +21,31 @@ from typing import Any, Optional
 from .ports import LLMRequest, LLMResponse, LLMUsage
 
 
+#: 管网网关对单个应用有并行上限 (limitParallel=5)。多个实验脚本同时运行时,
+#: 本进程内的并发闸门必须把总量压到上限之下, 否则网关会用
+#: 401 "Concurrency limit exceeded" 拒绝请求, 实验结果会被误判成
+#: "模型质量差"。这里留一条安全余量。
+GATEWAY_MAX_PARALLEL = 4
+
+#: 进程内共享的并发闸门 (跨线程)。
+_GATEWAY_SEMAPHORE = threading.BoundedSemaphore(GATEWAY_MAX_PARALLEL)
+
+#: 并发限流时的最大重试次数 (远高于普通瞬时错误)。
+CONCURRENCY_RETRY_ATTEMPTS = 8
+
+#: 瞬时连接故障 (SSL EOF / ECONNRESET) 的最大重试次数。
+NETWORK_RETRY_ATTEMPTS = 10
+
+
 def post_gateway_json(
     url: str, body: dict, headers: dict, timeout: float, *, attempts: int = 1,
 ) -> bytes:
-    """Retry narrowly scoped transient errors while keeping TLS verification."""
+    """Retry narrowly scoped transient errors while keeping TLS verification.
+
+    网关的并发上限用 401 "Concurrency limit exceeded" 表达, 不是鉴权失败。
+    因此这里同时做两件事: 用进程内信号量把在途请求压在上限之下, 并对限流
+    给予远多于普通瞬时错误的重试次数与更长的退避。
+    """
     import http.client
 
     request = urllib.request.Request(
@@ -31,10 +53,14 @@ def post_gateway_json(
         headers=headers, method="POST",
     )
     context = ssl_context()
-    for attempt in range(attempts):
+    total_attempts = max(1, int(attempts))
+    attempt = 0
+    while attempt < total_attempts:
+        attempt += 1
         try:
-            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
-                return response.read()
+            with _GATEWAY_SEMAPHORE:
+                with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+                    return response.read()
         except urllib.error.HTTPError as exc:
             transient = exc.code in {429, 502, 503, 504}
             if exc.code == 401:
@@ -49,18 +75,27 @@ def post_gateway_json(
                 if not transient:
                     raise
                 exc.close()
-                if attempt + 1 >= attempts:
+                if attempt >= total_attempts:
                     raise
-                time.sleep(2 ** attempt)
+                total_attempts = max(total_attempts, CONCURRENCY_RETRY_ATTEMPTS)
+                time.sleep(min(30.0, 2.0 ** min(attempt, 5)))
                 continue
-            if not transient or attempt + 1 >= attempts:
+            if not transient or attempt >= total_attempts:
                 raise
             exc.close()
         except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.RemoteDisconnected) as exc:
             reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             transient = isinstance(reason, (ConnectionError, TimeoutError, ssl.SSLEOFError))
-            if not transient or attempt + 1 >= attempts:
+            if not transient:
                 raise
+            if attempt >= total_attempts:
+                raise
+            # 网关在持续高压下会直接重置连接 (SSL EOF / ECONNRESET)。这同样是
+            # 瞬时故障, 必须给与限流同等的重试次数与更长的退避, 否则整轮
+            # 实验会被误判成"模型不可用"。
+            total_attempts = max(total_attempts, NETWORK_RETRY_ATTEMPTS)
+            time.sleep(min(20.0, 1.5 * (2 ** min(attempt, 4))))
+            continue
         time.sleep(2 ** attempt)
     raise ValueError("attempts must be positive")
 

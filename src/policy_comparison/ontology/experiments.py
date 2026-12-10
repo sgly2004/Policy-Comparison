@@ -96,6 +96,18 @@ ARM_SPECS: dict[str, ArmSpec] = {
         channels=HYBRID,
         merge_mode="pairwise",
     ),
+    "S": ArmSpec(
+        arm="S",
+        description="真实语义 Embedding 召回 (Qwen3-Embedding-4B + 交叉编码重排), 无全局修复",
+        channels=RecallChannel.semantic_only(),
+        merge_mode="pairwise",
+    ),
+    "H": ArmSpec(
+        arm="H",
+        description="六通道混合召回 + 真实语义通道 + 关系判定 + 全局修复",
+        channels=RecallChannel.hybrid_semantic(),
+        merge_mode="checked",
+    ),
     "D": ArmSpec(
         arm="D",
         description="C + 全局修复（union-find、环检查、去重）",
@@ -334,6 +346,7 @@ def run_arm(
     k: int = 20,
     judge_k: Optional[int] = None,
     preserve_order: bool = False,
+    semantic_encoder: Optional[object] = None,
 ) -> ArmResult:
     """Run one arm and compute every metric of the acceptance list."""
     judge, client = _make_judge(spec)
@@ -343,6 +356,7 @@ def run_arm(
         k=k,
         judge_k=judge_k,
         merge_mode=spec.merge_mode,
+        semantic_encoder=semantic_encoder,
     )
     started = time.perf_counter()
     result = builder.build(items, preserve_order=preserve_order)
@@ -495,12 +509,15 @@ def run_all_arms(
     arms: Sequence[str] = ("A", "B", "C", "D"),
     k: int = 20,
     judge_k: Optional[int] = None,
+    semantic_encoder: Optional[object] = None,
 ) -> dict:
     """Run every arm and return the machine readable report."""
     out: dict = {"arms": {}}
     for name in arms:
         spec = ARM_SPECS[name]
-        arm = run_arm(spec, items, gold, k=k, judge_k=judge_k)
+        arm = run_arm(
+            spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder
+        )
         out["arms"][name] = arm.to_dict()
     return out
 
@@ -514,9 +531,12 @@ def compare_incremental_vs_batch(
     judge_k: Optional[int] = None,
     seeds: Sequence[int] = (11, 23, 37),
     baseline: Optional[ArmResult] = None,
+    semantic_encoder: Optional[object] = None,
 ) -> dict:
     """Compare three actual incrementally applied batches in each input order."""
-    batch = baseline or run_arm(spec, items, gold, k=k, judge_k=judge_k)
+    batch = baseline or run_arm(
+        spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder
+    )
 
     def bindings(snapshot: RegistrySnapshot) -> dict[str, str]:
         return {
@@ -591,6 +611,7 @@ def order_sensitivity(
     seeds: Sequence[int] = (11, 23, 37),
     k: int = 20,
     judge_k: Optional[int] = None,
+    semantic_encoder: Optional[object] = None,
 ) -> dict:
     """Run the same batch in three seeded orders and compare the outcome.
 
@@ -602,7 +623,10 @@ def order_sensitivity(
     for seed in seeds:
         order = list(items)
         random.Random(seed).shuffle(order)
-        arm = run_arm(spec, order, gold, k=k, judge_k=judge_k, preserve_order=True)
+        arm = run_arm(
+            spec, order, gold, k=k, judge_k=judge_k, preserve_order=True,
+            semantic_encoder=semantic_encoder,
+        )
         runs.append(
             {
                 "seed": seed,
@@ -639,6 +663,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--raw-out", help="write full predictions and candidate decisions")
     parser.add_argument("--split", choices=["dev", "test", "all"], default="test")
     parser.add_argument("--arms", nargs="+", choices=tuple(ARM_SPECS), default=list(ARM_SPECS))
+    parser.add_argument(
+        "--semantic-endpoint",
+        default=None,
+        help=(
+            "真实语义 Embedding 服务端点 (默认取 RETRIEVER_ENDPOINT)。"
+            "提供后, S/H 臂会真正走服务器上的 Qwen3-Embedding-4B; "
+            "不可达时这两臂标记 BLOCKED, 不退化为哈希基线。"
+        ),
+    )
     parser.add_argument("--k", type=int, default=20, help="candidates per mention")
     parser.add_argument("--judge", choices=["deterministic", "llm"], default="deterministic")
     parser.add_argument("--provider", choices=["glm", "deepseek"], default="glm")
@@ -647,6 +680,37 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     items, gold = load_gold(Path(args.gold), "" if args.split == "all" else args.split)
+
+    # 真实语义编码器: 只有 S/H 臂需要; 不可达时这两臂记 BLOCKED。
+    semantic_encoder = None
+    semantic_status: dict = {"enabled": False}
+    needs_semantic = any(
+        RecallChannel.SEMANTIC in ARM_SPECS[name].channels for name in args.arms
+    )
+    if needs_semantic:
+        from .semantic_service import (
+            RemoteSemanticEncoder,
+            SemanticServiceConfig,
+            ensure_endpoint,
+        )
+
+        config = SemanticServiceConfig(
+            endpoint=args.semantic_endpoint
+            or SemanticServiceConfig.from_env().endpoint
+        )
+        config, status = ensure_endpoint(config)
+        semantic_status = {
+            "enabled": bool(status.get("available")),
+            "endpoint": config.endpoint,
+            "model": status.get("model"),
+            "source": status.get("source"),
+            "tunnel": status.get("tunnel"),
+        }
+        if status.get("available"):
+            semantic_encoder = RemoteSemanticEncoder(config)
+        else:
+            semantic_status["blocked"] = True
+            semantic_status["reason"] = "真实语义服务不可达; 不得退化为哈希基线"
     report: dict = {
         "arms": {},
         "settings": {
@@ -661,6 +725,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "items": len(items),
             "gold_mentions": gold.mention_count,
             "gold_equivalent_pairs": len(gold.equivalent_pairs),
+            "semantic_service": semantic_status,
         },
     }
     raw_report: dict = {"arms": {}, "settings": report["settings"]}
@@ -669,7 +734,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     failed = False
     for name in args.arms:
         spec = ARM_SPECS[name]
-        if args.judge == "llm" and name in {"C", "D"}:
+        if args.judge == "llm" and name in {"C", "D", "H"}:
             spec = ArmSpec(
                 arm=spec.arm,
                 description=spec.description,
@@ -678,8 +743,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 judge=args.judge,
                 provider=args.provider,
             )
+        if RecallChannel.SEMANTIC in spec.channels and semantic_encoder is None:
+            report["arms"][name] = {
+                "status": "BLOCKED",
+                "reason": semantic_status.get("reason", "真实语义服务不可达"),
+                "channels": [c.value for c in spec.channels],
+            }
+            raw_report["arms"][name] = report["arms"][name]
+            failed = True
+            continue
         try:
-            arm = run_arm(spec, items, gold, k=args.k)
+            arm = run_arm(spec, items, gold, k=args.k, semantic_encoder=semantic_encoder)
             report["arms"][name] = arm.to_dict()
             if args.raw_out:
                 raw_report["arms"][name] = arm.to_dict(raw=True)

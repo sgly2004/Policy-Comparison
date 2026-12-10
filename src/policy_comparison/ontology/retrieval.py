@@ -178,6 +178,7 @@ def retrieve_for_mention(
     min_score: float = DEFAULT_MIN_SCORE,
     margin: float = DEFAULT_MARGIN,
     expand: bool = True,
+    semantic_hits: Optional[Sequence[tuple[str, float]]] = None,
 ) -> MentionRetrieval:
     """逐概念召回 + 消歧 + 绑定判定。
 
@@ -206,6 +207,7 @@ def retrieve_for_mention(
         snapshot,
         index=index,
         k=limit,
+        semantic_hits=semantic_hits,
     )
     candidates = _dedupe([c for c in raw if c.score >= min_score])
     expanded = False
@@ -218,6 +220,7 @@ def retrieve_for_mention(
             index=index,
             k=limit * EXPANSION_FACTOR,
             pool=limit * EXPANSION_FACTOR * 2,
+            semantic_hits=semantic_hits,
         )
         candidates = _dedupe([c for c in raw if c.score >= min_score * 0.6])
 
@@ -311,6 +314,8 @@ def retrieve_for_clause(
     mentions: Optional[Iterable[MentionProposal]] = None,
     min_score: float = DEFAULT_MIN_SCORE,
     margin: float = DEFAULT_MARGIN,
+    semantic_encoder: Optional[object] = None,
+    semantic_limit: int = 8,
 ) -> ClauseRetrieval:
     """对一条条款做逐概念检索, 并合并成候选词表。
 
@@ -322,6 +327,18 @@ def retrieve_for_clause(
         from .extract import extract_mentions
 
         mentions = extract_mentions([item])
+    mentions = list(mentions)
+
+    # 真实语义通道: 一次远程请求批量召回所有提及的语义候选。
+    semantic_by_surface: dict[str, list[tuple[str, float]]] = {}
+    if semantic_encoder is not None and mentions:
+        from .semantic_service import semantic_recall_for_mentions
+
+        surfaces = [proposal.surface for proposal in mentions]
+        semantic_by_surface = semantic_recall_for_mentions(
+            semantic_encoder, list(snapshot.concepts), surfaces, limit=semantic_limit
+        )
+
     retrievals: list[MentionRetrieval] = []
     for proposal in mentions:
         retrievals.append(
@@ -331,6 +348,7 @@ def retrieve_for_clause(
                 index=index,
                 min_score=min_score,
                 margin=margin,
+                semantic_hits=semantic_by_surface.get(proposal.surface),
             )
         )
 

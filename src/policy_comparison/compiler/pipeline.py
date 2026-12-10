@@ -82,6 +82,7 @@ def compile_item(
     prompt_version: str = COMPILER_PROMPT_VERSION_V2,
     candidates_override: Optional[Sequence[object]] = None,
     hints: Optional[Sequence[str]] = None,
+    semantic_encoder: Optional[object] = None,
 ) -> PipelineResult:
     """把一条 Item 编译成 typed Norm。
 
@@ -105,7 +106,10 @@ def compile_item(
         from ..ontology.retrieval import retrieve_for_clause
 
         retrieval = retrieve_for_clause(
-            registry_snapshot, item, limit=candidate_limit
+            registry_snapshot,
+            item,
+            limit=candidate_limit,
+            semantic_encoder=semantic_encoder,
         )
         candidates = retrieval.candidates
         bindings = tuple(retrieval.binding_lines())

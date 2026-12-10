@@ -36,7 +36,24 @@ def post_gateway_json(
             with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
-            if exc.code not in {429, 502, 503, 504} or attempt + 1 >= attempts:
+            transient = exc.code in {429, 502, 503, 504}
+            if exc.code == 401:
+                # 管网网关在并发超过 limitParallel 时用 401 回 "Concurrency
+                # limit exceeded"。这不是鉴权失败, 而是瞬时限流, 必须重试,
+                # 否则整个实验会被误判成"网关不通"。
+                try:
+                    detail = exc.read()[:400].decode("utf-8", "replace")
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                transient = "Concurrency limit" in detail
+                if not transient:
+                    raise
+                exc.close()
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(2 ** attempt)
+                continue
+            if not transient or attempt + 1 >= attempts:
                 raise
             exc.close()
         except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.RemoteDisconnected) as exc:

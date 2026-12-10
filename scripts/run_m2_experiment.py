@@ -34,6 +34,7 @@ from policy_comparison.compiler.behavior_eval import (  # noqa: E402
     check_entailment,
     evaluate_case,
 )
+from policy_comparison.compiler.evaluate import ground_case, norm_status  # noqa: E402
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of  # noqa: E402
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item  # noqa: E402
 from policy_comparison.compiler.prompts import COMPILER_PROMPT_VERSION, REVIEWER_PROMPT_VERSION  # noqa: E402
@@ -159,6 +160,52 @@ def draft_symbols(draft) -> set[str]:
 
 
 def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, registry_ids) -> dict:
+    """跑一条条款, 返回该条的原始预测与分项计数。
+
+    单条失败不能中断整轮实验: 失败被记录为该条的错误, 分母仍然保留。
+    """
+    try:
+        return _evaluate_one(
+            gold_item, group, backend, review_backend, cases_by_item, registry_ids
+        )
+    except Exception as exc:  # noqa: BLE001 - 单条失败必须留痕而不是中断实验
+        return {
+            "item_id": gold_item.id,
+            "accepted_rules": 0,
+            "rejected_rules": 0,
+            "slot_matched": 0,
+            "slot_predicted": 0,
+            "slot_gold": 0,
+            "omitted_slots": [],
+            "unregistered_symbols": [],
+            "hallucinated_symbols": [],
+            "symbol_alias": {},
+            "unresolved": 0,
+            "unknown_item": True,
+            "behavior_matched": 0,
+            "behavior_total": len(cases_by_item.get(gold_item.id, ())),
+            "behavior_unknown": len(cases_by_item.get(gold_item.id, ())),
+            "behavior_atomic_matched": 0,
+            "behavior_atomic_total": 0,
+            "behavior_joint_matched": 0,
+            "behavior_joint_total": 0,
+            "behavior_cases": [],
+            "entailment": {"gold_to_generated": "unsupported", "generated_to_gold": "unsupported",
+                           "equivalent": False, "reason": str(exc), "counterexample": {}},
+            "context_hash": "",
+            "context_lines": 0,
+            "draft_rules": 0,
+            "compile": {"errors": [f"evaluation crashed: {type(exc).__name__}: {exc}"]},
+            "final_rules": [],
+            "review": None,
+            "errors": [f"evaluation crashed: {type(exc).__name__}: {exc}"],
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "elapsed_ms": 0.0,
+        }
+
+
+def _evaluate_one(gold_item, group, backend, review_backend, cases_by_item, registry_ids) -> dict:
     """跑一条条款, 返回该条的原始预测与分项计数。"""
     item = gold_item_to_item(gold_item)
     mode = MODE_FREE if group == "free" else MODE_REGISTRY
@@ -271,7 +318,13 @@ def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
     matched = unknown = 0
     atomic_matched = atomic_total = 0
     joint_matched = joint_total = 0
+    legacy_matched = 0
     outcomes = []
+    expectations = {
+        "violation": ("violated", True),
+        "satisfaction": ("satisfied", True),
+        "inactive": ("active", False),
+    }
     for case in cases:
         if not expect_compilable:
             outcomes.append({
@@ -281,6 +334,16 @@ def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
             })
             unknown += 1
             continue
+        # 旧口径同时报告 (任一条生成规范符合即算整条通过), 便于与上一轮比较
+        attribute, expected_value = expectations[case.expected]
+        legacy_values = [
+            getattr(norm_status(rule, ground_case(rule, case.facts, case.binders, symbol_alias)), attribute)
+            for rule in rules
+        ]
+        legacy_outcome = "match" if expected_value in legacy_values else (
+            "mismatch" if legacy_values and all(v is not None for v in legacy_values) else "unknown"
+        )
+        legacy_matched += legacy_outcome == "match"
         verdict = evaluate_case(
             rules,
             case_id=case.id,
@@ -290,7 +353,11 @@ def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
             bindings=case.binders,
             symbol_alias=symbol_alias,
         )
-        row = {"case_id": case.id, "outcome": verdict.verdict}
+        row = {
+            "case_id": case.id,
+            "outcome": verdict.verdict,
+            "legacy_outcome": legacy_outcome,
+        }
         row.update(verdict.to_dict())
         outcomes.append(row)
         matched += verdict.verdict == "match"
@@ -305,6 +372,7 @@ def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
         "behavior_matched": matched,
         "behavior_total": len(cases),
         "behavior_unknown": unknown,
+        "behavior_legacy_matched": legacy_matched,
         "behavior_atomic_matched": atomic_matched,
         "behavior_atomic_total": atomic_total,
         "behavior_joint_matched": joint_matched,
@@ -363,6 +431,7 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
     prompt_tokens = sum(r.get("prompt_tokens", 0) for r in per_item)
     completion_tokens = sum(r.get("completion_tokens", 0) for r in per_item)
     elapsed_ms = sum(r.get("elapsed_ms", 0.0) for r in per_item)
+    legacy_matched = sum(r.get("behavior_legacy_matched", 0) for r in per_item)
     atomic_matched = sum(r.get("behavior_atomic_matched", 0) for r in per_item)
     atomic_total = sum(r.get("behavior_atomic_total", 0) for r in per_item)
     joint_matched = sum(r.get("behavior_joint_matched", 0) for r in per_item)
@@ -392,6 +461,10 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
         "behavior_total": behavior_total,
         "behavior_unknown": sum(r["behavior_unknown"] for r in per_item),
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_legacy_matched": legacy_matched,
+        "behavior_legacy_rate": (
+            round(legacy_matched / behavior_total, 4) if behavior_total else 0.0
+        ),
         "behavior_atomic_matched": atomic_matched,
         "behavior_atomic_total": atomic_total,
         "behavior_atomic_rate": (
@@ -438,6 +511,7 @@ def run_baseline(limit) -> dict:
     items = GOLD_ITEMS[:limit] if limit else GOLD_ITEMS
     matched = predicted = gold = 0
     behavior_total = behavior_matched = behavior_unknown = 0
+    legacy_matched = 0
     atomic_matched = atomic_total = joint_matched = joint_total = 0
     rules_total = rules_accepted = 0
     rejected = 0
@@ -466,6 +540,7 @@ def run_baseline(limit) -> dict:
         behavior_total += behavior["behavior_total"]
         behavior_matched += behavior["behavior_matched"]
         behavior_unknown += behavior["behavior_unknown"]
+        legacy_matched += behavior["behavior_legacy_matched"]
         atomic_matched += behavior["behavior_atomic_matched"]
         atomic_total += behavior["behavior_atomic_total"]
         joint_matched += behavior["behavior_joint_matched"]
@@ -495,6 +570,10 @@ def run_baseline(limit) -> dict:
         "behavior_total": behavior_total,
         "behavior_unknown": behavior_unknown,
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_legacy_matched": legacy_matched,
+        "behavior_legacy_rate": (
+            round(legacy_matched / behavior_total, 4) if behavior_total else 0.0
+        ),
         "behavior_atomic_matched": atomic_matched,
         "behavior_atomic_total": atomic_total,
         "behavior_atomic_rate": (

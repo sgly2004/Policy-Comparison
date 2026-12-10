@@ -155,6 +155,7 @@ def build_compiler_prompt_v2(
     contexts: Optional[Sequence[str]] = None,
     candidates: Sequence[Concept] = (),
     bindings: Sequence[str] = (),
+    hints: Optional[Sequence[str]] = None,
     schema: Optional[dict] = None,
 ) -> tuple[str, str]:
     """第二版编译提示词: 上下文与逐概念候选绑定都进入提示词。
@@ -194,6 +195,8 @@ def build_compiler_prompt_v2(
     binding_block = _bindings_block(bindings)
     if binding_block:
         parts.append(binding_block.rstrip("\n"))
+    for hint in hints or ():
+        parts.append(hint)
     parts.append("【输出 Schema】")
     parts.append(json.dumps(schema or {}, ensure_ascii=False))
     parts.append("【输出】严格按 Schema 输出 JSON。")

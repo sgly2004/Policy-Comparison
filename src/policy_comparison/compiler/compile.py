@@ -378,6 +378,12 @@ def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
         args = tuple(_atom_to_expr(a, ctx, f"{path}.args[{i}]") for i, a in enumerate(atom.args))
         if not args:
             raise CompileError("布尔连接缺少参数", path)
+        for index, arg in enumerate(args):
+            if arg.type.kind is not ExprTypeKind.BOOL:
+                raise CompileError(
+                    "布尔连接的操作数必须是布尔值",
+                    f"{path}.args[{index}]: {arg.type.kind.value}",
+                )
         ev = ctx.evidence_for(atom.evidence)
         from ..builder import and_, or_
 
@@ -386,6 +392,10 @@ def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
         return (and_(*args, evidence=(ev,)) if isinstance(atom, AndAtom) else or_(*args, evidence=(ev,)))
     if isinstance(atom, NotAtom):
         arg = _atom_to_expr(atom.arg, ctx, f"{path}.arg")
+        if arg.type.kind is not ExprTypeKind.BOOL:
+            raise CompileError(
+                "否定的操作数必须是布尔值", f"{path}.arg: {arg.type.kind.value}"
+            )
         ev = ctx.evidence_for(atom.evidence)
         from ..builder import not_
 
@@ -393,6 +403,12 @@ def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
     if isinstance(atom, ImpliesAtom):
         left = _atom_to_expr(atom.left, ctx, f"{path}.left")
         right = _atom_to_expr(atom.right, ctx, f"{path}.right")
+        for label, arg in (("left", left), ("right", right)):
+            if arg.type.kind is not ExprTypeKind.BOOL:
+                raise CompileError(
+                    "蕴含的两端必须是布尔值",
+                    f"{path}.{label}: {arg.type.kind.value}",
+                )
         ev = ctx.evidence_for(atom.evidence)
         from ..builder import implies
 
@@ -493,6 +509,12 @@ def _check_comparable(left: Expr, right: Expr, path: str) -> None:
     lk, rk = left.type.kind, right.type.kind
     if lk is ExprTypeKind.UNKNOWN or rk is ExprTypeKind.UNKNOWN:
         raise CompileError("存在未知类型，无法比较", path)
+    if lk is ExprTypeKind.BOOL or rk is ExprTypeKind.BOOL:
+        # 布尔值没有大小: 允许它通过会让求解器后端在编码时崩溃, 而且语义上
+        # 也不成立。accepted IR 必须是 100% 类型可检查的 (M2-01)。
+        raise CompileError(
+            "布尔值不可比较", f"{path}: {lk.value} vs {rk.value}"
+        )
     if lk is ExprTypeKind.ENUM or rk is ExprTypeKind.ENUM:
         if not left.type.compatible_with(right.type):
             raise CompileError("枚举域不一致", path)

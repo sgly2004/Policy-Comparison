@@ -80,6 +80,8 @@ def compile_item(
     draft: Optional[CompileDraft] = None,
     candidate_limit: int = 12,
     prompt_version: str = COMPILER_PROMPT_VERSION_V2,
+    candidates_override: Optional[Sequence[object]] = None,
+    hints: Optional[Sequence[str]] = None,
 ) -> PipelineResult:
     """把一条 Item 编译成 typed Norm。
 
@@ -95,7 +97,11 @@ def compile_item(
     candidates = ()
     bindings: tuple[str, ...] = ()
     retrieval_payload: dict = {}
-    if mode == MODE_REGISTRY:
+    if candidates_override is not None:
+        # 消融实验 (E3/E4/E5) 直接指定候选表: 候选来源被显式固定, 便于
+        # 把"候选召回"与"绑定/编译"分开测量。
+        candidates = tuple(candidates_override)
+    elif mode == MODE_REGISTRY:
         from ..ontology.retrieval import retrieve_for_clause
 
         retrieval = retrieve_for_clause(
@@ -121,6 +127,7 @@ def compile_item(
                 contexts=contexts,
                 candidates=candidates,
                 bindings=bindings,
+                hints=hints,
                 schema=draft_json_schema(),
             )
         request = LLMRequest(

@@ -528,11 +528,11 @@ def check_entailment(
     try:
         gold_terms = [t for t in (_constraint(n, encoder) for n in gold) if t is not None]
         gen_terms = [t for t in (_constraint(n, encoder) for n in rewritten) if t is not None]
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         return EntailmentResult(
             gold_to_generated="unsupported",
             generated_to_gold="unsupported",
-            reason=f"IR 无法被求解器编码: {exc}",
+            reason=f"IR 无法被求解器编码: {type(exc).__name__}: {exc}",
             timing_ms=(time.perf_counter() - started) * 1000.0,
         )
 
@@ -551,22 +551,44 @@ def check_entailment(
         except Exception as exc:  # 背景编译失败不应掩盖主判定
             bg_reason = str(exc)
 
-    def check(assume: list[z3.ExprRef], conclude: list[z3.ExprRef]) -> tuple[str, dict[str, Any]]:
-        if not conclude:
-            return "entailed", {}
+    def solve(terms: list[z3.ExprRef]) -> tuple[str, dict[str, Any]]:
         solver = z3.Solver()
         solver.set("timeout", timeout_ms)
-        for term in background + assume:
+        for term in background + terms:
             solver.add(term)
-        solver.add(z3.Not(z3.And(*conclude)))
         outcome = solver.check()
         if outcome == z3.unsat:
-            return "entailed", {}
+            return "unsat", {}
         if outcome == z3.sat:
             model = solver.model()
             witness = {decl.name(): str(model[decl]) for decl in model.decls()}
+            return "sat", witness
+        return "unknown", {}
+
+    def check(assume: list[z3.ExprRef], conclude: list[z3.ExprRef]) -> tuple[str, dict[str, Any]]:
+        if not conclude:
+            return "entailed", {}
+        status, witness = solve(assume + [z3.Not(z3.And(*conclude))])
+        if status == "unsat":
+            return "entailed", {}
+        if status == "sat":
             return "counterexample", witness
         return "unknown", {}
+
+    # 两侧 baseline 都必须可满足, 否则等价判定没有意义:
+    # 一侧不可满足时, 蕴含关系是平凡成立的, 不能当作"等价"。
+    gold_status, _ = solve(gold_terms)
+    gen_status, _ = solve(gen_terms)
+    if gold_status != "sat" or gen_status != "sat":
+        return EntailmentResult(
+            gold_to_generated="unknown",
+            generated_to_gold="unknown",
+            reason=(
+                f"两侧 baseline 未同时可满足 (gold={gold_status}, gen={gen_status}), "
+                "等价判定不成立"
+            ),
+            timing_ms=(time.perf_counter() - started) * 1000.0,
+        )
 
     g2g, witness_g2g = check(gold_terms, gen_terms)
     gen2g, witness_gen2g = check(gen_terms, gold_terms)

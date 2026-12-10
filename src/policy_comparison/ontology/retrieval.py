@@ -337,10 +337,12 @@ def retrieve_for_clause(
     concept_by_id = {c.id: c for c in snapshot.concepts}
     weight: dict[str, float] = {}
     for retrieval in retrievals:
-        # 只有"有名称命中"的候选进入词表: 弱召回 (n-gram / 语义) 会把词表
-        # 撑大却给不出可绑定的概念, 逐概念检索的价值就在于把二者分开。
-        for candidate in retrieval.candidates:
-            if not candidate.matched and not candidate.strong:
+        # 进入词表的候选: 名称/别名命中的, 以及该提及的最佳候选 (即使只是
+        # 弱召回)。后者保证表层形式被截断时词表仍然可用 —— 否则编译器会拿到
+        # 一张空表, 任何比较都失去意义。
+        for rank, candidate in enumerate(retrieval.candidates):
+            named = bool(candidate.matched) or candidate.strong
+            if not named and rank > 0:
                 continue
             weight[candidate.concept_id] = weight.get(candidate.concept_id, 0.0) + candidate.score
         if retrieval.bound_concept_id:

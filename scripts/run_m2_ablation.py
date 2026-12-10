@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""E1-E5 根因消融实验 (Issue #3, R2-02).
+
+目的: 回答"自动形式化准确率低主要来自哪一环", 而不是再报一遍总准确率。
+
+| ID  | 输入条件                                             | 排除/定位            |
+|-----|----------------------------------------------------|---------------------|
+| E1  | 当前 v1 词面召回 (整条条款 Top12)                  | 基线                |
+| E2  | M1 混合召回 (逐概念检索) + 条款上下文              | 候选检索影响        |
+| E3  | 完整 gold registry (有限测试域, 预算/截断明确)      | 候选漏召与上下文长度 |
+| E4  | 该 Item 的正确必需 concept IDs + 定义 + 签名        | 排除候选召回        |
+| E5  | E4 + 人工语义分解 + mention->symbol/参数绑定        | 单独测逻辑编译      |
+
+E3/E4/E5 是 **oracle 上界**, 不是可部署性能; 报告里必须标出来。
+
+所有 arm 使用同一模型、同一提示词版本族、同一评测口径 (三级行为评价 +
+逐例错误分类), 失败样例逐条留档。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from policy_comparison.compiler.behavior_eval import check_entailment  # noqa: E402
+from policy_comparison.compiler.candidates import retrieve_candidates as lexical_candidates  # noqa: E402
+from policy_comparison.compiler.compile import compile_draft  # noqa: E402
+from policy_comparison.compiler.error_taxonomy import (  # noqa: E402
+    ERROR_CLASSES,
+    classify_item,
+    summarise,
+)
+from policy_comparison.compiler.pipeline import MODE_REGISTRY, compile_item  # noqa: E402
+from policy_comparison.compiler.prompts import (  # noqa: E402
+    COMPILER_PROMPT_VERSION,
+    COMPILER_PROMPT_VERSION_V2,
+)
+from policy_comparison.ontology.retrieval import retrieve_for_clause  # noqa: E402
+from policy_comparison.schemas import Concept  # noqa: E402
+from tests.fixtures.m2_gold import GOLD_REGISTRY  # noqa: E402
+from tests.fixtures.m2_gold_ir import (  # noqa: E402
+    build_gold_draft,
+    gold_concept_ids,
+    render_gold_decomposition,
+)
+from tests.fixtures.m2_gold_items import GOLD_CASES, GOLD_ITEMS  # noqa: E402
+
+from run_m2_experiment import (  # noqa: E402
+    context_resolver,
+    gold_item_to_item,
+    item_slots,
+    score_cases,
+)
+
+ARMS = ("E1", "E2", "E3", "E4", "E5")
+
+#: oracle 上界 arm: 输入不是自动流程能拿到的
+ORACLE_ARMS = ("E3", "E4", "E5")
+
+
+def _cases_by_item() -> dict[str, list]:
+    out: dict[str, list] = {}
+    for case in GOLD_CASES:
+        out.setdefault(case.id.split("-c")[0], []).append(case)
+    return out
+
+
+def _concept_by_id() -> dict[str, Concept]:
+    return {c.id: c for c in GOLD_REGISTRY.concepts}
+
+
+def build_arm_input(arm: str, gold_item, item, resolver):
+    """给出该 arm 的候选表、上下文与提示块。"""
+    concepts = _concept_by_id()
+    contexts = resolver.contexts_for(item)
+    bindings: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()
+    prompt_version = COMPILER_PROMPT_VERSION_V2
+
+    if arm == "E1":
+        # 基线: v1 的整条条款词面召回, 不给上下文
+        candidates = tuple(lexical_candidates(GOLD_REGISTRY, item.text, limit=12))
+        contexts = []
+        prompt_version = COMPILER_PROMPT_VERSION
+    elif arm == "E2":
+        retrieval = retrieve_for_clause(GOLD_REGISTRY, item, limit=16)
+        candidates = retrieval.candidates
+        bindings = tuple(retrieval.binding_lines())
+    elif arm == "E3":
+        candidates = tuple(GOLD_REGISTRY.concepts)
+    elif arm == "E4":
+        ids = gold_concept_ids(gold_item.id)
+        candidates = tuple(concepts[cid] for cid in ids if cid in concepts)
+    elif arm == "E5":
+        ids = gold_concept_ids(gold_item.id)
+        candidates = tuple(concepts[cid] for cid in ids if cid in concepts)
+        hints = (render_gold_decomposition(gold_item.id, GOLD_REGISTRY),)
+    else:
+        raise ValueError(f"unknown arm {arm!r}")
+
+    return {
+        "candidates": candidates,
+        "contexts": contexts,
+        "bindings": bindings,
+        "hints": hints,
+        "prompt_version": prompt_version,
+        "candidate_ids": tuple(c.id for c in candidates),
+    }
+
+
+def run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
+    """跑一条条款。失败被记录而不是中断整轮实验 (分母仍保留)。"""
+    try:
+        return _run_item(arm, gold_item, backend, cases, resolver)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "arm": arm,
+            "item_id": gold_item.id,
+            "accepted_rules": 0,
+            "rejected_rules": 0,
+            "slot_matched": 0,
+            "slot_predicted": 0,
+            "slot_gold": 0,
+            "candidate_count": 0,
+            "context_lines": 0,
+            "entailment": {"gold_to_generated": "unsupported", "generated_to_gold": "unsupported",
+                           "equivalent": False, "reason": str(exc), "counterexample": {}},
+            "errors": [{"item_id": gold_item.id, "error_class": "source_semantics_missing",
+                        "detail": f"evaluation crashed: {type(exc).__name__}: {exc}",
+                        "slot": "", "expected": "", "actual": ""}],
+            "error_classes": {},
+            "compile_errors": [f"evaluation crashed: {type(exc).__name__}: {exc}"],
+            "prompt_version": "",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "elapsed_ms": 0.0,
+            "behavior_matched": 0,
+            "behavior_total": len(cases),
+            "behavior_unknown": len(cases),
+            "behavior_legacy_matched": 0,
+            "behavior_atomic_matched": 0,
+            "behavior_atomic_total": 0,
+            "behavior_joint_matched": 0,
+            "behavior_joint_total": 0,
+            "behavior_cases": [],
+        }
+
+
+def _run_item(arm: str, gold_item, backend, cases, resolver) -> dict:
+    item = gold_item_to_item(gold_item)
+    spec = build_arm_input(arm, gold_item, item, resolver)
+    started = time.perf_counter()
+
+    if arm == "E1":
+        # E1 用 v1 提示词 (无上下文、无逐概念绑定)
+        pipeline = compile_item(
+            item,
+            GOLD_REGISTRY,
+            contexts=(),
+            backend=backend,
+            mode=MODE_REGISTRY,
+            prompt_version=COMPILER_PROMPT_VERSION,
+            candidates_override=spec["candidates"],
+        )
+    else:
+        pipeline = compile_item(
+            item,
+            GOLD_REGISTRY,
+            contexts=spec["contexts"],
+            backend=backend,
+            mode=MODE_REGISTRY,
+            prompt_version=spec["prompt_version"],
+            candidates_override=spec["candidates"],
+            hints=spec["hints"],
+        )
+
+    result = pipeline.compile_result
+    rules = list(result.rules) if result else []
+    rejected = list(result.rejected) if result else []
+    usage = pipeline.usage
+
+    behavior = score_cases(
+        cases,
+        rules,
+        gold_item.expect_compilable,
+        symbol_alias=None,
+    )
+    gold_result = compile_draft(
+        item, build_gold_draft(gold_item.id), GOLD_REGISTRY, strict_registry=True
+    )
+    entailment = check_entailment(
+        gold_result.rules,
+        rules,
+        symbol_alias=None,
+        snapshot=GOLD_REGISTRY,
+    )
+
+    # 槽位
+    agg = item_slots(rules)
+    matched = predicted = gold = 0
+    for name, values in agg.items():
+        want = set(gold_item.slots.get(name, set()))
+        got = set(values)
+        if not want and not got:
+            continue
+        gold += len(want)
+        predicted += len(got)
+        matched += len(want & got)
+
+    findings = classify_item(
+        gold_item.id,
+        {k: set(v) for k, v in gold_item.slots.items()},
+        rules,
+        text=item.text,
+        candidate_ids=spec["candidate_ids"],
+        registry_ids=set(_concept_by_id()),
+        rejected_rules=rejected,
+        expect_compilable=gold_item.expect_compilable,
+    )
+
+    return {
+        "arm": arm,
+        "item_id": gold_item.id,
+        "accepted_rules": len(rules),
+        "rejected_rules": len(rejected),
+        "slot_matched": matched,
+        "slot_predicted": predicted,
+        "slot_gold": gold,
+        "candidate_count": len(spec["candidates"]),
+        "context_lines": len(spec["contexts"]),
+        "entailment": entailment.to_dict(),
+        "errors": [f.to_dict() for f in findings],
+        "error_classes": summarise(findings),
+        "compile_errors": list(pipeline.errors),
+        "prompt_version": pipeline.prompt_version,
+        "prompt_tokens": getattr(usage, "prompt_tokens", 0) if usage else 0,
+        "completion_tokens": getattr(usage, "completion_tokens", 0) if usage else 0,
+        "elapsed_ms": (time.perf_counter() - started) * 1000.0,
+        **behavior,
+    }
+
+
+def run_arm(arm: str, backend, items, cases_by_item, resolver) -> dict:
+    started = time.perf_counter()
+    rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(
+                run_item, arm, gold_item, backend, cases_by_item.get(gold_item.id, ()), resolver
+            )
+            for gold_item in items
+        ]
+        for future in futures:
+            rows.append(future.result())
+
+    slot_matched = sum(r["slot_matched"] for r in rows)
+    slot_predicted = sum(r["slot_predicted"] for r in rows)
+    slot_gold = sum(r["slot_gold"] for r in rows)
+    precision = slot_matched / slot_predicted if slot_predicted else 0.0
+    recall = slot_matched / slot_gold if slot_gold else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
+
+    error_counts = {name: 0 for name in ERROR_CLASSES}
+    for row in rows:
+        for name, count in row["error_classes"].items():
+            error_counts[name] = error_counts.get(name, 0) + count
+
+    behavior_total = sum(r["behavior_total"] for r in rows)
+    behavior_matched = sum(r["behavior_matched"] for r in rows)
+    legacy_matched = sum(r.get("behavior_legacy_matched", 0) for r in rows)
+    atomic_matched = sum(r.get("behavior_atomic_matched", 0) for r in rows)
+    atomic_total = sum(r.get("behavior_atomic_total", 0) for r in rows)
+    joint_matched = sum(r.get("behavior_joint_matched", 0) for r in rows)
+    joint_total = sum(r.get("behavior_joint_total", 0) for r in rows)
+    entail_rows = [r["entailment"] for r in rows]
+    equivalent = sum(1 for e in entail_rows if e["equivalent"])
+
+    return {
+        "arm": arm,
+        "oracle_upper_bound": arm in ORACLE_ARMS,
+        "items": len(rows),
+        "slot_matched": slot_matched,
+        "slot_predicted": slot_predicted,
+        "slot_gold": slot_gold,
+        "slot_precision": round(precision, 4),
+        "slot_recall": round(recall, 4),
+        "slot_f1": round(f1, 4),
+        "behavior_matched": behavior_matched,
+        "behavior_total": behavior_total,
+        "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_legacy_matched": legacy_matched,
+        "behavior_legacy_rate": (
+            round(legacy_matched / behavior_total, 4) if behavior_total else 0.0
+        ),
+        "behavior_atomic_matched": atomic_matched,
+        "behavior_atomic_total": atomic_total,
+        "behavior_joint_matched": joint_matched,
+        "behavior_joint_total": joint_total,
+        "entailment_equivalent": equivalent,
+        "entailment_items": len(entail_rows),
+        "entailment_equivalent_rate": (
+            round(equivalent / len(entail_rows), 4) if entail_rows else 0.0
+        ),
+        "error_class_counts": error_counts,
+        "items_with_error": sum(1 for r in rows if r["error_classes"] and any(r["error_classes"].values())),
+        "items_with_compile_error": sum(1 for r in rows if r["compile_errors"]),
+        "rules_accepted": sum(r["accepted_rules"] for r in rows),
+        "rules_rejected": sum(r["rejected_rules"] for r in rows),
+        "prompt_tokens": sum(r["prompt_tokens"] for r in rows),
+        "completion_tokens": sum(r["completion_tokens"] for r in rows),
+        "wall_seconds": round(time.perf_counter() - started, 2),
+        "per_item": rows,
+    }
+
+
+def gold_sanity() -> dict:
+    """gold typed IR -> Z3 的评估器自检 (独立于任何模型)。"""
+    ok = 0
+    failed: list[str] = []
+    for gold_item in GOLD_ITEMS:
+        item = gold_item_to_item(gold_item)
+        result = compile_draft(
+            item, build_gold_draft(gold_item.id), GOLD_REGISTRY, strict_registry=True
+        )
+        if result.rules:
+            ok += 1
+        else:
+            failed.append(gold_item.id)
+    return {
+        "items": len(GOLD_ITEMS),
+        "compiled": ok,
+        "failed": failed,
+        "compile_rate": round(ok / len(GOLD_ITEMS), 4) if GOLD_ITEMS else 0.0,
+        "note": "人工 gold IR 的确定性编译自检; 通过率必须为 100%, 否则评价器本身不可信",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", default="pipechina-glm")
+    parser.add_argument("--arms", default=",".join(ARMS))
+    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--out", default="artifacts/local/m2/ablation_e1_e5.json")
+    args = parser.parse_args()
+
+    from policy_comparison.compiler.backends import build_pipechina_backends
+
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    if not arms or any(a not in ARMS for a in arms):
+        parser.error(f"--arms must contain only {', '.join(ARMS)}")
+
+    backends = build_pipechina_backends()
+    backend = backends.get(args.backend)
+    if backend is None or not backend.real:
+        print(json.dumps({"error": "backend unavailable or not real", "requested": args.backend}))
+        return 3
+
+    items = GOLD_ITEMS[: args.limit] if args.limit else GOLD_ITEMS
+    cases_by_item = _cases_by_item()
+    resolver = context_resolver()
+
+    payload: dict = {
+        "version": "m2-ablation-e1e5-1.0.0",
+        "backend": {"name": backend.name, "model": backend.model},
+        "items": len(items),
+        "gold_sanity": gold_sanity(),
+        "blocked": [
+            {
+                "arm": "E2",
+                "item": "真实语义 embedding 变体",
+                "reason": (
+                    "本机与可用网关均无真实语义 embedding 服务端点: 网关无 /embeddings, "
+                    "上一版的 retriever 服务与模型权重不在本机, huggingface 不可达。"
+                    "E2 本次以 M1 混合召回 (字符 n-gram 哈希词法基线) 实跑, "
+                    "真实语义 embedding 分支标记为 BLOCKED。"
+                ),
+            }
+        ],
+        "arms": {},
+    }
+
+    for arm in arms:
+        payload["arms"][arm] = run_arm(arm, backend, items, cases_by_item, resolver)
+
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
+    )
+    summary = {
+        arm: {
+            "slot_f1": data["slot_f1"],
+            "behavior_rate": data["behavior_rate"],
+            "behavior_legacy_rate": data["behavior_legacy_rate"],
+            "entailment_equivalent_rate": data["entailment_equivalent_rate"],
+            "error_class_counts": data["error_class_counts"],
+            "items_with_error": data["items_with_error"],
+        }
+        for arm, data in payload["arms"].items()
+    }
+    print(json.dumps({"gold_sanity": payload["gold_sanity"], "arms": summary}, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

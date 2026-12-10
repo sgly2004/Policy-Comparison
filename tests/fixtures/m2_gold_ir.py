@@ -409,3 +409,119 @@ def build_gold_draft(item_id: str) -> CompileDraft:
         }
         norms.append(DraftNorm.model_validate(data))
     return CompileDraft(norms=tuple(norms))
+
+
+# ---------------------------------------------------------------- E5 支撑
+
+_MODALITY_CN = {
+    "obligation": "义务",
+    "prohibition": "禁止",
+    "permission": "许可",
+    "constitutive": "构成性",
+}
+
+_OP_CN = {
+    "gt": "大于",
+    "ge": "不小于",
+    "lt": "小于",
+    "le": "不超过",
+    "eq": "等于",
+}
+
+
+def _concept_name(symbol: str, registry=None) -> str:
+    if registry is not None:
+        concept = registry.concept_map().get(symbol)
+        if concept is not None:
+            return f"{concept.canonical_name}({symbol})"
+    return symbol
+
+
+def _render_atom(node: Any, registry=None) -> str:
+    """把 gold IR 的原子渲染成中文语义描述 (不含 AST 结构)。"""
+    if node is None:
+        return ""
+    kind = node.get("kind")
+    if kind == "concept":
+        args = ", ".join(_render_atom(a, registry) for a in node.get("args", []))
+        name = _concept_name(node["symbol"], registry)
+        return f"{name}({args})" if args else name
+    if kind == "number":
+        return f"{node['value']}{node.get('unit', '')}"
+    if kind == "binder":
+        return node["name"]
+    if kind == "compare":
+        op = _OP_CN.get(node["op"], node["op"])
+        return f"{_render_atom(node['left'], registry)} {op} {_render_atom(node['right'], registry)}"
+    if kind == "and":
+        return " 且 ".join(_render_atom(a, registry) for a in node["args"])
+    if kind == "or":
+        return " 或 ".join(_render_atom(a, registry) for a in node["args"])
+    if kind == "not":
+        return f"非({_render_atom(node['arg'], registry)})"
+    if kind == "implies":
+        return (
+            f"若{_render_atom(node['left'], registry)}"
+            f"则{_render_atom(node['right'], registry)}"
+        )
+    if kind == "true":
+        return "恒真"
+    return str(node)
+
+
+def render_gold_decomposition(item_id: str, registry=None) -> str:
+    """人工 gold 语义分解的可读形式 (E5 的输入)。
+
+    给出的是**语义**: 每条义务的模态、原文引文、条件与结论的自然语言表述,
+    以及 mention 到概念 id 的绑定表; 不给出待生成的 AST、JSON 结构与字段名。
+    """
+    specs = GOLD_IR[item_id]
+    lines = ["【人工语义分解】以下为该条款的人工语义分解, 只描述语义, 不给出 AST 结构。"]
+    bindings: dict[str, str] = {}
+    for index, spec in enumerate(specs, start=1):
+        lines.append(
+            f"义务{index}: 模态={_MODALITY_CN.get(spec['modality'], spec['modality'])}"
+            f"({spec['modality']}); 原文=\"{spec['evidence']}\""
+        )
+        scope = _render_atom(spec["scope"], registry)
+        condition = _render_atom(spec["condition"], registry)
+        consequent = _render_atom(spec["consequent"], registry)
+        if scope:
+            lines.append(f"  适用范围: {scope}")
+        if condition:
+            lines.append(f"  条件: {condition}")
+        if consequent:
+            lines.append(f"  结论: {consequent}")
+        for exc in spec["exceptions"]:
+            lines.append(f"  例外: {_render_atom(exc, registry)}")
+        for binder in spec["binders"]:
+            bindings[binder["name"]] = binder["concept"]
+    if bindings:
+        lines.append("【mention 到概念 id 的绑定表】")
+        for name, concept in sorted(bindings.items()):
+            lines.append(f"- {name} -> {concept}")
+    return "\n".join(lines)
+
+
+def gold_concept_ids(item_id: str) -> tuple[str, ...]:
+    """该条款的 gold IR 用到的全部概念 id (E4 的候选表)。"""
+    found: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("kind") == "concept":
+                found.add(str(node.get("symbol")))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value)
+
+    for spec in GOLD_IR[item_id]:
+        for key in ("scope", "condition", "consequent"):
+            walk(spec[key])
+        for exc in spec["exceptions"]:
+            walk(exc)
+        for binder in spec["binders"]:
+            found.add(binder["concept"])
+    return tuple(sorted(found))

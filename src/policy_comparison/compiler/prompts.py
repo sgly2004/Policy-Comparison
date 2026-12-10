@@ -17,6 +17,10 @@ from ..schemas import Concept, Item
 COMPILER_PROMPT_VERSION = "m2-compile-v1"
 REVIEWER_PROMPT_VERSION = "m2-review-v1"
 
+#: 第二轮提示词版本: 上下文 (章节作用域 / 定义 / 跨制度引用) 与逐概念候选
+#: 绑定进入提示词, 候选表由 Mention-Level Retrieval 给出。
+COMPILER_PROMPT_VERSION_V2 = "m2-compile-v2"
+
 _COMMON_RULES = """【通用规则】
 1. 只输出一个 JSON 对象，不要输出任何解释文字。
 2. 每一条规范是一个 draft；一条中文条款可能有多条规范（多个义务、例外、许可），必须拆开；但"或"连接的结论必须保留在同一条规范内，不得拆成多条义务。
@@ -131,6 +135,65 @@ def build_compiler_prompt(
             "【候选概念表】(空) 自由抽取模式：概念名由你给出，"
             "但凡是新概念必须放进 new_concepts 并给出参数签名，不得直接臆造 id。"
         )
+    parts.append("【输出 Schema】")
+    parts.append(json.dumps(schema or {}, ensure_ascii=False))
+    parts.append("【输出】严格按 Schema 输出 JSON。")
+    return system, "\n".join(parts)
+
+
+def _bindings_block(bindings: Sequence[str]) -> str:
+    """逐概念候选绑定块。"""
+    if not bindings:
+        return ""
+    lines = ["【逐概念候选绑定（检索器给出的逐词召回结果，可参考但以原文为准）】"]
+    lines.extend(bindings)
+    return "\n".join(lines) + "\n"
+
+
+def build_compiler_prompt_v2(
+    item: Item,
+    contexts: Optional[Sequence[str]] = None,
+    candidates: Sequence[Concept] = (),
+    bindings: Sequence[str] = (),
+    schema: Optional[dict] = None,
+) -> tuple[str, str]:
+    """第二版编译提示词: 上下文与逐概念候选绑定都进入提示词。
+
+    与 v1 的差别只有两处, 其余完全一致, 以便对比:
+    1. 上下文块 (章节作用域 / 定义 / 被引用条款) 明确要求被使用;
+    2. 逐概念候选绑定块给出每个提及的候选概念与绑定结论。
+    """
+    system = _COMPILE_SYSTEM
+    parts: list[str] = []
+    parts.append(f"【条款】id={item.id}")
+    if item.article_path:
+        parts.append("【章节路径】" + " / ".join(item.article_path))
+    if item.scope_hint or item.scope_facets:
+        scope = item.scope_hint or ""
+        if item.scope_facets:
+            scope = (scope + " | " if scope else "") + "; ".join(item.scope_facets)
+        parts.append("【适用范围线索】" + scope)
+    if item.references:
+        parts.append("【引用】" + "; ".join(item.references))
+    if contexts:
+        parts.append(
+            "【上下文（章节/定义/被引用条款）】"
+            "上下文用于确定适用范围、术语含义与被引条款的要求，"
+            "不得忽略上下文中的定义与适用范围。"
+        )
+        for i, c in enumerate(contexts):
+            parts.append(f"-- 上下文{i + 1} --\n{c}")
+    parts.append("【原文】\n" + item.text)
+    if candidates:
+        parts.append(_candidates_block(candidates))
+    else:
+        parts.append(
+            "【候选概念表】(空) 自由抽取模式：概念名由你给出，"
+            "但凡是新概念必须放进 new_concepts 并给出参数签名，不得直接臆造 id。"
+        )
+    binding_block = _bindings_block(bindings)
+    if binding_block:
+        parts.append(binding_block.rstrip("\n"))
     parts.append("【输出 Schema】")
     parts.append(json.dumps(schema or {}, ensure_ascii=False))
     parts.append("【输出】严格按 Schema 输出 JSON。")

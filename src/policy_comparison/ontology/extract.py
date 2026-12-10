@@ -27,6 +27,7 @@ from typing import Iterable, Optional, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..context import ContextBundle, ContextResolver
 from ..schemas import (
     ConceptKind,
     EvidenceRef,
@@ -328,7 +329,10 @@ class Extractor(Protocol):
     backend: ExtractionBackend
 
     def extract(
-        self, item: Item, context: Optional[DocumentContext] = None
+        self,
+        item: Item,
+        context: Optional[DocumentContext] = None,
+        resolved: Optional[ContextBundle] = None,
     ) -> list[MentionProposal]:  # pragma: no cover - protocol
         ...
 
@@ -345,7 +349,10 @@ class RuleExtractor:
 
     # -- public ----------------------------------------------------------
     def extract(
-        self, item: Item, context: Optional[DocumentContext] = None
+        self,
+        item: Item,
+        context: Optional[DocumentContext] = None,
+        resolved: Optional[ContextBundle] = None,
     ) -> list[MentionProposal]:
         text = item.text
         proposals: dict[tuple[int, int, str], MentionProposal] = {}
@@ -413,6 +420,17 @@ class RuleExtractor:
             self._fallback(text, add)
 
         # cross-clause definition binding
+        #
+        # The resolved context carries the definitions of the same chapter and
+        # of the referenced documents, so a term can be bound to a definition
+        # that lives outside the current document.  The same-document context
+        # stays as a fallback for callers that do not resolve contexts.
+        resolved_definitions: dict[str, tuple[str, str, str]] = {}
+        if resolved is not None:
+            for hit in resolved.definitions:
+                key = normalise(hit.term)
+                if key and key not in resolved_definitions:
+                    resolved_definitions[key] = (hit.definition, hit.source_item_id, hit.origin)
         if context is not None:
             for key in list(proposals):
                 proposal = proposals[key]
@@ -442,6 +460,46 @@ class RuleExtractor:
                             ),
                         }
                     )
+
+        # 定义绑定: 优先用解析出的上下文 (同章 / 被引用的其它制度), 它比
+        # 同文档的定义更完整, 因为跨制度引用里的定义不在本文档中。
+        #
+        # 抽取器自造的释义 (模式匹配出来的说明) 只是启发式复述, 不能挡住
+        # 其它条款给出的权威定义; 权威定义替换它, 原来的释义保留在证据链里。
+        if resolved_definitions:
+            for key in list(proposals):
+                proposal = proposals[key]
+                hit = resolved_definitions.get(normalise(proposal.surface))
+                if hit is None:
+                    continue
+                definition, source_item, origin = hit
+                if origin == "same_item":
+                    # 本条自己给出的定义已经是抽取器的主要来源, 不重复绑定
+                    continue
+                extra = EvidenceRef(
+                    item_id=source_item,
+                    context=definition[:120],
+                    note=f"definition resolved from the {origin} context",
+                )
+                evidence = proposal.evidence + (extra,)
+                gloss = proposal.definition
+                if gloss and gloss != definition:
+                    evidence = evidence + (
+                        EvidenceRef(
+                            item_id=proposal.evidence[0].item_id if proposal.evidence else item.id,
+                            context=gloss[:120],
+                            note="pattern gloss superseded by the resolved definition",
+                        ),
+                    )
+                proposals[key] = proposal.model_copy(
+                    update={
+                        "definition": definition,
+                        "evidence": evidence,
+                        "role": (
+                            "reference" if proposal.role == "proposal" else proposal.role
+                        ),
+                    }
+                )
 
         return sorted(proposals.values(), key=lambda p: (p.span.start, p.span.end))
 
@@ -695,7 +753,10 @@ class LLMExtractor:
         self.client = client
 
     def extract(
-        self, item: Item, context: Optional[DocumentContext] = None
+        self,
+        item: Item,
+        context: Optional[DocumentContext] = None,
+        resolved: Optional[ContextBundle] = None,
     ) -> list[MentionProposal]:
         definitions = {}
         reference_items = {}
@@ -709,6 +770,15 @@ class LLMExtractor:
                 ref: context.ref_items[ref].text
                 for ref in item.references if ref in context.ref_items
             }
+        if resolved is not None:
+            # 解析出的上下文覆盖同文档的定义: 它包含同章与被引用条款的定义。
+            for hit in resolved.definitions:
+                definitions[normalise(hit.term)] = {
+                    "definition": hit.definition,
+                    "item_id": hit.source_item_id,
+                }
+            for ref in resolved.references:
+                reference_items[ref.item_id] = ref.text
         payload = self.client.extract_mentions(
             item=item,
             chapter_path=list(item.article_path),
@@ -778,11 +848,16 @@ def extract_mentions(
     extractor = extractor or RuleExtractor()
     item_list = list(items)
     contexts = build_document_contexts(item_list)
+    # 条款上下文 (章节作用域 / 定义 / 跨制度引用) 由 ContextResolver 统一解析,
+    # M1 与 M2 消费的是同一份上下文。
+    resolver = ContextResolver(item_list)
     proposals: list[MentionProposal] = []
     per_item: list[ItemExtraction] = []
     for item in item_list:
         try:
-            found = extractor.extract(item, contexts.get(item.doc_id))
+            found = extractor.extract(
+                item, contexts.get(item.doc_id), resolver.resolve(item)
+            )
         except Exception as exc:  # noqa: BLE001 - a backend failure must be visible
             per_item.append(
                 ItemExtraction(

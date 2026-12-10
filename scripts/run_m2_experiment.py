@@ -26,10 +26,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from policy_comparison.context import ContextResolver  # noqa: E402
 from policy_comparison.compiler.backends import build_pipechina_backends  # noqa: E402
 from policy_comparison.compiler.candidates import align_concepts, tokenize  # noqa: E402
 from policy_comparison.compiler.compile import compile_draft  # noqa: E402
-from policy_comparison.compiler.evaluate import ground_case, norm_status  # noqa: E402
+from policy_comparison.compiler.behavior_eval import (  # noqa: E402
+    check_entailment,
+    evaluate_case,
+)
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of  # noqa: E402
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item  # noqa: E402
 from policy_comparison.compiler.prompts import COMPILER_PROMPT_VERSION, REVIEWER_PROMPT_VERSION  # noqa: E402
@@ -54,6 +58,20 @@ def gold_item_to_item(gold) -> Item:
         source_span=SourceSpan(start=0, end=len(text), basis="codepoint"),
         content_hash="gold",
     )
+
+
+#: 条款上下文解析器 (章节作用域 / 定义 / 跨制度引用), M1 与 M2 共用同一份
+_CONTEXT_RESOLVER: ContextResolver | None = None
+
+
+def context_resolver() -> ContextResolver:
+    """按需构建条款上下文解析器 (gold 条款集合是固定的)。"""
+    global _CONTEXT_RESOLVER
+    if _CONTEXT_RESOLVER is None:
+        _CONTEXT_RESOLVER = ContextResolver(
+            [gold_item_to_item(gold) for gold in GOLD_ITEMS]
+        )
+    return _CONTEXT_RESOLVER
 
 
 def item_slots(rules) -> dict[str, set[str]]:
@@ -145,7 +163,15 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
     item = gold_item_to_item(gold_item)
     mode = MODE_FREE if group == "free" else MODE_REGISTRY
     started = time.perf_counter()
-    pipeline = compile_item(item, GOLD_REGISTRY, backend=backend, mode=mode)
+    # 条款上下文必须真正进入编译提示词 (章节作用域 / 定义 / 跨制度引用)
+    context_bundle = context_resolver().resolve(item)
+    pipeline = compile_item(
+        item,
+        GOLD_REGISTRY,
+        contexts=context_resolver().contexts_for(item),
+        backend=backend,
+        mode=mode,
+    )
     result = pipeline.compile_result
 
     usage = pipeline.usage
@@ -199,6 +225,13 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
     behavior = score_cases(
         cases_by_item.get(gold_item.id, ()), rules, gold_item.expect_compilable, ast_alias
     )
+    # 双向蕴含: gold IR 与生成 IR 是否互相蕴含 (等价)
+    entailment = check_entailment(
+        gold_ir_rules(gold_item),
+        rules,
+        symbol_alias=ast_alias,
+        snapshot=GOLD_REGISTRY,
+    )
     draft_count = len(result.draft.norms) if result and result.draft else 0
 
     return {
@@ -214,6 +247,9 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
         "symbol_alias": ast_alias,
         "unresolved": len(result.unresolved) if result else 0,
         "unknown_item": not rules or bool(result and result.unresolved),
+        "entailment": entailment.to_dict(),
+        "context_hash": context_bundle.hash,
+        "context_lines": len(context_bundle.as_lines()),
         **behavior,
         "draft_rules": draft_count,
         "compile": {**pipeline.to_dict(), "raw_output": pipeline.raw_output},
@@ -227,29 +263,70 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
 
 
 def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
+    """三级行为评价: 原子规范级 + 联合约束级。
+
+    旧实现是"任一条生成规范符合预期就算整条条款正确", 会把部分正确的
+    编译结果判成完全正确; 现在整条条款必须由全部生成规范共同支撑。
+    """
     matched = unknown = 0
+    atomic_matched = atomic_total = 0
+    joint_matched = joint_total = 0
     outcomes = []
-    expectations = {"violation": ("violated", True), "satisfaction": ("satisfied", True), "inactive": ("active", False)}
     for case in cases:
-        attribute, expected = expectations[case.expected]
-        # 接地: binder 变量名按实体实例对齐 (人工标注用 p, 编译器自定 x),
-        # 概念符号按词表对齐 (自由抽取组的概念名不在共享词表里)
-        values = [
-            getattr(norm_status(rule, ground_case(rule, case.facts, case.binders, symbol_alias)), attribute)
-            for rule in rules
-        ] if expect_compilable else []
-        outcome = "match" if expected in values else (
-            "mismatch" if values and all(value is not None for value in values) else "unknown"
+        if not expect_compilable:
+            outcomes.append({
+                "case_id": case.id,
+                "outcome": "unknown",
+                "reason": "该条款预期不可编译",
+            })
+            unknown += 1
+            continue
+        verdict = evaluate_case(
+            rules,
+            case_id=case.id,
+            item_id=case.id.split("-c")[0],
+            expected=case.expected,
+            facts=case.facts,
+            bindings=case.binders,
+            symbol_alias=symbol_alias,
         )
-        outcomes.append({"case_id": case.id, "outcome": outcome})
-        matched += outcome == "match"
-        unknown += outcome == "unknown"
+        row = {"case_id": case.id, "outcome": verdict.verdict}
+        row.update(verdict.to_dict())
+        outcomes.append(row)
+        matched += verdict.verdict == "match"
+        unknown += verdict.verdict == "unknown"
+        for atomic in verdict.atomic:
+            atomic_total += 1
+            atomic_matched += atomic.relation == "match"
+        if verdict.joint is not None:
+            joint_total += 1
+            joint_matched += verdict.joint.actual == case.expected
     return {
         "behavior_matched": matched,
         "behavior_total": len(cases),
         "behavior_unknown": unknown,
+        "behavior_atomic_matched": atomic_matched,
+        "behavior_atomic_total": atomic_total,
+        "behavior_joint_matched": joint_matched,
+        "behavior_joint_total": joint_total,
         "behavior_cases": outcomes,
     }
+
+
+#: gold IR 的编译结果按条款缓存 (确定性, 不涉及模型)
+_GOLD_IR_CACHE: dict[str, object] = {}
+
+
+def gold_ir_rules(gold_item):
+    """把人工 gold IR 编译成 typed AST, 供双向蕴含验证使用。"""
+    cached = _GOLD_IR_CACHE.get(gold_item.id)
+    if cached is None:
+        item = gold_item_to_item(gold_item)
+        cached = compile_draft(
+            item, build_gold_draft(gold_item.id), GOLD_REGISTRY, strict_registry=True
+        ).rules
+        _GOLD_IR_CACHE[gold_item.id] = cached
+    return cached
 
 
 def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
@@ -286,6 +363,18 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
     prompt_tokens = sum(r.get("prompt_tokens", 0) for r in per_item)
     completion_tokens = sum(r.get("completion_tokens", 0) for r in per_item)
     elapsed_ms = sum(r.get("elapsed_ms", 0.0) for r in per_item)
+    atomic_matched = sum(r.get("behavior_atomic_matched", 0) for r in per_item)
+    atomic_total = sum(r.get("behavior_atomic_total", 0) for r in per_item)
+    joint_matched = sum(r.get("behavior_joint_matched", 0) for r in per_item)
+    joint_total = sum(r.get("behavior_joint_total", 0) for r in per_item)
+    entail_rows = [r.get("entailment") or {} for r in per_item]
+    entail_equivalent = sum(1 for e in entail_rows if e.get("equivalent"))
+    entail_gold_to_generated_ok = sum(
+        1 for e in entail_rows if e.get("gold_to_generated") == "entailed"
+    )
+    entail_generated_to_gold_ok = sum(
+        1 for e in entail_rows if e.get("generated_to_gold") == "entailed"
+    )
 
     precision = matched / predicted if predicted else 0.0
     recall = matched / gold if gold else 0.0
@@ -303,6 +392,23 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
         "behavior_total": behavior_total,
         "behavior_unknown": sum(r["behavior_unknown"] for r in per_item),
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_atomic_matched": atomic_matched,
+        "behavior_atomic_total": atomic_total,
+        "behavior_atomic_rate": (
+            round(atomic_matched / atomic_total, 4) if atomic_total else 0.0
+        ),
+        "behavior_joint_matched": joint_matched,
+        "behavior_joint_total": joint_total,
+        "behavior_joint_rate": (
+            round(joint_matched / joint_total, 4) if joint_total else 0.0
+        ),
+        "entailment_items": len(entail_rows),
+        "entailment_equivalent": entail_equivalent,
+        "entailment_equivalent_rate": (
+            round(entail_equivalent / len(entail_rows), 4) if entail_rows else 0.0
+        ),
+        "entailment_gold_to_generated": entail_gold_to_generated_ok,
+        "entailment_generated_to_gold": entail_generated_to_gold_ok,
         "rules_total": rules_total,
         "rules_accepted": rules_accepted,
         "rules_rejected": rules_rejected,
@@ -332,6 +438,7 @@ def run_baseline(limit) -> dict:
     items = GOLD_ITEMS[:limit] if limit else GOLD_ITEMS
     matched = predicted = gold = 0
     behavior_total = behavior_matched = behavior_unknown = 0
+    atomic_matched = atomic_total = joint_matched = joint_total = 0
     rules_total = rules_accepted = 0
     rejected = 0
     cases_by_item: dict[str, list] = {}
@@ -359,6 +466,10 @@ def run_baseline(limit) -> dict:
         behavior_total += behavior["behavior_total"]
         behavior_matched += behavior["behavior_matched"]
         behavior_unknown += behavior["behavior_unknown"]
+        atomic_matched += behavior["behavior_atomic_matched"]
+        atomic_total += behavior["behavior_atomic_total"]
+        joint_matched += behavior["behavior_joint_matched"]
+        joint_total += behavior["behavior_joint_total"]
         unmatched = [row for row in behavior["behavior_cases"] if row["outcome"] != "match"]
         if omitted or unmatched or result.rejected:
             gaps.append({
@@ -384,6 +495,16 @@ def run_baseline(limit) -> dict:
         "behavior_total": behavior_total,
         "behavior_unknown": behavior_unknown,
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_atomic_matched": atomic_matched,
+        "behavior_atomic_total": atomic_total,
+        "behavior_atomic_rate": (
+            round(atomic_matched / atomic_total, 4) if atomic_total else 0.0
+        ),
+        "behavior_joint_matched": joint_matched,
+        "behavior_joint_total": joint_total,
+        "behavior_joint_rate": (
+            round(joint_matched / joint_total, 4) if joint_total else 0.0
+        ),
         "rules_total": rules_total,
         "rules_accepted": rules_accepted,
         "rules_rejected": rejected,
@@ -408,7 +529,7 @@ def main() -> int:
     if args.concurrency < 1 or (args.limit is not None and args.limit < 1):
         parser.error("--concurrency and --limit must be positive")
     payload: dict = {
-        "version": "m2-experiment-1.2.0",
+        "version": "m2-experiment-1.3.0",
         "prompt_versions": {"compile": COMPILER_PROMPT_VERSION, "review": REVIEWER_PROMPT_VERSION},
     }
 

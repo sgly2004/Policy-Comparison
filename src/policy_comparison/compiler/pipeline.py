@@ -17,11 +17,15 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from ..schemas import Item, RegistrySnapshot
-from .candidates import retrieve_candidates
 from .compile import COMPILER_VERSION, CompileResult, compile_draft
 from .draft import CompileDraft, draft_json_schema, extract_json_object
 from .ports import LLMBackend, LLMRequest
-from .prompts import COMPILER_PROMPT_VERSION, build_compiler_prompt
+from .prompts import (
+    COMPILER_PROMPT_VERSION,
+    COMPILER_PROMPT_VERSION_V2,
+    build_compiler_prompt,
+    build_compiler_prompt_v2,
+)
 
 MODE_FREE = "free"
 MODE_REGISTRY = "registry"
@@ -41,6 +45,8 @@ class PipelineResult:
     usage: object = None
     latency_ms: float = 0.0
     candidates: tuple[str, ...] = ()
+    #: 逐概念检索的原始结果 (Mention-Level Retrieval), 供审计
+    retrieval: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         payload = {
@@ -49,6 +55,7 @@ class PipelineResult:
             "prompt_version": self.prompt_version,
             "compiler_version": self.compiler_version,
             "candidates": list(self.candidates),
+            "retrieval": self.retrieval,
             "errors": list(self.errors),
             "latency_ms": round(self.latency_ms, 2),
         }
@@ -72,27 +79,50 @@ def compile_item(
     max_tokens: int = 4096,
     draft: Optional[CompileDraft] = None,
     candidate_limit: int = 12,
+    prompt_version: str = COMPILER_PROMPT_VERSION_V2,
 ) -> PipelineResult:
     """把一条 Item 编译成 typed Norm。
 
     draft 参数允许直接注入草稿 (单元测试与"模型不可用时"的确定性路径)。
+
+    受约束模式的候选概念由**逐概念检索**给出 (Mention-Level Retrieval):
+    每个提及单独召回候选概念, 做消歧与绑定判定, 再合并成候选词表; 提示词
+    同时给出逐概念的绑定结论。
     """
     if mode not in (MODE_FREE, MODE_REGISTRY):
         raise ValueError(f"unknown compile mode {mode!r}")
 
     candidates = ()
+    bindings: tuple[str, ...] = ()
+    retrieval_payload: dict = {}
     if mode == MODE_REGISTRY:
-        candidates = retrieve_candidates(registry_snapshot, item.text, limit=candidate_limit)
+        from ..ontology.retrieval import retrieve_for_clause
+
+        retrieval = retrieve_for_clause(
+            registry_snapshot, item, limit=candidate_limit
+        )
+        candidates = retrieval.candidates
+        bindings = tuple(retrieval.binding_lines())
+        retrieval_payload = retrieval.to_dict()
 
     if draft is None:
         if backend is None:
             raise ValueError("compile_item needs either a draft or a backend")
-        system, user = build_compiler_prompt(
-            item,
-            contexts=contexts,
-            candidates=candidates,
-            schema=draft_json_schema(),
-        )
+        if prompt_version == COMPILER_PROMPT_VERSION:
+            system, user = build_compiler_prompt(
+                item,
+                contexts=contexts,
+                candidates=candidates,
+                schema=draft_json_schema(),
+            )
+        else:
+            system, user = build_compiler_prompt_v2(
+                item,
+                contexts=contexts,
+                candidates=candidates,
+                bindings=bindings,
+                schema=draft_json_schema(),
+            )
         request = LLMRequest(
             system=system,
             user=user,
@@ -107,8 +137,10 @@ def compile_item(
             return PipelineResult(
                 item_id=item.id,
                 mode=mode,
+                prompt_version=prompt_version,
                 errors=(f"模型调用失败: {exc}",),
                 candidates=tuple(c.id for c in candidates),
+                retrieval=retrieval_payload,
             )
         try:
             payload = extract_json_object(response.text)
@@ -117,11 +149,13 @@ def compile_item(
             return PipelineResult(
                 item_id=item.id,
                 mode=mode,
+                prompt_version=prompt_version,
                 raw_output=response.text,
                 errors=(f"草稿解析失败: {exc}",),
                 usage=response.usage,
                 latency_ms=response.latency_ms,
                 candidates=tuple(c.id for c in candidates),
+                retrieval=retrieval_payload,
             )
         result = compile_draft(
             item,
@@ -132,11 +166,13 @@ def compile_item(
         return PipelineResult(
             item_id=item.id,
             mode=mode,
+            prompt_version=prompt_version,
             compile_result=result,
             raw_output=response.text,
             usage=response.usage,
             latency_ms=response.latency_ms,
             candidates=tuple(c.id for c in candidates),
+            retrieval=retrieval_payload,
         )
 
     result = compile_draft(
@@ -148,6 +184,8 @@ def compile_item(
     return PipelineResult(
         item_id=item.id,
         mode=mode,
+        prompt_version=prompt_version,
         compile_result=result,
         candidates=tuple(c.id for c in candidates),
+        retrieval=retrieval_payload,
     )

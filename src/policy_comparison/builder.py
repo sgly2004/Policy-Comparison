@@ -57,6 +57,22 @@ def apply(
     )
 
 
+def time_point(
+    value: str,
+    evidence: Sequence[EvidenceRef] = (),
+) -> Expr:
+    """An independent time point literal (an ISO date).
+
+    The value stays a date string in the IR; the canonical numeric encoding
+    (days since the epoch) is defined once in policy_comparison.timepoints and
+    used by every backend, so the two backends cannot disagree on what a date
+    means.
+    """
+    from .timepoints import time_point_type
+
+    return LiteralExpr(type=time_point_type(), evidence=tuple(evidence), value=value)
+
+
 def not_(arg: Expr, evidence: Sequence[EvidenceRef] = ()) -> Expr:
     return NotExpr(type=BOOL, evidence=tuple(evidence), args=(arg,))
 

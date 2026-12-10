@@ -128,17 +128,31 @@ class ValueType(BaseModel):
         else:
             if self.domain is not None:
                 raise ValueError(f"domain only allowed for enum types, not {self.kind}")
-        if self.kind in (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION) and not self.unit:
+        if self.kind in (
+            ExprTypeKind.RATIONAL,
+            ExprTypeKind.DURATION,
+            ExprTypeKind.TIME_POINT,
+        ) and not self.unit:
             raise ValueError(f"{self.kind} type requires a unit")
-        if self.kind not in (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION) and self.unit:
-            raise ValueError(f"unit only allowed for rational/duration, not {self.kind}")
+        if self.kind not in (
+            ExprTypeKind.RATIONAL,
+            ExprTypeKind.DURATION,
+            ExprTypeKind.TIME_POINT,
+        ) and self.unit:
+            raise ValueError(
+                f"unit only allowed for rational/duration/time_point, not {self.kind}"
+            )
         return self
 
     def compatible_with(self, other: "ValueType") -> bool:
         """Structural compatibility used by the type checker."""
         if self.kind is not other.kind:
             return False
-        if self.kind in (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION):
+        if self.kind in (
+            ExprTypeKind.RATIONAL,
+            ExprTypeKind.DURATION,
+            ExprTypeKind.TIME_POINT,
+        ):
             return self.unit == other.unit
         if self.kind is ExprTypeKind.ENUM:
             return set(self.domain or ()) == set(other.domain or ())

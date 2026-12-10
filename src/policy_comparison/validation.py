@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 from .errors import ErrorCode, ValidationIssue, ValidationReport
+from .timepoints import TimePointError, arithmetic_result_type, parse_time_point
 from .schemas import (
     Binder,
     Concept,
@@ -104,16 +105,26 @@ def _check_expr(
                     path,
                 )
         elif isinstance(v, str):
-            if expr.type.kind is not ExprTypeKind.ENUM:
+            if expr.type.kind is ExprTypeKind.ENUM:
+                if expr.type.domain and v not in expr.type.domain:
+                    ctx.add(
+                        ErrorCode.INVALID_ENUM_DOMAIN,
+                        f"literal {v!r} not in enum domain",
+                        path,
+                    )
+            elif expr.type.kind is ExprTypeKind.TIME_POINT:
+                try:
+                    parse_time_point(v)
+                except TimePointError as exc:
+                    ctx.add(
+                        ErrorCode.TYPE_MISMATCH,
+                        f"invalid time point literal: {exc}",
+                        path,
+                    )
+            else:
                 ctx.add(
                     ErrorCode.TYPE_MISMATCH,
                     f"string literal typed as {expr.type.kind.value}",
-                    path,
-                )
-            elif expr.type.domain and v not in expr.type.domain:
-                ctx.add(
-                    ErrorCode.INVALID_ENUM_DOMAIN,
-                    f"literal {v!r} not in enum domain",
                     path,
                 )
         return
@@ -261,22 +272,39 @@ def _check_expr(
             )
         for i, a in enumerate(args):
             _check_expr(a, ctx, binders, f"{path}.args[{i}]", concepts)
-            if a.type.kind not in (ExprTypeKind.INT, ExprTypeKind.RATIONAL):
-                ctx.add(
-                    ErrorCode.TYPE_MISMATCH,
-                    f"{op} expects numeric arguments, got {a.type.kind.value}",
-                    f"{path}.args[{i}]",
-                )
-        if len(args) >= 2:
-            units = {a.type.unit for a in args}
-            if len(units) > 1:
-                ctx.add(
-                    ErrorCode.UNIT_CONFLICT,
-                    f"{op} mixes units {sorted(u for u in units if u)}",
-                    path,
-                )
-        if expr.type.kind not in (ExprTypeKind.INT, ExprTypeKind.RATIONAL):
+            # 类型组合判定交给下面的统一规则: 数值加减要求同单位,
+            # 时间点加减按 timepoints 的统一语义, 不能在这里把时间点挡掉
+        if all(a.type.kind in (ExprTypeKind.INT, ExprTypeKind.RATIONAL) for a in args):
+            if len(args) >= 2:
+                units = {a.type.unit for a in args}
+                if len(units) > 1:
+                    ctx.add(
+                        ErrorCode.UNIT_CONFLICT,
+                        f"{op} mixes units {sorted(u for u in units if u)}",
+                        path,
+                    )
+            if expr.type.kind not in (ExprTypeKind.INT, ExprTypeKind.RATIONAL):
+                ctx.add(ErrorCode.TYPE_MISMATCH, f"{op} must produce a number", path)
+            return
+        # 时间点与时长的加减: 规则集中在 timepoints, M0 / 求值器 / 两端求解器共用
+        if len(args) != 2:
             ctx.add(ErrorCode.TYPE_MISMATCH, f"{op} must produce a number", path)
+            return
+        result = arithmetic_result_type(op, args[0].type, args[1].type)
+        if result is None:
+            ctx.add(
+                ErrorCode.TYPE_MISMATCH,
+                f"{op} is not defined for {args[0].type.kind.value}"
+                f" and {args[1].type.kind.value}",
+                path,
+            )
+        elif not result.compatible_with(expr.type):
+            ctx.add(
+                ErrorCode.TYPE_MISMATCH,
+                f"{op} produces {result.kind.value} but the node is typed"
+                f" {expr.type.kind.value}",
+                path,
+            )
         return
 
     if op == "mul_const":

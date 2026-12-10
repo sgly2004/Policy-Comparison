@@ -36,6 +36,8 @@ from .ir import (
     render_term,
     type_gate,
 )
+from policy_comparison.timepoints import parse_time_point
+
 from .protocol import (
     CheckOutcome,
     CheckSpec,
@@ -125,13 +127,22 @@ class _Encoder:
                 return z3.BoolVal(value)
             if isinstance(value, int):
                 return z3.IntVal(value)
+            if expr.type.kind is ExprTypeKind.TIME_POINT:
+                # 时间点的规范编码由共享模块给出, 两端必须一致
+                return z3.IntVal(parse_time_point(value))
             domain = expr.type.domain or ()
             return z3.IntVal(enum_index(domain, value))
         if op in ("var", "apply"):
             key = render_term(expr)
             if expr.type.kind is ExprTypeKind.BOOL:
                 return self.bits[key]
-            if expr.type.kind in (ExprTypeKind.ENUM, ExprTypeKind.INT, ExprTypeKind.RATIONAL, ExprTypeKind.DURATION):
+            if expr.type.kind in (
+                ExprTypeKind.ENUM,
+                ExprTypeKind.INT,
+                ExprTypeKind.RATIONAL,
+                ExprTypeKind.DURATION,
+                ExprTypeKind.TIME_POINT,
+            ):
                 return self.nums[key]
             raise UnsupportedFragment(
                 f"cannot encode a term of type {expr.type.kind.value}"

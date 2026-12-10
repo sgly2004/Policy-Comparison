@@ -49,6 +49,7 @@ NUMERIC_KINDS = (
     ExprTypeKind.INT,
     ExprTypeKind.RATIONAL,
     ExprTypeKind.DURATION,
+    ExprTypeKind.TIME_POINT,
 )
 
 
@@ -78,6 +79,8 @@ def render_term(expr: Expr) -> str:
     if op == "literal":
         if expr.type.kind is ExprTypeKind.ENUM:
             return f"lit#enum:{expr.value}"
+        if expr.type.kind is ExprTypeKind.TIME_POINT:
+            return f"lit#time:{expr.value}"
         return f"lit:{expr.value!r}"
     if op == "var":
         return f"var:{expr.name}"
@@ -103,6 +106,8 @@ def _render_positional(expr: Expr, index: dict[str, int]) -> str:
     if op == "literal":
         if expr.type.kind is ExprTypeKind.ENUM:
             return f"lit#enum:{expr.value}"
+        if expr.type.kind is ExprTypeKind.TIME_POINT:
+            return f"lit#time:{expr.value}"
         return f"lit:{expr.value!r}"
     if op == "var":
         return f"v{index.get(expr.name, -1)}"

@@ -14,7 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..schemas import Expr, Modality, Norm
+from ..schemas import Expr, ExprTypeKind, Modality, Norm
+from ..timepoints import parse_time_point
 
 TRUE = True
 FALSE = False
@@ -148,6 +149,9 @@ def evaluate(expr: Expr, facts: FactBase) -> Any:
     """求值一棵表达式。布尔节点返回 True/False/None；算术节点返回数值。"""
     op = expr.op
     if op == "literal":
+        if expr.type.kind is ExprTypeKind.TIME_POINT:
+            # 时间点按共享编码取整日序号, 与两端求解器一致
+            return parse_time_point(expr.value)
         return expr.value
     if op == "var":
         return facts.binders.get(expr.name)

@@ -36,6 +36,8 @@ from policy_comparison.builder import (
     lit,
     not_,
     or_,
+    sub,
+    time_point,
     var,
 )
 from policy_comparison.schemas import (
@@ -74,6 +76,9 @@ ROLE_TYPE = ValueType(
     kind=ExprTypeKind.ENUM,
     domain=("gm", "finance", "director"),
 )
+#: 时间点 (整日) 与由时间点之差得到的时长
+TP = ValueType(kind=ExprTypeKind.TIME_POINT, unit="day")
+DUR = ValueType(kind=ExprTypeKind.DURATION, unit="day")
 
 EV = (EvidenceRef(item_id="M4", span=SourceSpan(start=0, end=1)),)
 # --------------------------------------------------------------- concepts
@@ -97,6 +102,8 @@ CONCEPTS = (
     _concept("C_AMOUNT", "采购金额", ConceptKind.ATTRIBUTE, (("p", ENT),), MONEY),
     _concept("C_DAYS", "办理时限", ConceptKind.ATTRIBUTE, (("p", ENT),), DAYS),
     _concept("C_ROLE", "审批角色", ConceptKind.ATTRIBUTE, (("p", ENT),), ROLE_TYPE),
+    _concept("C_RECEIVED", "受理日", ConceptKind.ATTRIBUTE, (("p", ENT),), TP),
+    _concept("C_APPROVED_AT", "审批完成日", ConceptKind.ATTRIBUTE, (("p", ENT),), TP),
     _concept("C_APPROVED_BY_GM", "经分管总经理批准", ConceptKind.ACTION, (("p", ENT),)),
     _concept("C_GM_SIGNOFF", "总经理签批", ConceptKind.ACTION, (("p", ENT),)),
     _concept("C_APPROVED_BY_FINANCE", "经财务负责人审核", ConceptKind.ACTION, (("p", ENT),)),
@@ -140,6 +147,31 @@ def DYS(*args) -> Expr:
 
 def ROL(*args) -> Expr:
     return apply("C_ROLE", list(args), ROLE_TYPE, EV)
+
+
+def REC(*args) -> Expr:
+    """受理日 (时间点)。"""
+    return apply("C_RECEIVED", list(args), TP, EV)
+
+
+def ATP(*args) -> Expr:
+    """审批完成日 (时间点)。"""
+    return apply("C_APPROVED_AT", list(args), TP, EV)
+
+
+def TPLIT(text: str) -> Expr:
+    """独立的时间点字面量 (ISO 日期)。"""
+    return time_point(text, EV)
+
+
+def D(value: int) -> Expr:
+    """整日时长字面量。"""
+    return lit(value, DUR, EV)
+
+
+def DIFF(left: Expr, right: Expr) -> Expr:
+    """两个时间点之差 (整日时长)。"""
+    return sub(left, right, type_=DUR, evidence=EV)
 
 
 def V(name: str, type_: ValueType = ENT) -> Expr:
@@ -323,15 +355,18 @@ class M4Query:
 
     def solver_query(self) -> SolverQuery:
         table = collect_slots((self.target, *self.rules), self.facts)
-        bounds = ModelBounds(numeric_bounds={
+        default_bounds = {
             key: (0, 10) if key in table.rational_slots else (0, 40)
             for key in table.nums if key not in table.enum_domains
-        })
+        }
+        # 逐查询覆盖数值槽边界 (时间点槽需要靠近被比较的日期才有意义)
+        default_bounds.update(self.options.get("numeric_bounds") or {})
+        bounds = ModelBounds(numeric_bounds=default_bounds)
         options = {
             "slice_complete": True,
             "aligned_model_slots": ("p",),
             "rational_scales": {key: 1 for key in table.rational_slots},
-            **self.options,
+            **{k: v for k, v in self.options.items() if k != "numeric_bounds"},
         }
         return SolverQuery(
             query_id=self.id, target=self.target, rules=self.rules, facts=self.facts,
@@ -1104,9 +1139,59 @@ Q46 = M4Query(
     reasoning="办理时限6天时，2×6≤12，外规适用。内规的开区间不覆盖6天。",
 )
 
+Q47 = M4Query(
+    "M4Q47", "时间点", "时间点之差给出时限天数",
+    norm("E47", Modality.OBLIGATION, APPROVE, side=Side.EXTERNAL,
+         condition=le(DIFF(ATP(V("p")), REC(V("p"))), D(30))),
+    (norm("I47", Modality.OBLIGATION, REVIEW,
+          condition=le(DIFF(ATP(V("p")), REC(V("p"))), D(15))),),
+    expect=Expect("model_gap", "applicable", checks()),
+    shared=True,
+    options={"numeric_bounds": {"app:C_APPROVED_AT(var:p)": (0, 10), "app:C_RECEIVED(var:p)": (0, 10)}},
+    reasoning=(
+        "外规要求受理后30天内完成审批, 内规只要求受理后15天内完成财务审核。"
+        "时间点之差在统一编码下是整日时长, 差值0同时满足两侧条件。"
+        "协议把内部规则的结论当作背景假设, 反例问句 = 内部结论 ∧ 外规激活 ∧ 未审批, "
+        "取差值0且审批为假即得反例, 故是模型缺口; 内规要求的动作与外规不同, "
+        "没有匹配规则, 蕴含/更严/范围子集问句记为 skip。"
+    ),
+)
+Q48 = M4Query(
+    "M4Q48", "时间点", "独立时间点字面量给出截止日",
+    norm("E48", Modality.OBLIGATION, APPROVE, side=Side.EXTERNAL,
+         condition=le(ATP(V("p")), TPLIT("2026-01-31"))),
+    (norm("I48", Modality.OBLIGATION, REVIEW,
+          condition=le(ATP(V("p")), TPLIT("2026-01-15"))),),
+    expect=Expect("model_gap", "applicable", checks()),
+    shared=True,
+    options={"numeric_bounds": {"app:C_APPROVED_AT(var:p)": (20400, 20500)}},
+    reasoning=(
+        "外规要求审批完成日不晚于2026-01-31, 该日期是独立的时间点字面量, "
+        "两端用同一编码 (自1970-01-01起的整数天)。内规要求完成日不晚于2026-01-15 "
+        "且只要求财务审核。取完成日20400日 (2025-12-09) 同时满足两侧条件, "
+        "内部结论成立而审批为假, 反例问句有解, 故是模型缺口。"
+    ),
+)
+
+Q49 = M4Query(
+    "M4Q49", "时间点", "时限条件一致时覆盖成立",
+    norm("E49", Modality.OBLIGATION, APPROVE, side=Side.EXTERNAL,
+         condition=le(DIFF(ATP(V("p")), REC(V("p"))), D(30))),
+    (norm("I49", Modality.OBLIGATION, APPROVE,
+          condition=le(DIFF(ATP(V("p")), REC(V("p"))), D(30))),),
+    expect=Expect("covered_in_model", "applicable", checks(
+        counterexample="unsat", internal_entails_target="unsat", content_stricter="unsat",
+        target_scope_subset="unsat", internal_scope_subset="unsat",
+    )), shared=True,
+    options={"numeric_bounds": {"app:C_APPROVED_AT(var:p)": (0, 10), "app:C_RECEIVED(var:p)": (0, 10)}},
+    reasoning=(
+        "内外规的受理-审批时限条件完全相同, 内规激活即强制审批, 反例问句无解, 覆盖成立。"
+    ),
+)
+
 GOLD_QUERIES = (
     Q01, Q02, Q03, Q04, Q05, Q06, Q07, Q08, Q09, Q10, Q11, Q12, Q13,
     Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26,
     Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39,
-    Q40, Q41, Q42, Q43, Q44, Q45, Q46,
+    Q40, Q41, Q42, Q43, Q44, Q45, Q46, Q47, Q48, Q49,
 )

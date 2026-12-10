@@ -50,6 +50,8 @@ from .ir import (
     render_term,
     type_gate,
 )
+from policy_comparison.timepoints import parse_time_point
+
 from .protocol import (
     CheckOutcome,
     CheckSpec,
@@ -109,6 +111,7 @@ class _LeanEncoder:
             ExprTypeKind.INT,
             ExprTypeKind.RATIONAL,
             ExprTypeKind.DURATION,
+            ExprTypeKind.TIME_POINT,
         ):
             return f"m.getN {self.table.num_index[key]}"
         raise UnsupportedFragment(f"cannot encode a term of type {kind.value}")
@@ -167,6 +170,9 @@ class _LeanEncoder:
                 raise UnsupportedFragment("a boolean literal in a numeric position")
             if isinstance(expr.value, int):
                 return f"({expr.value} : Int)", 1
+            if expr.type.kind is ExprTypeKind.TIME_POINT:
+                # 与 Z3 端共用同一编码: 自 1970-01-01 起的整数天
+                return f"({parse_time_point(expr.value)} : Int)", 1
             domain = expr.type.domain or ()
             return f"({enum_index(domain, expr.value)} : Int)", 1
         if op in ("var", "apply"):

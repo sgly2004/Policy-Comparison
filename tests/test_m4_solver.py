@@ -23,6 +23,7 @@ from policy_comparison.builder import and_, apply, not_, or_
 from policy_comparison.hashing import content_hash
 from policy_comparison.schemas import ConceptKind, ExprTypeKind
 from policy_comparison.solver import LeanBackend, SolverQuery, Z3Backend, build_specs, classify, compare_with_run
+from policy_comparison.timepoints import parse_time_point
 from policy_comparison.solver.ir import collect_slots, render_term
 from policy_comparison.solver.protocol import admitted_facts, rule_constraint_expr
 from tests.fixtures.m4_gold import BOOL, EV, GOLD_QUERIES, Q01, Q03, Q43, SNAPSHOT, _concept, fact
@@ -33,6 +34,9 @@ LEAN_DIR = Path(__file__).resolve().parents[1] / "lean"
 def evaluate(expr, assignment):
     """Evaluate the original IR in Python independently of both encoders."""
     if expr.op == "literal":
+        if expr.type.kind is ExprTypeKind.TIME_POINT:
+            # 时间点按共享编码取整日序号 (与两端求解器同一编码)
+            return parse_time_point(expr.value)
         return expr.value
     if expr.op in ("var", "apply"):
         return assignment[render_term(expr)]

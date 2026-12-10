@@ -132,6 +132,7 @@ def _targets():
             condition=gt(
                 apply("C_AMOUNT", [var("p", entity, [ev(item_id)])], fen, [ev(item_id)]),
                 lit(threshold, fen, [ev(item_id)]),
+                [ev(item_id)],
             ),
             consequent=apply(symbol, [var("p", entity, [ev(item_id)])], BOOL, [ev(item_id)]),
             interpretation_status=InterpretationStatus.VALIDATED,
@@ -165,7 +166,14 @@ def main() -> int:
         status=InterpretationStatus.VALIDATED,
     )
     before_snapshot = _snapshot(relations=(unknown_relation,))
+    # The CLI index needs the external targets (it slices for them) *and* the
+    # internal rules. The solver protocol, however, accepts only an external
+    # target plus internal rules: passing the targets again as rules makes
+    # build_specs reject the whole query with "expected an external target and
+    # internal rules", which silently turns every check into "unsupported".
+    # Keep the two sets apart.
     before_rules = internal + targets
+    solver_rules = internal
     before_input = {
         "snapshot": before_snapshot.model_dump(mode="json"),
         "rules": [rule.model_dump(mode="json") for rule in before_rules],
@@ -244,18 +252,18 @@ def main() -> int:
     unknown_downgraded = 0
     for target in targets:
         slice_result = get_slice(target, index)
-        slice_rules = [r for r in before_rules if r.rule_id in set(slice_result.rule_ids)]
-        full_result, full_run = _verdict(target, before_rules, (), before_snapshot, slice_complete=True)
+        slice_rules = [r for r in solver_rules if r.rule_id in set(slice_result.rule_ids)]
+        full_result, full_run = _verdict(target, solver_rules, (), before_snapshot, slice_complete=True)
         slice_result_out, slice_run = _verdict(target, slice_rules, (), before_snapshot, slice_complete=True)
         same = full_result.disposition == slice_result_out.disposition
         matched += int(same)
         witness_ok = None
         if slice_result_out.solver_status.value == "sat" and slice_run.checks.get("counterexample"):
             witness = slice_run.checks["counterexample"].witness
-            witness_ok = replay_witness(target, list(before_rules), (), witness)
+            witness_ok = replay_witness(target, list(solver_rules), (), witness)
             replayed += int(bool(witness_ok))
         # 完整小域回退: 回退集合就是全部规则, 结论必须与全量一致
-        fallback_rules = list(before_rules)
+        fallback_rules = list(solver_rules)
         fallback_result, _ = _verdict(target, fallback_rules, (), before_snapshot, slice_complete=True)
         fallback_matched += int(fallback_result.disposition == full_result.disposition)
         # 未证实完整性 -> 结论必须降级为 unknown
@@ -301,6 +309,9 @@ def main() -> int:
         "witness_replayed": replayed,
         "fallback_matches_full": fallback_matched,
         "unproven_completeness_downgraded_to_unknown": unknown_downgraded,
+        "unsupported_dispositions": sum(
+            1 for row in rows if row["full_disposition"] == "unsupported"
+        ),
         "incomplete_paths": incomplete_paths,
         "fallback_present": fallback_present,
         "solver": "z3 (M4 真实后端)",
@@ -312,6 +323,10 @@ def main() -> int:
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     ok = (
         all(run["exit_code"] == 0 for run in runs.values())
+        # a verdict of "unsupported" means the query was rejected before any
+        # check ran; comparing unsupported against unsupported would make the
+        # slice/full agreement vacuously true, so it must never pass.
+        and all(row["full_disposition"] != "unsupported" for row in rows)
         and matched == len(rows)
         and fallback_matched == len(rows)
         and unknown_downgraded == len(rows)

@@ -17,6 +17,9 @@ jobs:
         working-directory: lean
       - run: python -m pytest tests/ -o addopts='' -q -ra --junitxml=verification/pytest.xml
       - run: python scripts/run_m3_verification.py --out verification/m3.json
+      - run: python scripts/run_m3_incremental.py --out verification/m3-incremental.json
+      - run: python scripts/run_m3_cli_acceptance.py --out-dir verification/m3-cli
+      - run: python -m tests.test_m4_solver --out verification/m4
       - run: python scripts/run_m5_experiment.py --solver-only --groups D --out verification/m5.json
       - uses: actions/upload-artifact@v4
         if: always()

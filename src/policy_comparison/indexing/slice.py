@@ -210,6 +210,18 @@ def get_slice(
 
         # 2. relation partners of the constrained symbols
         for symbol in record.proposition_symbols:
+            # 2a. guard symbols: a guarded edge only holds while its guard is
+            # satisfied, so the rules that constrain the guard symbols are
+            # dependencies of the target and must enter the closure.
+            for relation_id in index.symbol_guarded_relations.get(symbol, ()):
+                for guard_symbol in index.guard_symbols_of(relation_id):
+                    axiom_symbols.add(guard_symbol)
+                    recall_symbols.add(guard_symbol)
+                    for other_rule in index.rules_for_symbol(guard_symbol):
+                        if other_rule not in included:
+                            guard_path = path + (f"relation:{relation_id}", other_rule)
+                            included[other_rule] = guard_path
+                            worklist.append(guard_path)
             partners = index.validated_partner_symbols(symbol)
             for relation_type, others in partners.items():
                 if relation_type is RelationType.UNKNOWN:
@@ -236,11 +248,11 @@ def get_slice(
                             worklist.append(included[other_rule])
 
         # 3. explicit references in both directions
-        for referenced in index.rule_references.get(rule_id, ()):  # pragma: no cover
+        for referenced in index.rule_references.get(rule_id, ()):
             if referenced not in included:
                 included[referenced] = path + (referenced,)
                 worklist.append(included[referenced])
-        for referencing in index.referenced_by.get(rule_id, ()):  # pragma: no cover
+        for referencing in index.referenced_by.get(rule_id, ()):
             if referencing not in included:
                 included[referencing] = path + (referencing,)
                 worklist.append(included[referencing])

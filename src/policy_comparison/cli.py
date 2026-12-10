@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from . import __version__
 from .hashing import snapshot_hash
 from .ingestion import AtomsGlmAdapter, load_items_jsonl
-from .schemas import Fact, ModelBounds, Norm, RegistrySnapshot, Side
+from .schemas import Fact, Item, ModelBounds, Norm, RegistrySnapshot, Side
 from .storage import Store, write_jsonl
 
 
@@ -287,6 +287,10 @@ class _IndexInput(BaseModel):
 
     snapshot: RegistrySnapshot
     rules: tuple[Norm, ...]
+    # The items the rules were compiled from. They carry the explicit
+    # cross-document references (Item.references), which the dependency index
+    # needs in order to build the rule-level reference edges (Doc/03).
+    items: tuple[Item, ...] = ()
 
 
 def _load_index(path: str):
@@ -295,7 +299,26 @@ def _load_index(path: str):
     source = _IndexInput.model_validate_json(Path(path).read_text(encoding="utf-8"))
     if len({rule.rule_id for rule in source.rules}) != len(source.rules):
         raise ValueError("duplicate rule IDs in index input")
-    return source, DependencyIndex.build(source.snapshot, source.rules)
+    return source, DependencyIndex.build(
+        source.snapshot, source.rules, items=list(source.items)
+    )
+
+
+def _slice_payload(source, index, target, max_rules=None) -> dict:
+    """切片的报告; 闭包未被证明完整时同时给出回退到完整小域的规则集。
+
+    Doc/03: 没有充分的 completeness 证据时, 要么回退完整小域, 要么标记 unknown。
+    这里两者都给出: 回退集合让调用方能继续算, 完整性未证实仍写在报告里, 
+    调用方据此把结论降级为 unknown。
+    """
+    from .indexing import get_slice
+
+    result = get_slice(target, index, max_rules=max_rules)
+    payload = result.to_dict()
+    if result.completeness != "complete":
+        payload["fallback_rule_ids"] = [rule.rule_id for rule in source.rules]
+        payload["fallback_reason"] = result.completeness
+    return payload
 
 
 def cmd_index(args: argparse.Namespace) -> int:
@@ -312,7 +335,7 @@ def cmd_index(args: argparse.Namespace) -> int:
             "snapshot_hash": snapshot_hash(source.snapshot),
             "index": index.stats(),
             "consistency": consistency.to_dict(),
-            "slices": [get_slice(target, index, max_rules=args.max_rules).to_dict() for target in selected],
+            "slices": [_slice_payload(source, index, target, args.max_rules) for target in selected],
         },
         args.out,
     )

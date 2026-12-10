@@ -16,16 +16,30 @@ from dataclasses import dataclass, field
 from typing import Iterable, Iterator, Optional, Sequence
 
 from policy_comparison.schemas import (
+    ArgumentMapping,
     Expr,
     ExprTypeKind,
     Fact,
     InterpretationStatus,
+    Item,
     Norm,
     RegistrySnapshot,
     Relation,
     RelationType,
     Side,
 )
+
+
+def _signature_params(concept) -> dict[str, object]:
+    """Concept signature parameter name -> parameter type.
+
+    A concept without a signature is treated as having no parameters: any
+    mapping that claims one is then inconsistent, which the caller decides.
+    """
+    signature = getattr(concept, "signature", None)
+    if signature is None:
+        return {}
+    return {param.name: param.type for param in signature.params}
 
 
 def _is_proposition(snapshot: RegistrySnapshot, symbol_id: str) -> bool:
@@ -126,6 +140,9 @@ class DependencyIndex:
     rule_references: dict[str, set[str]] = field(default_factory=dict)
     referenced_by: dict[str, set[str]] = field(default_factory=dict)
 
+    # item id -> the item ids it explicitly references (cross-document links)
+    item_to_referenced_items: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
     # rule -> rules its exceptions cover
     exception_covers: dict[str, set[str]] = field(default_factory=dict)
     covered_by_exception: dict[str, set[str]] = field(default_factory=dict)
@@ -154,22 +171,46 @@ class DependencyIndex:
     item_article_path: dict[str, tuple[str, ...]] = field(default_factory=dict)
     rule_article_path: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
+    # relation id -> the parameter mapping of that relation (Doc/01
+    # Relation.argument_mapping). 参数映射说明两个概念之间的参数对应
+    # 关系, 闭包必须沿它展开, 否则参数级依赖会被漏掉。
+    relation_argument_mappings: dict[str, ArgumentMapping] = field(default_factory=dict)
+
+    # relation id -> why its parameter mapping does not fit the concept
+    # signatures. 不一致的映射不能充当公理边, 但必须保留为 unknown。
+    relation_parameter_mismatches: dict[str, str] = field(default_factory=dict)
+
+    # 关系端点符号 -> 该关系是否带 guard。关系带 guard 时该边只在 guard
+    # 成立时有效, 所以约束端点的规则必须把 guard 里的符号也拉进闭包。
+    symbol_guarded_relations: dict[str, list[str]] = field(default_factory=dict)
+    # relation id -> the symbols of its guard
+    relation_guard_symbols: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    # source revision -> rules of that revision. 版本是双向索引的一维:
+    # 既要能从规则查到版本, 也要能从版本查到规则。
+    rules_by_revision: dict[int, set[str]] = field(default_factory=dict)
+
     @classmethod
     def build(
         cls,
         snapshot: RegistrySnapshot,
         norms: Sequence[Norm],
         facts: Optional[Sequence[Fact]] = None,
+        items: Optional[Sequence[Item]] = None,
     ) -> "DependencyIndex":
         index = cls(snapshot=snapshot)
-        index.add_rules(norms)
+        index.add_rules(norms, items)
         index.add_relations(snapshot)
         index.add_facts(facts if facts is not None else list(snapshot.facts))
         return index
 
     # -- construction ----------------------------------------------------
 
-    def add_rules(self, norms: Iterable[Norm]) -> None:
+    def add_rules(
+        self,
+        norms: Iterable[Norm],
+        items: Optional[Sequence[Item]] = None,
+    ) -> None:
         norms = list(norms)
         # 优先级引用的语义判定必须与注册顺序无关: 先收集全部 rule id,
         # 再把 priority_refs 分成"规则 id"与"概念/制度 id"两类。
@@ -267,6 +308,48 @@ class DependencyIndex:
             for concept in carrier_concepts:
                 self.carrier_rules.setdefault(concept, set()).add(norm.rule_id)
 
+            self.rules_by_revision.setdefault(norm.revision, set()).add(norm.rule_id)
+
+        self._link_item_references(norms, items)
+
+    def _link_item_references(
+        self,
+        norms: Sequence[Norm],
+        items: Optional[Sequence[Item]],
+    ) -> None:
+        """把条款级引用落成规则级双向索引。
+
+        Doc/03 第 28 行要求索引含 explicit references 双向索引: 一条条款
+        引用了另一条条款, 那么被引用条款编译出来的规则必须进入引用方的
+        闭包。Item.references 记的是被引用的 **条款 id**, 所以这里先建立
+        item -> rules, 再按引用关系连成 rule -> rules。
+
+        引用方与被引用方都没有规则时, 这条引用不产生规则级边, 但被引用
+        的条款 id 仍然记录下来, 供上层报告"引用存在但未编译成规则"。
+        """
+        if not items:
+            return
+        item_to_referenced = {
+            item.id: tuple(item.references) for item in items if item.references
+        }
+        self.item_to_referenced_items = {
+            item_id: refs for item_id, refs in item_to_referenced.items()
+        }
+        rule_items: dict[str, set[str]] = {}
+        for norm in norms:
+            rule_items[norm.rule_id] = set(norm.item_ids)
+        for rule_id, item_ids in rule_items.items():
+            referenced_rules: set[str] = set()
+            for item_id in item_ids:
+                for referenced_item in item_to_referenced.get(item_id, ()):
+                    for other_rule, other_items in rule_items.items():
+                        if referenced_item in other_items and other_rule != rule_id:
+                            referenced_rules.add(other_rule)
+            if referenced_rules:
+                self.rule_references.setdefault(rule_id, set()).update(referenced_rules)
+                for other in referenced_rules:
+                    self.referenced_by.setdefault(other, set()).add(rule_id)
+
     def add_relations(self, snapshot: RegistrySnapshot) -> None:
         for relation in snapshot.relations:
             self.relation_by_id[relation.id] = relation
@@ -281,6 +364,59 @@ class DependencyIndex:
             self.relation_partners.setdefault(relation.rhs, {}).setdefault(
                 relation.type, set()
             ).add(relation.lhs)
+            # 参数映射: 两个概念之间的参数对应关系必须入索引, 否则
+            # 参数级的依赖无法在闭包里表达 (Doc/03 第 28 行要求沿参数
+            # 映射展开)。
+            if relation.argument_mapping is not None:
+                self.relation_argument_mappings[relation.id] = relation.argument_mapping
+                mismatch = self._parameter_mismatch(relation)
+                if mismatch is not None:
+                    # 参数映射与概念签名不一致时这条边不能充当公理, 但
+                    # Doc/03 要求 unknown 必须保留而不是剪掉, 所以记下来,
+                    # 由闭包降级为 unknown 边。
+                    self.relation_parameter_mismatches[relation.id] = mismatch
+            # guard: 该边只在 guard 成立时有效, guard 里的符号是这条边
+            # 的依赖, 闭包必须把它们一起纳入。
+            if relation.guard is not None:
+                guard_symbols = frozenset(expr_symbols(relation.guard))
+                self.relation_guard_symbols[relation.id] = guard_symbols
+                for endpoint in (relation.lhs, relation.rhs):
+                    self.symbol_guarded_relations.setdefault(endpoint, []).append(
+                        relation.id
+                    )
+
+    def _parameter_mismatch(self, relation: Relation) -> Optional[str]:
+        """检查关系的参数映射是否与两个概念的签名相符。
+
+        Doc/01: 参数映射说明两个概念之间哪个参数对应哪个参数。如果映射里
+        提到的参数在概念签名里不存在 (或者两个概念的参数个数根本不同),
+        那么这条关系不能被当成"两个概念的某个具体参数等价"来用, 也就
+        不能充当公理边。这类不一致必须显式记下来, 而不是静默放行。
+
+        返回不一致的原因; 一致时返回 None。
+        """
+        mapping = relation.argument_mapping
+        if mapping is None:
+            return None
+        concepts = self.snapshot.concept_map()
+        lhs = concepts.get(relation.lhs)
+        rhs = concepts.get(relation.rhs)
+        if lhs is None or rhs is None:
+            return "the relation names a concept that is not in the registry"
+        if len(mapping.lhs_params) != len(mapping.rhs_params):
+            return (
+                "the parameter mapping pairs "
+                f"{len(mapping.lhs_params)} left parameters with "
+                f"{len(mapping.rhs_params)} right parameters"
+            )
+        lhs_params = _signature_params(lhs)
+        rhs_params = _signature_params(rhs)
+        for lhs_name, rhs_name in zip(mapping.lhs_params, mapping.rhs_params):
+            if lhs_name not in lhs_params:
+                return f"{relation.lhs!r} has no parameter {lhs_name!r}"
+            if rhs_name not in rhs_params:
+                return f"{relation.rhs!r} has no parameter {rhs_name!r}"
+        return None
 
     def add_facts(self, facts: Iterable[Fact]) -> None:
         for fact in facts:
@@ -328,4 +464,28 @@ class DependencyIndex:
             "relations": len(self.relation_by_id),
             "facts": len(self.facts),
             "items": len(self.item_to_rules),
+            "rule_references": len(self.rule_references),
+            "referenced_by": len(self.referenced_by),
+            "argument_mappings": len(self.relation_argument_mappings),
+            "guarded_relations": len(self.relation_guard_symbols),
+            "revisions": len(self.rules_by_revision),
         }
+
+    def parameter_mappings(self) -> dict[str, dict[str, str]]:
+        """参数映射的可读视图: relation id -> {lhs param: rhs param}。
+
+        Doc/01 的 Relation.argument_mapping 记录两个概念之间的参数对应
+        关系; 闭包沿它展开, 报告里也要能看出是哪个参数对应哪个参数。
+        """
+        out: dict[str, dict[str, str]] = {}
+        for relation_id, mapping in self.relation_argument_mappings.items():
+            pairs = dict(zip(mapping.lhs_params, mapping.rhs_params))
+            out[relation_id] = pairs
+        return out
+
+    def rules_at_revision(self, revision: int) -> set[str]:
+        """某个来源版本上的全部规则 (版本维度的反向索引)。"""
+        return set(self.rules_by_revision.get(revision, ()))
+
+    def guard_symbols_of(self, relation_id: str) -> frozenset[str]:
+        return self.relation_guard_symbols.get(relation_id, frozenset())

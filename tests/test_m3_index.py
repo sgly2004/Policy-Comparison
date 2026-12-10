@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from policy_comparison.builder import apply
+from policy_comparison.hashing import text_hash
 from policy_comparison.indexing import (
     ChangeSet,
     DependencyIndex,
@@ -22,17 +23,23 @@ from policy_comparison.indexing import (
 )
 from policy_comparison.builder import BOOL
 from policy_comparison.schemas import (
+    ArgumentMapping,
     Concept,
     ConceptKind,
     EvidenceRef,
+    ExprTypeKind,
     InterpretationStatus,
+    Item,
     Modality,
     Norm,
+    ParamSpec,
     RegistrySnapshot,
     Relation,
     RelationType,
     Side,
+    Signature,
     SourceSpan,
+    ValueType,
 )
 from tests.fixtures.m3_queries import CONCEPTS, SCENARIOS, rule
 
@@ -392,3 +399,188 @@ def test_update_follows_added_and_removed_edges_in_both_versions():
         )
         assert new_rule.rule_id in impact.impacted_rules
         assert impact.impacted_targets == (target.rule_id,)
+
+
+# --- M3-01: the index dimensions the contract names -------------------------
+
+
+def _item(item_id: str, side: Side, references: tuple[str, ...] = ()) -> Item:
+    """A minimal Item carrying only the fields the reference index needs."""
+    text = f"条款 {item_id}"
+    return Item(
+        id=item_id,
+        side=side,
+        doc_id="DOC-REF",
+        doc_version="v1",
+        text=text,
+        source_span=SourceSpan(start=0, end=len(text)),
+        references=references,
+        content_hash=text_hash(text),
+    )
+
+
+def test_explicit_item_references_become_rule_reference_edges():
+    """Doc/03: explicit references are a real bidirectional index.
+
+    A clause that references another clause makes the rules compiled from
+    the referenced clause a dependency of the referencing rule, in both
+    directions.
+    """
+    referencing = rule(
+        "I_REF", Side.INTERNAL, Modality.OBLIGATION, "INT-REF",
+        consequent=apply("C_APPROVED_BY_FINANCE", [], BOOL, []),
+    )
+    referenced = rule(
+        "I_TARGET", Side.INTERNAL, Modality.OBLIGATION, "INT-TARGET",
+        consequent=apply("C_APPROVED_BY_GM", [], BOOL, []),
+    )
+    items = [_item("INT-REF", Side.INTERNAL, ("INT-TARGET",)), _item("INT-TARGET", Side.INTERNAL)]
+    index = DependencyIndex.build(_snapshot(), [referencing, referenced], items=items)
+
+    assert index.rule_references.get("I_REF") == {"I_TARGET"}
+    assert index.referenced_by.get("I_TARGET") == {"I_REF"}
+    assert index.item_to_referenced_items["INT-REF"] == ("INT-TARGET",)
+
+
+def test_a_referenced_clause_enters_the_dependency_slice():
+    """The closure must follow an explicit reference to another clause.
+
+    The external target cites an internal clause; the rules compiled from
+    that clause are dependencies of the target even though they share no
+    symbol with it.
+    """
+    target = rule(
+        "E_REF", Side.EXTERNAL, Modality.OBLIGATION, "EXT-REF",
+        consequent=apply("C_APPROVED_BY_GM", [], BOOL, []),
+    )
+    referenced = rule(
+        "I_OTHER", Side.INTERNAL, Modality.OBLIGATION, "INT-OTHER",
+        consequent=apply("C_APPROVED_BY_BOARD", [], BOOL, []),
+    )
+    unrelated = rule(
+        "I_UNRELATED", Side.INTERNAL, Modality.OBLIGATION, "INT-UNRELATED",
+        consequent=apply("C_BUDGET_ALLOCATED", [], BOOL, []),
+    )
+    items = [
+        _item("EXT-REF", Side.EXTERNAL, ("INT-OTHER",)),
+        _item("INT-OTHER", Side.INTERNAL),
+        _item("INT-UNRELATED", Side.INTERNAL),
+    ]
+    # The index holds every rule of the universe, external target included:
+    # that is how the CLI builds it, and it is what makes the reference edge
+    # of the target discoverable.
+    index = DependencyIndex.build(
+        _snapshot(), [target, referenced, unrelated], items=items
+    )
+    sliced = get_slice(target, index)
+
+    assert index.rule_references.get("E_REF") == {"I_OTHER"}
+    assert "I_OTHER" in sliced.rule_ids, "the referenced clause must be in the closure"
+    assert "I_UNRELATED" not in sliced.rule_ids
+
+
+def test_relation_guard_symbols_enter_the_dependency_slice():
+    """A guarded edge only holds while its guard holds, so the guard's rules
+    are dependencies of the target.
+    """
+    role = Concept(id="C_GUARD_ROLE", kind=ConceptKind.PREDICATE, canonical_name="守卫角色")
+    snapshot = RegistrySnapshot(revision=1, concepts=CONCEPTS + (role,))
+    guarded = Relation(
+        id="REL-GUARDED",
+        type=RelationType.EQUIVALENT,
+        lhs="C_APPROVED_BY_GM",
+        rhs="C_APPROVED_BY_FINANCE",
+        guard=apply("C_GUARD_ROLE", [], BOOL, []),
+        status=InterpretationStatus.VALIDATED,
+    )
+    snapshot = snapshot.model_copy(update={"relations": (guarded,)})
+
+    target = rule(
+        "E_GUARD", Side.EXTERNAL, Modality.OBLIGATION, "EXT-GUARD",
+        consequent=apply("C_APPROVED_BY_GM", [], BOOL, []),
+    )
+    partner = rule(
+        "I_PARTNER", Side.INTERNAL, Modality.OBLIGATION, "INT-PARTNER",
+        consequent=apply("C_APPROVED_BY_FINANCE", [], BOOL, []),
+    )
+    guard_rule = rule(
+        "I_GUARD", Side.INTERNAL, Modality.OBLIGATION, "INT-GUARD",
+        consequent=apply("C_GUARD_ROLE", [], BOOL, []),
+    )
+    index = DependencyIndex.build(snapshot, [partner, guard_rule])
+    sliced = get_slice(target, index)
+
+    assert index.guard_symbols_of("REL-GUARDED") == frozenset({"C_GUARD_ROLE"})
+    assert "I_PARTNER" in sliced.rule_ids
+    assert "I_GUARD" in sliced.rule_ids, "the rule that constrains the guard must be in the closure"
+
+
+def test_parameter_mappings_are_indexed_and_checked():
+    """Doc/01: a parameter mapping that does not fit the concept signatures
+    must not pass as a valid edge, and must be recorded rather than dropped.
+    """
+    left = Concept(
+        id="C_PM_L",
+        kind=ConceptKind.PREDICATE,
+        canonical_name="左",
+        signature=Signature(
+            params=(ParamSpec(name="x", type=ValueType(kind=ExprTypeKind.ENTITY_TYPE)),),
+            returns=ValueType(kind=ExprTypeKind.BOOL),
+        ),
+    )
+    right = Concept(
+        id="C_PM_R",
+        kind=ConceptKind.PREDICATE,
+        canonical_name="右",
+        signature=Signature(
+            params=(ParamSpec(name="y", type=ValueType(kind=ExprTypeKind.ENTITY_TYPE)),),
+            returns=ValueType(kind=ExprTypeKind.BOOL),
+        ),
+    )
+    snapshot = RegistrySnapshot(revision=1, concepts=(left, right))
+
+    good = Relation(
+        id="REL-PM-OK",
+        type=RelationType.EQUIVALENT,
+        lhs="C_PM_L",
+        rhs="C_PM_R",
+        argument_mapping=ArgumentMapping(lhs_params=("x",), rhs_params=("y",)),
+        status=InterpretationStatus.VALIDATED,
+    )
+    index = DependencyIndex.build(snapshot.model_copy(update={"relations": (good,)}), [])
+    assert index.parameter_mappings() == {"REL-PM-OK": {"x": "y"}}
+    assert "REL-PM-OK" not in index.relation_parameter_mismatches
+
+    bad = Relation(
+        id="REL-PM-BAD",
+        type=RelationType.EQUIVALENT,
+        lhs="C_PM_L",
+        rhs="C_PM_R",
+        argument_mapping=ArgumentMapping(lhs_params=("missing",), rhs_params=("y",)),
+        status=InterpretationStatus.VALIDATED,
+    )
+    index = DependencyIndex.build(snapshot.model_copy(update={"relations": (bad,)}), [])
+    assert "REL-PM-BAD" in index.relation_parameter_mismatches
+    assert "missing" in index.relation_parameter_mismatches["REL-PM-BAD"]
+
+
+def test_source_revisions_are_indexed_in_both_directions():
+    """Doc/03: the source revision is a dimension of the bidirectional index."""
+    rules = [
+        rule("I_R1", Side.INTERNAL, Modality.OBLIGATION, "INT-R1",
+             consequent=apply("C_APPROVED_BY_GM", [], BOOL, [])).model_copy(
+            update={"revision": 3}
+        ),
+        rule("I_R2", Side.INTERNAL, Modality.OBLIGATION, "INT-R2",
+             consequent=apply("C_APPROVED_BY_FINANCE", [], BOOL, [])).model_copy(
+            update={"revision": 3}
+        ),
+        rule("I_R3", Side.INTERNAL, Modality.OBLIGATION, "INT-R3",
+             consequent=apply("C_APPROVED_BY_BOARD", [], BOOL, [])).model_copy(
+            update={"revision": 4}
+        ),
+    ]
+    index = DependencyIndex.build(_snapshot(), rules)
+    assert index.rules_by_revision[3] == {"I_R1", "I_R2"}
+    assert index.rules_at_revision(4) == {"I_R3"}
+    assert index.rules_at_revision(3) == {"I_R1", "I_R2"}

@@ -27,8 +27,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy_comparison.compiler.backends import build_pipechina_backends  # noqa: E402
+from policy_comparison.compiler.candidates import align_concepts, tokenize  # noqa: E402
 from policy_comparison.compiler.compile import compile_draft  # noqa: E402
-from policy_comparison.compiler.evaluate import FactBase, norm_status  # noqa: E402
+from policy_comparison.compiler.evaluate import ground_case, norm_status  # noqa: E402
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of  # noqa: E402
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item  # noqa: E402
 from policy_comparison.compiler.prompts import COMPILER_PROMPT_VERSION, REVIEWER_PROMPT_VERSION  # noqa: E402
@@ -61,6 +62,57 @@ def item_slots(rules) -> dict[str, set[str]]:
         for key, values in slots_of(rule).items():
             agg.setdefault(key, set()).update(values)
     return agg
+
+
+#: 槽里取概念符号的槽位 (对齐后需要重映射)
+SYMBOL_SLOTS = (
+    "action",
+    "scope_concept",
+    "condition_concept",
+    "proposition_concept",
+    "binder_type",
+    "carrier",
+)
+
+
+def remap_slots(slots: dict[str, set[str]], alias: dict[str, str]) -> dict[str, set[str]]:
+    """把概念符号槽按词表对齐重映射 (自由抽取组的符号不在共享词表里)。"""
+    if not alias:
+        return slots
+    out: dict[str, set[str]] = {}
+    for name, values in slots.items():
+        if name in SYMBOL_SLOTS:
+            out[name] = {alias.get(v, v) for v in values}
+        else:
+            out[name] = set(values)
+    return out
+
+
+def classify_symbols(
+    symbols: set[str],
+    registry_ids: set[str],
+    alias: dict[str, str],
+    text_tokens: set[str],
+) -> tuple[list[str], list[str]]:
+    """区分"未入册符号"与"幻觉符号"。
+
+    未入册：草稿用了共享词表里没有的概念符号 (自由抽取组的合法发现, 受约束组
+            的违规尝试)。
+    幻觉  ：既不在共享词表、也不能词面对齐到共享词表、且表面形式与原文无词面
+            重合 —— 即凭空捏造。
+    """
+    unregistered: list[str] = []
+    hallucinated: list[str] = []
+    for symbol in sorted(symbols):
+        if not symbol or symbol in registry_ids:
+            continue
+        unregistered.append(symbol)
+        if symbol in alias:
+            continue
+        if tokenize(symbol) <= text_tokens:
+            continue
+        hallucinated.append(symbol)
+    return unregistered, hallucinated
 
 
 def draft_symbols(draft) -> set[str]:
@@ -110,9 +162,26 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
             completion_tokens += getattr(outcome.usage, "completion_tokens", 0)
         rules = list(outcome.revised_rules)
 
+    # 词表对齐: 自由抽取组的自造概念先按词面对齐到共享词表, 三组才能同口径比较
+    proposal_surfaces: dict[str, str] = {}
+    proposal_kinds: dict[str, str] = {}
+    if result is not None:
+        for rec in result.proposals:
+            proposal_surfaces[rec.proposal_id] = rec.name
+            proposal_kinds[rec.proposal_id] = rec.kind.value
+    ast_alias = align_concepts(proposal_surfaces, GOLD_REGISTRY, kinds=proposal_kinds)
+    draft_symbol_set = draft_symbols(result.draft if result else None)
+    # 草稿里的符号就是提议概念的名字, 按名字把对齐结果映射回草稿符号
+    draft_alias = {
+        rec.name: ast_alias[rec.proposal_id]
+        for rec in (result.proposals if result else ())
+        if rec.proposal_id in ast_alias
+    }
+    text_tokens = tokenize(item.text)
+
     matched = predicted = gold = 0
     omitted: list[str] = []
-    agg = item_slots(rules)
+    agg = remap_slots(item_slots(rules), ast_alias)
     for name in SLOT_NAMES:
         want = set(gold_item.slots.get(name, set()))
         got = agg.get(name, set())
@@ -123,11 +192,13 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
         matched += len(want & got)
         omitted.extend(f"{name}:{v}" for v in sorted(want - got))
 
-    invented = {
-        s for s in draft_symbols(result.draft if result else None) if s and s not in registry_ids
-    }
+    unregistered, hallucinated = classify_symbols(
+        draft_symbol_set, registry_ids, draft_alias, text_tokens
+    )
 
-    behavior = score_cases(cases_by_item.get(gold_item.id, ()), rules, gold_item.expect_compilable)
+    behavior = score_cases(
+        cases_by_item.get(gold_item.id, ()), rules, gold_item.expect_compilable, ast_alias
+    )
     draft_count = len(result.draft.norms) if result and result.draft else 0
 
     return {
@@ -138,7 +209,9 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
         "slot_predicted": predicted,
         "slot_gold": gold,
         "omitted_slots": omitted,
-        "invented_symbols": sorted(invented),
+        "unregistered_symbols": unregistered,
+        "hallucinated_symbols": hallucinated,
+        "symbol_alias": ast_alias,
         "unresolved": len(result.unresolved) if result else 0,
         "unknown_item": not rules or bool(result and result.unresolved),
         **behavior,
@@ -153,14 +226,18 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
     }
 
 
-def score_cases(cases, rules, expect_compilable) -> dict:
+def score_cases(cases, rules, expect_compilable, symbol_alias=None) -> dict:
     matched = unknown = 0
     outcomes = []
     expectations = {"violation": ("violated", True), "satisfaction": ("satisfied", True), "inactive": ("active", False)}
     for case in cases:
         attribute, expected = expectations[case.expected]
-        facts = FactBase.build(case.facts, case.binders)
-        values = [getattr(norm_status(rule, facts), attribute) for rule in rules] if expect_compilable else []
+        # 接地: binder 变量名按实体实例对齐 (人工标注用 p, 编译器自定 x),
+        # 概念符号按词表对齐 (自由抽取组的概念名不在共享词表里)
+        values = [
+            getattr(norm_status(rule, ground_case(rule, case.facts, case.binders, symbol_alias)), attribute)
+            for rule in rules
+        ] if expect_compilable else []
         outcome = "match" if expected in values else (
             "mismatch" if values and all(value is not None for value in values) else "unknown"
         )
@@ -199,8 +276,10 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
     rules_total = sum(r.get("draft_rules", 0) for r in per_item)
     rules_accepted = sum(r.get("accepted_rules", 0) for r in per_item)
     rules_rejected = sum(r.get("rejected_rules", 0) for r in per_item)
-    hallucination_total = sum(len(r.get("invented_symbols", [])) for r in per_item)
-    items_with_hallucination = sum(1 for r in per_item if r.get("invented_symbols"))
+    hallucination_total = sum(len(r.get("hallucinated_symbols", [])) for r in per_item)
+    items_with_hallucination = sum(1 for r in per_item if r.get("hallucinated_symbols"))
+    unregistered_total = sum(len(r.get("unregistered_symbols", [])) for r in per_item)
+    aligned_total = sum(len(r.get("symbol_alias", {})) for r in per_item)
     items_with_omission = sum(1 for r in per_item if r.get("omitted_slots"))
     unknown_items = sum(r["unknown_item"] for r in per_item)
     compile_errors = sum(bool(r["errors"]) for r in per_item)
@@ -235,6 +314,8 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
         ),
         "hallucination_symbols": hallucination_total,
         "items_with_hallucination": items_with_hallucination,
+        "unregistered_symbols": unregistered_total,
+        "aligned_symbols": aligned_total,
         "items_with_omission": items_with_omission,
         "items_with_unresolved": unknown_items,
         "compile_errors": compile_errors,

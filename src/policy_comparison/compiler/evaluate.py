@@ -45,6 +45,65 @@ class FactBase:
         return "|".join(str(a) for a in args)
 
 
+def align_binders(norm: Norm, bindings: dict[str, str]) -> dict[str, str]:
+    """把行为案例的 binder->实体映射对齐到一条编译结果的 binder 变量名上。
+
+    行为案例里的 binder 名 ("p") 是人工标注时的内部标识，编译结果的 binder 名
+    ("x") 由编译器自定；二者指向同一个实体实例 ("P1")。评测必须按实体实例
+    接地，不能要求模型复现标注里的变量名，否则命名差异会被误判成语义错误
+    (事实取不到 -> 未知 -> 行为案例全部判不中)。
+
+    对齐规则 (确定性，按优先级):
+
+    1. 同名命中：编译结果的 binder 名与案例 binder 名相同，直接沿用；
+    2. 顺序配对：第 i 个编译 binder 对应第 i 个未命中案例 binder 的实体键；
+    3. 数量不等时只配对前 min(len) 个，其余 binder 保持未绑定 -> 求值为未知，
+       不会被伪造成命中。
+    """
+    if not bindings:
+        return {}
+    aligned: dict[str, str] = {}
+    used: set[str] = set()
+    for binder in norm.binders:
+        if binder.name in bindings:
+            aligned[binder.name] = bindings[binder.name]
+            used.add(binder.name)
+    spare = [(name, entity) for name, entity in bindings.items() if name not in used]
+    spare_iter = iter(spare)
+    for binder in norm.binders:
+        if binder.name in aligned:
+            continue
+        nxt = next(spare_iter, None)
+        if nxt is None:
+            break
+        aligned[binder.name] = nxt[1]
+    return aligned
+
+
+def ground_case(
+    norm: Norm,
+    values: dict[str, dict[str, Any]],
+    bindings: dict[str, str],
+    symbol_alias: Optional[dict[str, str]] = None,
+) -> FactBase:
+    """为一个行为案例构建与该规范对齐的接地事实集合。
+
+    * binder 变量名按 align_binders 对齐到案例的实体实例；
+    * symbol_alias 把编译结果里的概念符号映射到事实集合使用的符号
+      (自由抽取组的概念名不在共享词表里，需要先做词表对齐才能接地)。
+    """
+    facts = dict(values)
+    if symbol_alias:
+        # symbol_alias: 编译结果的符号 -> 事实集合使用的符号。
+        # 自由抽取组的 AST 用提议 id (prop_xxx), 事实集合用共享词表 id,
+        # 所以要把事实按别名再挂一份到提议 id 上, AST 才能取到值。
+        for symbol, target in symbol_alias.items():
+            rows = values.get(target)
+            if rows is not None:
+                facts[symbol] = rows
+    return FactBase.build(facts, align_binders(norm, bindings))
+
+
 @dataclass(frozen=True)
 class NormStatus:
     """一条规范在给定事实下的状态。"""

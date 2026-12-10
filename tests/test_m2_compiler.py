@@ -20,7 +20,8 @@ from policy_comparison.compiler.draft import (
     ConceptAtom,
     extract_json_object,
 )
-from policy_comparison.compiler.evaluate import FactBase, norm_status
+from policy_comparison.compiler.candidates import align_concepts
+from policy_comparison.compiler.evaluate import FactBase, ground_case, norm_status
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item
 from policy_comparison.compiler.review import ReviewPatch, apply_patches
@@ -550,3 +551,199 @@ def test_review_rejects_draft_and_keeps_original():
     assert outcome.findings
     assert outcome.original_rules
     assert not outcome.revised_rules
+
+
+# ------------------------------------------------------------------ 接地对齐回归
+#
+# 回归背景 (M2-04 真实模型实验暴露): 行为案例的人工标注用 binder 名 "p",
+# 编译器自定的 binder 名是 "x"。求值器只按名字取实体, 于是事实取不到 -> 未知
+# -> 23 个行为案例全部判不中 (一致率 0), 而模型的语义其实是对的。
+# 行为案例必须按**实体实例**接地, 不能要求模型复现标注里的变量名。
+
+
+def _draft_with_binder(name: str, symbol: str = "AT_AMOUNT"):
+    return CompileDraft(
+        norms=(
+            {
+                "draft_id": "n1",
+                "modality": "obligation",
+                "evidence": "采购金额超过200万元的采购项目",
+                "binders": [
+                    {"name": name, "concept": "C_PURCHASE", "evidence": "采购项目"}
+                ],
+                "condition": {
+                    "kind": "compare",
+                    "op": "gt",
+                    "evidence": "超过200万元",
+                    "left": {
+                        "kind": "concept",
+                        "symbol": symbol,
+                        "evidence": "采购金额",
+                        "args": [{"kind": "binder", "name": name, "evidence": "采购项目"}],
+                    },
+                    "right": {
+                        "kind": "number",
+                        "value": 200,
+                        "unit": "万元",
+                        "evidence": "200万元",
+                    },
+                },
+                "consequent": {
+                    "kind": "concept",
+                    "symbol": "A_APPROVED_BY_GM",
+                    "evidence": "报分管总经理批准",
+                    "args": [{"kind": "binder", "name": name, "evidence": "采购项目"}],
+                },
+            },
+        ),
+    )
+
+
+def test_behavior_case_grounds_with_different_binder_name():
+    """binder 变量名不同也必须能按实体实例接地 (事实缺失不得变成语义错误)。"""
+    item = make_item("M2G01")
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_REGISTRY, draft=_draft_with_binder("x"))
+    assert result.compile_result is not None
+    rule = result.compile_result.rules[0]
+    assert rule.binders[0].name == "x"
+    facts = ground_case(
+        rule,
+        {"AT_AMOUNT": {"P1": 250000000}, "A_APPROVED_BY_GM": {"P1": False}},
+        {"p": "P1"},
+    )
+    status = norm_status(rule, facts)
+    assert status.active is True
+    assert status.violated is True
+    assert status.satisfied is False
+
+
+def test_behavior_case_unknown_when_concept_symbol_differs():
+    """概念符号对不上时必须仍然是未知, 不得被接地对齐掩盖成命中。"""
+    item = make_item("M2G01")
+    result = compile_item(
+        item, GOLD_REGISTRY, mode=MODE_REGISTRY, draft=_draft_with_binder("x", "AT_PRICE")
+    )
+    assert result.compile_result is not None
+    rule = result.compile_result.rules[0]
+    facts = ground_case(
+        rule,
+        {"AT_AMOUNT": {"P1": 250000000}, "A_APPROVED_BY_GM": {"P1": False}},
+        {"p": "P1"},
+    )
+    status = norm_status(rule, facts)
+    assert status.active is None
+    assert status.violated is None
+
+
+def test_align_concepts_maps_naming_variant_to_shared_vocabulary():
+    """自由抽取组的命名差异必须能对齐到共享词表 (否则比的是命名不是语义)。"""
+    alias = align_concepts({"prop_x": "采购金额", "prop_y": "合同金额"}, GOLD_REGISTRY)
+    assert alias["prop_x"] == "AT_AMOUNT"
+    assert alias["prop_y"] == "AT_PRICE"
+
+
+def test_align_concepts_keeps_unrelated_name_unaligned():
+    """对不上的概念保持不接地 (求值为未知), 不允许强行对齐。"""
+    alias = align_concepts({"prop_z": "完全无关的臆造概念"}, GOLD_REGISTRY)
+    assert "prop_z" not in alias
+
+
+def test_align_concepts_respects_kind_constraint():
+    """kind 约束必须起作用: 行为概念不得对齐成角色概念。"""
+    alias = align_concepts(
+        {"prop_a": "分管总经理批准"},
+        GOLD_REGISTRY,
+        kinds={"prop_a": "action"},
+    )
+    assert alias["prop_a"].startswith("A_"), alias
+    assert alias["prop_a"] == "A_APPROVED_BY_GM"
+
+
+def _free_draft(concept_kind: str = "entity_type", symbol: str = "采购金额") -> CompileDraft:
+    return CompileDraft(
+        norms=(
+            {
+                "draft_id": "n1",
+                "modality": "obligation",
+                "evidence": "采购金额超过200万元的采购项目",
+                "binders": [
+                    {"name": "x", "concept": "采购项目", "evidence": "采购项目"}
+                ],
+                "condition": {
+                    "kind": "compare",
+                    "op": "gt",
+                    "evidence": "超过200万元",
+                    "left": {
+                        "kind": "concept",
+                        "symbol": symbol,
+                        "evidence": "采购金额",
+                        "args": [{"kind": "binder", "name": "x", "evidence": "采购项目"}],
+                    },
+                    "right": {
+                        "kind": "number",
+                        "value": 200,
+                        "unit": "万元",
+                        "evidence": "200万元",
+                    },
+                },
+                "consequent": {"kind": "true", "evidence": "应当报分管总经理批准"},
+            },
+        ),
+        new_concepts=(
+            {
+                "name": "采购项目",
+                "kind": concept_kind,
+                "definition": "",
+                "params": [],
+                "evidence": "采购项目",
+            },
+            {
+                "name": "采购金额",
+                "kind": "attribute",
+                "definition": "",
+                "params": [
+                    {"name": "x", "type_kind": "entity", "unit": None, "domain": ()}
+                ],
+                "evidence": "采购金额",
+            },
+        ),
+    )
+
+
+def test_proposal_return_type_inferred_from_comparison():
+    """自造属性概念参与阈值比较时, 返回类型必须能由用法推断 (否则整条规则被拒收)。"""
+    item = make_item("M2G01")
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_FREE, draft=_free_draft())
+    assert result.compile_result is not None
+    assert result.compile_result.rules, result.compile_result.unresolved
+    rule = result.compile_result.rules[0]
+    numbers = _literals(rule.condition)
+    assert numbers and numbers[0].value == 200000000
+    assert numbers[0].type.unit == "fen"
+
+
+def test_binder_accepts_object_type_concept():
+    """客体类型 (合同/发票这类) 也是可逐个枚举的对象, 不得因此拒收整条规则。"""
+    item = make_item("M2G01")
+    result = compile_item(
+        item, GOLD_REGISTRY, mode=MODE_FREE, draft=_free_draft(concept_kind="object_type")
+    )
+    assert result.compile_result is not None
+    assert result.compile_result.rules, result.compile_result.unresolved
+
+
+def test_ground_case_applies_symbol_alias():
+    """自由抽取组的 AST 用提议 id, 事实用共享词表 id, 接地必须能跨 id 取值。"""
+    item = make_item("M2G01")
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_FREE, draft=_free_draft())
+    assert result.compile_result is not None
+    rule = result.compile_result.rules[0]
+    amount_symbol = rule.condition.args[0].symbol_id
+    facts = ground_case(
+        rule,
+        {"AT_AMOUNT": {"P1": 250000000}},
+        {"p": "P1"},
+        symbol_alias={amount_symbol: "AT_AMOUNT"},
+    )
+    assert facts.values.get("AT_AMOUNT") is not None
+    assert facts.values.get(amount_symbol) == {"P1": 250000000}

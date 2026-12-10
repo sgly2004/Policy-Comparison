@@ -55,7 +55,7 @@ from .draft import (
 )
 from .units import normalize_unit, value_type_for
 
-COMPILER_VERSION = "m2-compiler-1.1.0"
+COMPILER_VERSION = "m2-compiler-1.2.0"
 
 BOOL = ValueType(kind=ExprTypeKind.BOOL)
 
@@ -301,6 +301,23 @@ class _Ctx:
         self.unresolved.append(self.new_unresolved("缺少逐字引文", note))
         return EvidenceRef(item_id=self.item.id, note=note)
 
+    def retype_proposal(self, symbol_id: str, new_type: ValueType) -> None:
+        """按用法更新提议概念的返回类型。
+
+        草稿 schema 没有"概念返回类型"字段, 提议概念的返回类型只能由用法
+        推断。校验器还会拿概念签名再验一次节点类型, 所以签名必须同步更新,
+        否则节点改了类型、签名没改, 规则仍会被类型校验拒收。
+        """
+        concept = self.proposals.get(symbol_id)
+        if concept is None or concept.signature is None:
+            return
+        signature = concept.signature.model_copy(update={"returns": new_type})
+        updated = concept.model_copy(update={"signature": signature})
+        for table in (self.proposals, self.concepts):
+            for key, value in list(table.items()):
+                if value is concept:
+                    table[key] = updated
+
 
 def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
     """把草稿原子编译成 typed AST。失败抛 CompileError。"""
@@ -351,6 +368,7 @@ def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
     if isinstance(atom, CompareAtom):
         left = _atom_to_expr(atom.left, ctx, f"{path}.left")
         right = _atom_to_expr(atom.right, ctx, f"{path}.right")
+        left, right = _retype_proposal(ctx, left, right)
         _check_comparable(left, right, path)
         ev = ctx.evidence_for(atom.evidence)
         from ..builder import cmp as _cmp
@@ -441,6 +459,34 @@ def _concept_to_expr(atom: ConceptAtom, ctx: _Ctx, path: str) -> Expr:
         )
     )
     return _apply(concept.id, args, ret, (ev,))
+
+
+def _retype_proposal(ctx: _Ctx, left: Expr, right: Expr) -> tuple[Expr, Expr]:
+    """提议概念的返回类型只能由用法推断 (草稿 schema 没有返回类型字段).
+
+    自造属性概念若参与与数值字面量的比较, 返回类型必须与字面量一致, 否则
+    "采购金额 > 200万元" 这种正确的抽取会被类型检查拒收 —— 那不是模型的
+    语义错误, 是编译器缺了推断通道。这里只对齐类型, 不做任何数值换算:
+    单位仍然必须一致, 不一致照旧拒收。
+    """
+    numeric = (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION, ExprTypeKind.INT)
+    if (
+        left.op == "apply"
+        and left.symbol_id in ctx.proposals
+        and left.type.kind is ExprTypeKind.BOOL
+        and right.type.kind in numeric
+    ):
+        ctx.retype_proposal(left.symbol_id, right.type)
+        return left.model_copy(update={"type": right.type}), right
+    if (
+        right.op == "apply"
+        and right.symbol_id in ctx.proposals
+        and right.type.kind is ExprTypeKind.BOOL
+        and left.type.kind in numeric
+    ):
+        ctx.retype_proposal(right.symbol_id, left.type)
+        return left, right.model_copy(update={"type": left.type})
+    return left, right
 
 
 def _check_comparable(left: Expr, right: Expr, path: str) -> None:
@@ -599,7 +645,15 @@ def _compile_one_norm(dn: DraftNorm, item, ctx: _Ctx, snapshot: RegistrySnapshot
         concept = ctx.concepts.get(db.concept) or ctx.proposals.get(db.concept)
         if concept is None:
             raise CompileError("变量类型概念未入册", f"{db.name}: {db.concept!r}")
-        if concept.kind not in (ConceptKind.ENTITY_TYPE, ConceptKind.ROLE):
+        # 草稿的 kind 词表有 9 种, 只有 3 种能充当"可量化对象"的类型:
+        # 实体类型、角色、客体类型 (合同/发票/文件这类东西也是可逐个枚举的).
+        # 只认 2 种会让自由抽取组把"合同"声明成 object_type 时整条规则被拒收,
+        # 那是类型词表缺口, 不是模型的语义错误。
+        if concept.kind not in (
+            ConceptKind.ENTITY_TYPE,
+            ConceptKind.ROLE,
+            ConceptKind.OBJECT_TYPE,
+        ):
             raise CompileError(
                 "变量类型必须是实体类型",
                 f"{db.name}: {db.concept!r} kind={concept.kind.value}",

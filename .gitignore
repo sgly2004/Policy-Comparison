@@ -1,0 +1,24 @@
+# 内部制度数据和项目文档不纳入公开仓库
+/data/
+/Doc/服务器使用/
+/Doc/周报/
+/Doc/资料索引.md
+/local/
+/.env
+/.env.*
+/Doc/管网AI接口使用.md
+
+# 本地产物：真实证据、运行日志、实验输出不入库
+/artifacts/local/
+
+# Python
+/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Lean
+/lean/.lake/

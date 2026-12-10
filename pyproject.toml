@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "policy-comparison"
+version = "0.1.0"
+description = "External-regulation internalisation: semantic compiler and formal verification"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic==2.10.4",
+  "z3-solver==4.13.4.0",
+  "numpy==2.2.1",
+  "httpx==0.28.1",
+  "typer==0.15.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4"]
+
+[project.scripts]
+policy-comparison = "policy_comparison.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "slow: marks tests that run a full experiment",
+]

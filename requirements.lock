@@ -1,0 +1,8 @@
+# Locked dependency versions for reproducible runs.
+# Generated for Python 3.11.7 on darwin/arm64.
+pydantic==2.10.4
+pytest==8.3.4
+z3-solver==4.13.4.0
+numpy==2.2.1
+httpx==0.28.1
+typer==0.15.1

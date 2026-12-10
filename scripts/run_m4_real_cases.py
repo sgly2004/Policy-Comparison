@@ -25,12 +25,16 @@ from policy_comparison.schemas import (
     Concept,
     ConceptKind,
     EvidenceRef,
+    ExprTypeKind,
     InterpretationStatus,
     Modality,
     Norm,
+    ParamSpec,
     RegistrySnapshot,
     Side,
+    Signature,
     SourceSpan,
+    ValueType,
 )
 from policy_comparison.solver.protocol import SolverQuery, build_specs
 from policy_comparison.solver.z3_backend import Z3Backend
@@ -103,20 +107,39 @@ def select_cases(records: list) -> list:
 
 
 def _concept(concept_id: str, name: str, kind: ConceptKind) -> Concept:
+    """案例包的概念。
+
+    谓词/动作必须带**单参数签名**: 求解器的类型检查要求 apply 的实参个数
+    与签名一致, 没有签名就一律 ARITY_MISMATCH, 案例会在进入求解前被判
+    unsupported —— 那样就等于根本没做数学验证。
+    """
+    signature = None
+    if kind in (ConceptKind.PREDICATE, ConceptKind.ACTION, ConceptKind.EVENT):
+        signature = Signature(
+            params=(ParamSpec(name="x", type=ValueType(kind=ExprTypeKind.ENTITY_TYPE)),),
+            returns=ValueType(kind=ExprTypeKind.BOOL),
+        )
     return Concept(
         id=concept_id,
         kind=kind,
         canonical_name=name,
         definition="",
         status=InterpretationStatus.VALIDATED,
+        signature=signature,
     )
 
 
 def build_registry() -> RegistrySnapshot:
-    """案例包使用的最小概念库 (只包含真实案例里出现的概念)。"""
+    """案例包使用的最小概念库 (只包含真实案例里出现的概念)。
+
+    实体类型概念 (C_SUPPLIER) 只作 binder 的类型, 不作谓词被 apply ——
+    实体类型没有布尔签名, 拿它当谓词会直接触发 ARITY_MISMATCH。
+    作用域按 Doc/02 的规范写成**动作概念** (参与采购活动)。
+    """
     concepts = (
         _concept("C_SUPPLIER", "供应商", ConceptKind.ENTITY_TYPE),
         _concept("C_ACTIVITY", "采购活动", ConceptKind.ENTITY_TYPE),
+        _concept("A_PARTICIPATES_IN_PURCHASE", "参与采购活动", ConceptKind.ACTION),
         _concept("A_BLACKLISTED", "列入黑名单", ConceptKind.ACTION),
         _concept("A_QUALIFICATION_CANCELLED", "取消资格", ConceptKind.ACTION),
         _concept("A_SUSPENDED", "暂停使用", ConceptKind.ACTION),
@@ -186,16 +209,27 @@ def candidate_ir(record: dict) -> dict:
 
 
 def build_norm(spec: dict, side: Side) -> Norm:
-    """由候选 IR 生成 typed Norm (带类型与来源标注)。"""
+    """由候选 IR 生成 typed Norm (带类型与来源标注)。
+
+    每个表达式节点都必须带来源 (EvidenceRef), 否则类型检查会因
+    MISSING_SOURCE 拒绝, 案例同样进不了求解器。
+    """
     from policy_comparison.builder import BOOL, apply, var
     from policy_comparison.schemas import Binder, ValueType, ExprTypeKind
 
     text = spec["text"]
+    evidence = _evidence(spec["evidence_item"], text)
     entity = ValueType(kind=ExprTypeKind.ENTITY_TYPE)
     binder = Binder(name="p", type=entity)
-    subject = apply("C_SUPPLIER", [var("p", entity)], BOOL)
-    condition = apply(spec["condition_concept"], [var("p", entity)], BOOL)
-    consequent = apply(spec["consequent_concept"], [var("p", entity)], BOOL)
+    subject = apply(
+        "A_PARTICIPATES_IN_PURCHASE", [var("p", entity, evidence)], BOOL, evidence
+    )
+    condition = apply(
+        spec["condition_concept"], [var("p", entity, evidence)], BOOL, evidence
+    )
+    consequent = apply(
+        spec["consequent_concept"], [var("p", entity, evidence)], BOOL, evidence
+    )
     return Norm(
         rule_id=spec["rule_id"],
         item_ids=(spec["evidence_item"],),
@@ -205,7 +239,7 @@ def build_norm(spec: dict, side: Side) -> Norm:
         scope=subject,
         condition=condition,
         consequent=consequent,
-        evidence=_evidence(spec["evidence_item"], text),
+        evidence=evidence,
         interpretation_status=InterpretationStatus.CANDIDATE,
     )
 
@@ -232,7 +266,10 @@ def main() -> int:
         query = SolverQuery(
             query_id="real-" + str(record.get("qid", ""))[:12],
             target=upper,
-            rules=(upper, lower),
+            # 协议要求 target 单独给出 (external), rules 只放待比较的内规。
+            # 把 target 再塞进 rules 会让 build_specs 直接抛 UnsupportedFragment,
+            # 结果是 20 例全部 unsupported —— 形式验证其实根本没跑。
+            rules=(lower,),
             facts=(),
             snapshot=registry,
         )

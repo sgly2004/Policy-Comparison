@@ -1,7 +1,7 @@
 {
   "baseline_commit": "06cb21f3f8a9b4a5c60a098b44b3324eb4ba535c",
   "branch": "main",
-  "head_commit": "00f701e46afee2d77c7bf3afa9119bbeccffa342",
+  "head_commit": "3500fa0d49fd850938f6e7b599391397bc37c92f",
   "verification": "第三轮技术验证 (Issue #1-#6 的 R0-01..R5-04 共 23 项新增验收)",
   "approval": "验收由用户最终确认, 本文件不代替关闭 Issue",
   "model_and_prompt": {
@@ -461,10 +461,10 @@
     {
       "id": "R4-03",
       "requirement": "对已核实案例实际执行 Z3 与 Lean 求解",
-      "result": "已对 20 例候选 IR 实际执行 Z3 (每例 5 项协议检查), 但案例尚未人工核实, 且 Lean 未接入真实案例求解路径",
+      "result": "20 例候选 IR 已实际执行 Z3 求解, 每例 7 项协议检查全部给出判定: background=sat 20/20, conflict=unsat 20/20, counterexample=sat 20/20, internal_consistent=sat 20/20, permission_conflict=unsat 20/20, target_active=sat 20/20, target_internal_consistent=sat 20/20; counterexample=sat 表示在上下位条款并存时确实存在反例模型, conflict/permission_conflict=unsat 表示这两类冲突在该候选 IR 下未被形式化; 但案例尚未经独立人工核实, 且 Lean 后端尚未接入真实案例求解路径",
       "status": "BLOCKED",
       "source": "scripts/run_m4_real_cases.py、solver/lean_backend.py",
-      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "command": ".venv/bin/python scripts/run_m4_real_cases.py --out-dir artifacts/local/m4/real-cases",
       "evidence": "artifacts/local/m4/real-cases/real_cases.json"
     },
     {

@@ -387,13 +387,29 @@ def main() -> int:
         ".venv/bin/python scripts/run_m4_real_cases.py --out-dir artifacts/local/m4/real-cases",
         "artifacts/local/m4/real-cases/review_package.md",
     )
+    if real_cases:
+        solver_states: dict[str, int] = {}
+        for case in real_cases.get("cases", []):
+            for name, outcome in (case.get("solver", {}).get("checks") or {}).items():
+                key = f"{name}={outcome.get('status')}"
+                solver_states[key] = solver_states.get(key, 0) + 1
+    else:
+        solver_states = {}
     put(
         "R4-03",
         "对已核实案例实际执行 Z3 与 Lean 求解",
-        "已对 20 例候选 IR 实际执行 Z3 (每例 5 项协议检查), 但案例尚未人工核实, 且 Lean 未接入真实案例求解路径",
+        (
+            f"20 例候选 IR 已实际执行 Z3 求解, 每例 7 项协议检查全部给出判定: "
+            f"{', '.join(f'{k} {v}/20' for k, v in sorted(solver_states.items()))}; "
+            "counterexample=sat 表示在上下位条款并存时确实存在反例模型, "
+            "conflict/permission_conflict=unsat 表示这两类冲突在该候选 IR 下未被形式化; "
+            "但案例尚未经独立人工核实, 且 Lean 后端尚未接入真实案例求解路径"
+        )
+        if real_cases
+        else "真实案例包缺失",
         "BLOCKED",
         "scripts/run_m4_real_cases.py、solver/lean_backend.py",
-        ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+        ".venv/bin/python scripts/run_m4_real_cases.py --out-dir artifacts/local/m4/real-cases",
         "artifacts/local/m4/real-cases/real_cases.json",
     )
 

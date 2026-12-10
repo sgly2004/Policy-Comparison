@@ -332,6 +332,28 @@ def test_invalidation_misses_no_rule_after_a_rule_deletion():
         assert rule_id in impact.impacted_rules
 
 
+def test_fact_change_outside_the_snapshot_is_still_invalidated():
+    """事实不进快照时也必须失效: 只看变更集会把事实变化漏掉 (失效漏报)."""
+    from policy_comparison.schemas import Fact
+
+    scenario = next(s for s in SCENARIOS if s.query_id == "M3Q12")
+    # 事实的符号必须在目标闭包里 (目标的结论符号), 否则它本来就不影响该目标
+    fact = Fact(
+        id="F_NEW",
+        expr=apply("C_APPROVED_BY_GM", [], BOOL, []),
+        evidence=(EvidenceRef(item_id="FACT-9", span=SourceSpan(start=0, end=4)),),
+    )
+    before = DependencyIndex.build(_snapshot(), list(scenario.universe))
+    after = DependencyIndex.build(_snapshot(), list(scenario.universe), [fact])
+    # 变更集里没有任何事实变化: 事实是单独传给索引的, 不在快照里
+    changes = ChangeSet()
+    impact = compute_update_impact(
+        before, after, changes, [scenario.target],
+        previous_targets=[scenario.target],
+    )
+    assert scenario.target.rule_id in impact.impacted_targets
+
+
 def test_noop_snapshot_diff_keeps_the_dependency_cache():
     scenario = SCENARIOS[0]
     snapshot = _snapshot()

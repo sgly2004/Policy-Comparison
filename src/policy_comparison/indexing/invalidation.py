@@ -227,6 +227,29 @@ def compute_impact(
     )
 
 
+def _fact_changes(
+    before: DependencyIndex,
+    after: DependencyIndex,
+    changes: ChangeSet,
+) -> set[str]:
+    """事实变化的并集: 变更集里声明的 + 两个索引自身事实集合的差异。
+
+    事实既可以放进快照, 也可以作为参数单独传给 DependencyIndex.build。
+    只看变更集的话, 事实不进快照时事实变化就完全不可见 —— 那正是失效漏报,
+    所以这里同时比较两个索引各自持有的事实。
+    """
+    out = set(changes.added_facts) | set(changes.changed_facts) | set(changes.removed_facts)
+    before_facts = dict(before.facts)
+    after_facts = dict(after.facts)
+    for fact_id, fact in after_facts.items():
+        if fact_id not in before_facts or before_facts[fact_id] != fact:
+            out.add(fact_id)
+    for fact_id in before_facts:
+        if fact_id not in after_facts:
+            out.add(fact_id)
+    return out
+
+
 def compute_update_impact(
     before: DependencyIndex,
     after: DependencyIndex,
@@ -246,13 +269,24 @@ def compute_update_impact(
             reasons.setdefault(rule_id, set()).update(causes)
 
     previous = {target.rule_id: target for target in previous_targets}
+    fact_changes = _fact_changes(before, after, changes)
+    # 事实变了, 依赖这些事实符号的规则结论也可能变, 必须一并失效
+    for fact_id in fact_changes:
+        symbols = set(before.fact_symbols.get(fact_id, set())) | set(
+            after.fact_symbols.get(fact_id, set())
+        )
+        for symbol in symbols:
+            for rule_id in set(before.rules_for_symbol(symbol)) | set(
+                after.rules_for_symbol(symbol)
+            ):
+                impacted_rules.add(rule_id)
+                reasons.setdefault(rule_id, set()).add(f"fact {fact_id} changed")
     impacted_targets = []
     for target in targets:
         old_slice = get_slice(previous.get(target.rule_id, target), before)
         new_slice = get_slice(target, after)
         impacted = {target.rule_id, *old_slice.rule_ids, *new_slice.rule_ids} & impacted_rules
-        changed_facts = set(changes.added_facts + changes.removed_facts + changes.changed_facts)
-        changed_facts &= set(old_slice.fact_ids) | set(new_slice.fact_ids)
+        changed_facts = fact_changes & (set(old_slice.fact_ids) | set(new_slice.fact_ids))
         if impacted or changed_facts or old_slice.rule_ids != new_slice.rule_ids:
             impacted_targets.append(target.rule_id)
             reasons.setdefault(target.rule_id, set()).update(

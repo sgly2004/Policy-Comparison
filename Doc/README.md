@@ -56,3 +56,16 @@ M0 → M1/M4（并行）；M1 → M2；M0/M1/M2 → M3；M2/M3/M4 → M5。M4 �
 ## 6. 数据边界
 
 仓库为公开仓库；仅提交合成、脱敏示例和公开许可数据，不上传企业原始制度、复核表、真实组织事实、历史输出、密钥或供应商凭据。真实语料由具备授权的执行环境本地导入；所有公开结果采用匿名 ID 和汇总指标。未取得完整制度时只能评估局部样例，不能声称完成全局覆盖或总体召回率。初始设计选择 Python、Pydantic、SQLite、Z3 及独立 Lean 4 子项目，均为 PoC 可替换实现。
+
+## 7. 实现任务（GitHub Issues）
+
+| 模块 | Issue | 前置依赖 |
+|---|---|---|
+| M0 | [#1](https://github.com/sgly2004/Policy-Comparison/issues/1) | 无 |
+| M1 | [#2](https://github.com/sgly2004/Policy-Comparison/issues/2) | #1 |
+| M2 | [#3](https://github.com/sgly2004/Policy-Comparison/issues/3) | #1、#2 |
+| M3 | [#4](https://github.com/sgly2004/Policy-Comparison/issues/4) | #1、#2、#3（可用 gold IR 先行） |
+| M4 | [#5](https://github.com/sgly2004/Policy-Comparison/issues/5) | #1（与 #2、#3 并行） |
+| M5 | [#6](https://github.com/sgly2004/Policy-Comparison/issues/6) | #1–#5 |
+
+执行建议：先做 #1，随后 #2 与 #5 并行；#4 可用 gold IR 先行；#3 验证真实自然语言编译；最后 #6 集成和评估。模块交付完成不代表技术路线已证实，结果达标与否以实验记录为准。

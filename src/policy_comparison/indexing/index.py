@@ -142,6 +142,10 @@ class DependencyIndex:
 
     # item id -> the item ids it explicitly references (cross-document links)
     item_to_referenced_items: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # rule id -> the item ids it was compiled from
+    rule_item_ids: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # item id -> the rule ids compiled from it
+    item_to_rule_ids: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     # rule -> rules its exceptions cover
     exception_covers: dict[str, set[str]] = field(default_factory=dict)
@@ -212,6 +216,9 @@ class DependencyIndex:
         items: Optional[Sequence[Item]] = None,
     ) -> None:
         norms = list(norms)
+        # The article paths come from the items, so they have to be known
+        # before the records are built.
+        self._link_item_article_paths(norms, items)
         # 优先级引用的语义判定必须与注册顺序无关: 先收集全部 rule id,
         # 再把 priority_refs 分成"规则 id"与"概念/制度 id"两类。
         known_rule_ids = {n.rule_id for n in norms} | set(self.rules)
@@ -262,7 +269,7 @@ class DependencyIndex:
                 symbols=frozenset(symbols),
                 variables=frozenset(variables),
                 binders=frozenset(b.name for b in norm.binders),
-                article_path=(),
+                article_path=self.rule_article_path.get(norm.rule_id, ()),
                 exception_covers=covers,
                 priority_refs=frozenset(norm.priority_refs),
                 carrier_concepts=carrier_concepts,
@@ -312,6 +319,30 @@ class DependencyIndex:
 
         self._link_item_references(norms, items)
 
+    def _link_item_article_paths(
+        self,
+        norms: Sequence[Norm],
+        items: Optional[Sequence[Item]],
+    ) -> None:
+        """把条款的章节路径落到规则上。
+
+        Doc/03 要求索引含 scope hierarchy。章节路径是条款的属性而不是
+        规范本身的属性, 所以路径只能从 Item 上取: 一条规则继承它引用的
+        条款的 article_path。路径为空时不做任何推断。
+        """
+        if not items:
+            return
+        for item in items:
+            if item.article_path:
+                self.item_article_path[item.id] = tuple(item.article_path)
+        for norm in norms:
+            for item_id in norm.item_ids:
+                path = self.item_article_path.get(item_id)
+                if path:
+                    self.rule_article_path.setdefault(norm.rule_id, path)
+                    break
+
+
     def _link_item_references(
         self,
         norms: Sequence[Norm],
@@ -338,6 +369,10 @@ class DependencyIndex:
         rule_items: dict[str, set[str]] = {}
         for norm in norms:
             rule_items[norm.rule_id] = set(norm.item_ids)
+            self.rule_item_ids[norm.rule_id] = tuple(norm.item_ids)
+            for item_id in norm.item_ids:
+                known = self.item_to_rule_ids.get(item_id, ())
+                self.item_to_rule_ids[item_id] = known + (norm.rule_id,)
         for rule_id, item_ids in rule_items.items():
             referenced_rules: set[str] = set()
             for item_id in item_ids:
@@ -349,6 +384,29 @@ class DependencyIndex:
                 self.rule_references.setdefault(rule_id, set()).update(referenced_rules)
                 for other in referenced_rules:
                     self.referenced_by.setdefault(other, set()).add(rule_id)
+
+    def referenced_rules(
+        self,
+        rule_id: str,
+        item_ids: Sequence[str] = (),
+    ) -> tuple[str, ...]:
+        """The rules this rule explicitly references.
+
+        The target of a query is usually *not* part of the index -- it is
+        added locally by the slice -- so the reference edges of the target
+        have to be computed from the item level links instead of looked up
+        in the rule level map.  ``item_ids`` lets the caller pass the item
+        ids of a rule that the index does not know.
+        """
+        out: set[str] = set()
+        ids = tuple(item_ids) or self.rule_item_ids.get(rule_id, ())
+        for item_id in ids:
+            for referenced_item in self.item_to_referenced_items.get(item_id, ()):
+                for other in self.item_to_rule_ids.get(referenced_item, ()):
+                    if other != rule_id:
+                        out.add(other)
+        return tuple(sorted(out))
+
 
     def add_relations(self, snapshot: RegistrySnapshot) -> None:
         for relation in snapshot.relations:
@@ -455,6 +513,26 @@ class DependencyIndex:
 
     def scope_path(self, rule_id: str) -> tuple[str, ...]:
         return self.rule_article_path.get(rule_id, ())
+
+    def article_path_of(
+        self,
+        rule_id: str,
+        item_ids: Sequence[str] = (),
+    ) -> tuple[str, ...]:
+        """The chapter path of a rule, also for rules outside the index.
+
+        The target of a query is usually not part of the index, so its path
+        has to be resolved from its items.  Without it the scope hierarchy
+        of the closure would never be applied to the target.
+        """
+        path = self.rule_article_path.get(rule_id)
+        if path:
+            return path
+        for item_id in item_ids:
+            path = self.item_article_path.get(item_id)
+            if path:
+                return path
+        return ()
 
     def stats(self) -> dict[str, int]:
         return {

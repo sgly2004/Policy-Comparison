@@ -41,7 +41,7 @@ from policy_comparison.schemas import (
     SourceSpan,
     ValueType,
 )
-from tests.fixtures.m3_queries import CONCEPTS, SCENARIOS, rule
+from tests.fixtures.m3_queries import CONCEPTS, SCENARIOS, rule, scenario_snapshot
 
 
 def _snapshot() -> RegistrySnapshot:
@@ -49,7 +49,19 @@ def _snapshot() -> RegistrySnapshot:
 
 
 def _index(scenario) -> DependencyIndex:
-    return DependencyIndex.build(_snapshot(), list(scenario.universe))
+    """The index of a scenario, with the relations and items it owns.
+
+    The validated relations of a scenario are the only way its registry edges
+    reach the background theory B, and its items carry the explicit
+    cross-document references and the chapter paths.  An index built without
+    them would not exercise the real path at all.
+    """
+    return DependencyIndex.build(
+        scenario_snapshot(scenario),
+        list(scenario.universe),
+        list(scenario.facts),
+        items=list(scenario.items) or None,
+    )
 
 
 def test_scenario_corpus_has_at_least_40_queries():
@@ -67,10 +79,13 @@ def test_slice_matches_the_full_query_oracle(scenario):
     slice_rules = [
         r for r in scenario.universe if r.rule_id in set(slice_result.rule_ids)
     ]
+    snapshot = scenario_snapshot(scenario)
     full_result = check_query(
-        scenario.target, list(scenario.universe), scenario.facts
+        scenario.target, list(scenario.universe), scenario.facts, snapshot=snapshot
     )
-    slice_query = check_query(scenario.target, slice_rules, scenario.facts)
+    slice_query = check_query(
+        scenario.target, slice_rules, scenario.facts, snapshot=snapshot
+    )
 
     assert slice_query.status == full_result.status, (
         f"{scenario.query_id}: slice says {slice_query.status} "
@@ -105,11 +120,20 @@ def test_slice_witness_replays_against_the_full_rule_set(scenario):
     slice_rules = [
         r for r in scenario.universe if r.rule_id in set(slice_result.rule_ids)
     ]
-    slice_query = check_query(scenario.target, slice_rules, scenario.facts)
+    slice_query = check_query(
+        scenario.target,
+        slice_rules,
+        scenario.facts,
+        snapshot=scenario_snapshot(scenario),
+    )
     if slice_query.status != "sat":
         return
     assert replay_witness(
-        scenario.target, list(scenario.universe), scenario.facts, slice_query.witness
+        scenario.target,
+        list(scenario.universe),
+        scenario.facts,
+        slice_query.witness,
+        snapshot=scenario_snapshot(scenario),
     ), f"{scenario.query_id}: the slice witness does not replay on the full rule set"
 
 

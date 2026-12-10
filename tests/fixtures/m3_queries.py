@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from policy_comparison.builder import and_, apply, gt, le, lit, not_, or_, var
+from policy_comparison.hashing import snapshot_hash, text_hash
 from policy_comparison.schemas import (
     Binder,
     Fact,
@@ -25,9 +26,13 @@ from policy_comparison.schemas import (
     ExceptionSpec,
     ExprTypeKind,
     InterpretationStatus,
+    Item,
     Modality,
     Norm,
     ParamSpec,
+    Relation,
+    RelationType,
+    RegistrySnapshot,
     Side,
     Signature,
     SourceSpan,
@@ -181,6 +186,12 @@ class Scenario:
     expect_domain_inconsistent: bool = False
     notes: str = ""
     extra_concepts: tuple[Concept, ...] = ()
+    #: the validated registry relations that belong to this scenario; they
+    #: enter the snapshot, and through it the background theory B.
+    relations: tuple[Relation, ...] = ()
+    #: the items of this scenario; their ``references`` carry the explicit
+    #: cross-document links that the dependency closure must follow.
+    items: tuple[Item, ...] = ()
 
 
 def _base_rules() -> dict[str, Norm]:
@@ -301,6 +312,64 @@ def _target_gm(item_id: str = "EXT-GM", threshold: int = 200000000) -> Norm:
 
 def _universe(*rule_ids: str) -> tuple[Norm, ...]:
     return tuple(BASE[r] for r in rule_ids)
+
+def _item(
+    item_id: str,
+    side: Side,
+    doc_id: str,
+    text: str,
+    *,
+    references: tuple[str, ...] = (),
+    article_path: tuple[str, ...] = (),
+) -> Item:
+    """A clause of a regulation, with its cross-document links."""
+    return Item(
+        id=item_id,
+        side=side,
+        doc_id=doc_id,
+        doc_version="v1",
+        article_path=tuple(article_path),
+        text=text,
+        source_span=SourceSpan(start=0, end=len(text)),
+        references=tuple(references),
+        content_hash=text_hash(text),
+    )
+
+
+def _relation(
+    relation_id: str,
+    type_: RelationType,
+    lhs: str,
+    rhs: str,
+    *,
+    status: InterpretationStatus = InterpretationStatus.VALIDATED,
+    evidence_item: str = "INT-REL-1",
+) -> Relation:
+    """A registry relation with its source evidence."""
+    return Relation(
+        id=relation_id,
+        type=type_,
+        lhs=lhs,
+        rhs=rhs,
+        status=status,
+        evidence=(ev(evidence_item, 0, 20),),
+    )
+
+
+def scenario_snapshot(scenario: "Scenario") -> RegistrySnapshot:
+    """The registry snapshot of one scenario.
+
+    The relations of the scenario belong to the snapshot: without them the
+    validated edges would never reach the background theory B, and the gold
+    scenarios would not exercise the real path at all.
+    """
+    snap = RegistrySnapshot(
+        revision=1,
+        concepts=CONCEPTS + tuple(scenario.extra_concepts),
+        relations=tuple(scenario.relations),
+    )
+    return snap.model_copy(update={"snapshot_hash": snapshot_hash(snap)})
+
 
 
 def build_scenarios() -> tuple[Scenario, ...]:
@@ -931,6 +1000,132 @@ def build_scenarios() -> tuple[Scenario, ...]:
             universe=universe,
             expected_status=status,
         )
+
+
+    # --- third round: the classes the review found missing ---------------
+
+    # A cross-document reference: the external clause refers to a clause of
+    # another document.  The internal rule compiled from that clause must
+    # enter the closure although it shares no proposition with the target.
+    add(
+        query_id="M3Q45",
+        title="cross-document reference pulls the referenced rule into the closure",
+        target=rule(
+            "E_XREF",
+            Side.EXTERNAL,
+            Modality.OBLIGATION,
+            "EXT-XREF",
+            consequent=_action("C_APPROVED_BY_GM", "EXT-XREF", (40, 55)),
+        ),
+        universe=(
+            rule(
+                "I_XREF",
+                Side.INTERNAL,
+                Modality.OBLIGATION,
+                "INT-XREF-1",
+                consequent=_action("C_RETRO_REVIEW", "INT-XREF-1", (40, 55)),
+            ),
+        ),
+        items=(
+            _item(
+                "EXT-XREF",
+                Side.EXTERNAL,
+                "DOC-EXT",
+                "外部条款引用另一部制度的条款",
+                references=("INT-XREF-1",),
+            ),
+            _item("INT-XREF-1", Side.INTERNAL, "DOC-INT", "被引用的内部条款"),
+        ),
+        expected_status="sat",
+        expected_slice=("I_XREF",),
+        notes=(
+            "the referenced rule shares no proposition with the target; only the "
+            "explicit cross-document reference links them"
+        ),
+    )
+
+    # Subclass propagation: the internal rule states the subclass, the target
+    # the superclass.  Only the validated subclass edge makes the internal
+    # rule cover the target, and it also brings the rule into the closure.
+    add(
+        query_id="M3Q46",
+        title="subclass propagation through a validated registry relation",
+        target=rule(
+            "E_BID_ANY",
+            Side.EXTERNAL,
+            Modality.OBLIGATION,
+            "EXT-BIDANY",
+            consequent=_pred("C_BID_ANY", "EXT-BIDANY", (40, 55)),
+        ),
+        universe=(
+            rule(
+                "I_BID_SUBCLASS",
+                Side.INTERNAL,
+                Modality.OBLIGATION,
+                "INT-BIDSUB",
+                consequent=_pred("C_BID_OTHER", "INT-BIDSUB", (40, 55)),
+            ),
+        ),
+        relations=(
+            _relation(
+                "REL-BID-SUBCLASS",
+                RelationType.SUBCLASS,
+                "C_BID_OTHER",
+                "C_BID_ANY",
+            ),
+        ),
+        expected_status="unsat",
+        expected_slice=("I_BID_SUBCLASS",),
+        notes=(
+            "without the validated subclass edge the target is a model gap; with "
+            "it the internal rule covers the superclass requirement"
+        ),
+    )
+
+    # Scope hierarchy: a rule of the same chapter enters the closure even
+    # though it shares no proposition and no explicit reference.
+    add(
+        query_id="M3Q47",
+        title="scope hierarchy links the rules of one chapter",
+        target=rule(
+            "E_SCOPE_PARENT",
+            Side.EXTERNAL,
+            Modality.OBLIGATION,
+            "EXT-SCOPEPARENT",
+            consequent=_action("C_APPROVED_BY_GM", "EXT-SCOPEPARENT", (40, 55)),
+        ),
+        universe=(
+            rule(
+                "I_SCOPE_CHILD",
+                Side.INTERNAL,
+                Modality.OBLIGATION,
+                "INT-SCOPECHILD",
+                consequent=_action("C_RETRO_REVIEW", "INT-SCOPECHILD", (40, 55)),
+            ),
+        ),
+        items=(
+            _item(
+                "EXT-SCOPEPARENT",
+                Side.EXTERNAL,
+                "DOC-EXT",
+                "外部条款",
+                article_path=("第二编", "采购管理", "第三章"),
+            ),
+            _item(
+                "INT-SCOPECHILD",
+                Side.INTERNAL,
+                "DOC-INT",
+                "同章内部条款",
+                article_path=("第二编", "采购管理", "第二节"),
+            ),
+        ),
+        expected_status="sat",
+        expected_slice=("I_SCOPE_CHILD",),
+        notes=(
+            "no shared proposition and no explicit reference: only the chapter "
+            "path connects them"
+        ),
+    )
 
     return tuple(scenarios)
 

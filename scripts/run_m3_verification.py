@@ -11,26 +11,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy_comparison.hashing import content_hash
 from policy_comparison.indexing import DependencyIndex, check_query, get_slice, replay_witness
-from policy_comparison.schemas import RegistrySnapshot
-from tests.fixtures.m3_queries import CONCEPTS, SCENARIOS
+from tests.fixtures.m3_queries import SCENARIOS, scenario_snapshot
 
 
-def compare_scenario(scenario, snapshot):
+def compare_scenario(scenario):
+    # The snapshot of the scenario carries its validated relations and its
+    # items; they are the only way the registry edges reach the background
+    # theory B and the cross-document links reach the dependency closure.
+    snapshot = scenario_snapshot(scenario)
     started = time.perf_counter()
-    index = DependencyIndex.build(snapshot, scenario.universe, scenario.facts)
+    index = DependencyIndex.build(
+        snapshot, scenario.universe, scenario.facts, items=scenario.items or None
+    )
     index_ms = (time.perf_counter() - started) * 1000
     sliced = get_slice(scenario.target, index)
     selected_ids = set(sliced.rule_ids)
     selected = [rule for rule in scenario.universe if rule.rule_id in selected_ids]
-    full = check_query(scenario.target, scenario.universe, scenario.facts)
-    reduced = check_query(scenario.target, selected, scenario.facts)
+    full = check_query(scenario.target, scenario.universe, scenario.facts, snapshot=snapshot)
+    reduced = check_query(scenario.target, selected, scenario.facts, snapshot=snapshot)
     replayed = (
-        replay_witness(scenario.target, scenario.universe, scenario.facts, reduced.witness)
+        replay_witness(
+            scenario.target, scenario.universe, scenario.facts, reduced.witness, snapshot=snapshot
+        )
         if reduced.status == "sat"
         else None
     )
     return {
         "id": scenario.query_id,
+        "snapshot_hash": snapshot.snapshot_hash,
+        "relations": [
+            {"id": rel.id, "type": rel.type.value, "lhs": rel.lhs, "rhs": rel.rhs,
+             "status": rel.status.value}
+            for rel in scenario.relations
+        ],
         "input_hash": content_hash({
             "target": scenario.target.model_dump(mode="json"),
             "rules": [rule.model_dump(mode="json") for rule in scenario.universe],
@@ -57,8 +70,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    snapshot = RegistrySnapshot(revision=1, concepts=CONCEPTS)
-    rows = [compare_scenario(scenario, snapshot) for scenario in SCENARIOS]
+    rows = [compare_scenario(scenario) for scenario in SCENARIOS]
     disagreements = [
         row["id"] for row in rows
         if len({row["gold_solver_status"], row["full_solver_status"], row["slice_solver_status"]}) != 1

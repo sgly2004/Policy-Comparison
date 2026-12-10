@@ -74,11 +74,32 @@ class SliceResult:
 
 
 def _scope_prefix_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
-    """Whether two article paths share a chapter prefix."""
+    """Whether two article paths belong to the same scope.
+
+    The chapter path of a rule is a hierarchy: ``("第二编", "采购管理",
+    "第三节")``.  Two paths belong to the same scope when
+
+    * one of them is a prefix of the other -- the shorter path is an
+      ancestor scope of the longer one, e.g. a chapter level target and a
+      section level rule of the same chapter; or
+    * they are siblings -- they share everything but the last component,
+      i.e. they are the last level of the same parent, e.g. 第三章 and
+      第二节 of the same 采购管理.
+
+    Two different parts, or two different chapters of one part, are *not*
+    in the same scope: a rule of another chapter cannot influence the
+    target merely because both live in the same document.
+    """
     if not a or not b:
         return False
-    shortest = min(len(a), len(b))
-    return a[:shortest] == b[:shortest]
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    # nested scopes: the shorter path is an ancestor of the longer one
+    if longer[: len(shorter)] == shorter:
+        return True
+    # siblings: same parent, different last component
+    if len(a) == len(b) and len(a) >= 2 and a[:-1] == b[:-1]:
+        return True
+    return False
 
 
 def _record_of(norm, snapshot) -> "RuleRecord":
@@ -190,7 +211,12 @@ def get_slice(
 
     worklist = deque([(target.rule_id,)])
     expanded_fact_symbols: set[str] = set()
-    target_path = index.scope_path(target.rule_id)
+    # The target is usually not part of the index, so its chapter path is
+    # resolved from its items; otherwise the scope hierarchy of the closure
+    # would never apply to it.
+    target_path = index.article_path_of(
+        target.rule_id, rules[target.rule_id].item_ids
+    )
 
     while worklist:
         path = worklist.popleft()
@@ -248,7 +274,10 @@ def get_slice(
                             worklist.append(included[other_rule])
 
         # 3. explicit references in both directions
-        for referenced in index.rule_references.get(rule_id, ()):
+        # The target of a query is usually not part of the index, so the
+        # reference edges of the target are computed from the item level
+        # links instead of looked up in the rule level map.
+        for referenced in index.referenced_rules(rule_id, record.item_ids):
             if referenced not in included:
                 included[referenced] = path + (referenced,)
                 worklist.append(included[referenced])
@@ -321,7 +350,10 @@ def get_slice(
                             worklist.append(included[other_rule])
 
         # 8. scope hierarchy: rules under a shared chapter prefix
-        current_path = index.scope_path(rule_id)
+        # The target is usually not part of the index, so its path comes
+        # from its items; without that the scope hierarchy would never
+        # start from the target.
+        current_path = index.article_path_of(rule_id, record.item_ids)
         if current_path and target_path and _scope_prefix_overlap(
             current_path, target_path
         ):

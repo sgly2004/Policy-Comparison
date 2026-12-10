@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from collections import deque
 from typing import Optional, Sequence
 
 from policy_comparison.schemas import Norm, RelationType
@@ -187,20 +188,20 @@ def get_slice(
     axiom_symbols: set[str] = set(seed_symbols)
     recall_symbols: set[str] = set(seed_symbols)
 
-    worklist: list[tuple[str, ...]] = [(target.rule_id,)]
-    frontier_symbols = set(seed_symbols)
+    worklist = deque([(target.rule_id,)])
+    expanded_fact_symbols: set[str] = set()
     target_path = index.scope_path(target.rule_id)
 
     while worklist:
-        path = worklist.pop(0)
+        path = worklist.popleft()
         rule_id = path[-1]
         record = rules.get(rule_id)
         if record is None:
             continue
 
         # 1. rules that constrain the same propositions
-        for symbol in record.proposition_symbols:
-            for other in index.rules_for_symbol(symbol):
+        for symbol in sorted(record.proposition_symbols):
+            for other in sorted(index.rules_for_symbol(symbol)):
                 if other in included:
                     continue
                 new_path = path + (other,)
@@ -287,18 +288,24 @@ def get_slice(
         # through background facts: a validated fact such as
         # "eq(A(x), B(x))" links A and B, so a rule that constrains B is
         # relevant to a target about A and must enter the closure.
-        for symbol in record.constraint_symbols:
-            for fact_id in index.symbol_to_facts.get(symbol, ()):
+        fact_frontier = deque((symbol, path) for symbol in sorted(record.symbols))
+        while fact_frontier:
+            symbol, fact_path = fact_frontier.popleft()
+            if symbol in expanded_fact_symbols:
+                continue
+            expanded_fact_symbols.add(symbol)
+            for fact_id in sorted(index.symbol_to_facts.get(symbol, ())):
+                if fact_id in facts:
+                    continue
                 facts.add(fact_id)
-                fact_symbols = index.fact_symbols.get(fact_id, set())
-                for linked in fact_symbols:
-                    if linked in axiom_symbols or linked in recall_symbols:
-                        continue
+                linked_path = fact_path + (f"fact:{fact_id}",)
+                for linked in sorted(index.fact_symbols[fact_id] - {symbol}):
+                    fact_frontier.append((linked, linked_path))
                     axiom_symbols.add(linked)
                     recall_symbols.add(linked)
-                    for other_rule in index.rules_for_symbol(linked):
+                    for other_rule in sorted(index.rules_for_symbol(linked)):
                         if other_rule not in included:
-                            included[other_rule] = path + (other_rule,)
+                            included[other_rule] = linked_path + (other_rule,)
                             worklist.append(included[other_rule])
 
         # 8. scope hierarchy: rules under a shared chapter prefix
@@ -320,8 +327,6 @@ def get_slice(
                 if other_rule not in included:
                     included[other_rule] = path + (other_rule,)
                     worklist.append(included[other_rule])
-
-        frontier_symbols = record.symbols
 
     # ---- prune provably disjoint rules ----------------------------------
     closure_symbols = axiom_symbols | recall_symbols

@@ -11,17 +11,17 @@ full recomputation must agree.
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Iterable, Optional, Sequence
+from typing import Sequence
 
 from policy_comparison.schemas import (
-    Fact,
     Norm,
-    Relation,
     RegistrySnapshot,
 )
 
 from .index import DependencyIndex
+from .slice import get_slice
 
 
 @dataclass
@@ -36,6 +36,7 @@ class ChangeSet:
     changed_items: tuple[str, ...] = ()
     merged_concepts: tuple[str, ...] = ()
     split_concepts: tuple[str, ...] = ()
+    changed_concepts: tuple[str, ...] = ()
     added_relations: tuple[str, ...] = ()
     removed_relations: tuple[str, ...] = ()
     changed_relations: tuple[str, ...] = ()
@@ -54,6 +55,7 @@ class ChangeSet:
                 self.changed_items,
                 self.merged_concepts,
                 self.split_concepts,
+                self.changed_concepts,
                 self.added_relations,
                 self.removed_relations,
                 self.changed_relations,
@@ -73,6 +75,7 @@ class ChangeSet:
             "changed_items": list(self.changed_items),
             "merged_concepts": list(self.merged_concepts),
             "split_concepts": list(self.split_concepts),
+            "changed_concepts": list(self.changed_concepts),
             "added_relations": list(self.added_relations),
             "removed_relations": list(self.removed_relations),
             "changed_relations": list(self.changed_relations),
@@ -108,7 +111,7 @@ def compute_impact(
 ) -> InvalidationResult:
     """Compute the rules and targets invalidated by a change set.
 
-    The reverse dependency closure is taken over the *old* index: a changed
+    The reverse dependency closure is taken over the supplied index: a changed
     symbol invalidates every rule that uses it, and the rules that depend on
     those rules.
     """
@@ -153,6 +156,11 @@ def compute_impact(
             seed_rules.add(rule_id)
             mark(rule_id, f"concept {concept_id} split")
 
+    for concept_id in changes.changed_concepts:
+        for rule_id in index.rules_for_symbol(concept_id):
+            seed_rules.add(rule_id)
+            mark(rule_id, f"concept {concept_id} changed")
+
     # relation changes affect every rule that uses either endpoint
     for relation_id in (
         changes.added_relations
@@ -175,10 +183,10 @@ def compute_impact(
                 mark(rule_id, f"fact {fact_id} changed")
 
     # reverse dependency closure over the seeded rules
-    frontier = set(seed_rules)
-    seen = set(frontier)
+    frontier = deque(sorted(seed_rules))
+    seen = set(seed_rules)
     while frontier:
-        current = frontier.pop()
+        current = frontier.popleft()
         neighbours: set[str] = set()
         # rules sharing a symbol
         for symbol in index.symbols_of(current):
@@ -191,10 +199,10 @@ def compute_impact(
         neighbours |= index.referenced_by.get(current, set())
         for concept in index.rules[current].carrier_concepts if current in index.rules else ():
             neighbours |= index.carrier_rules.get(concept, set())
-        for other in neighbours:
+        for other in sorted(neighbours):
             if other not in seen:
                 seen.add(other)
-                frontier.add(other)
+                frontier.append(other)
                 mark(other, f"depends on {current}")
 
     # a target is impacted when its own rule changed or when a rule in its
@@ -219,6 +227,49 @@ def compute_impact(
     )
 
 
+def compute_update_impact(
+    before: DependencyIndex,
+    after: DependencyIndex,
+    changes: ChangeSet,
+    targets: Sequence[Norm],
+    *,
+    previous_targets: Sequence[Norm] = (),
+) -> InvalidationResult:
+    """Invalidate dependencies reached through either version of the graph."""
+    started = time.perf_counter()
+    old_impact = compute_impact(before, changes)
+    new_impact = compute_impact(after, changes)
+    impacted_rules = set(old_impact.impacted_rules) | set(new_impact.impacted_rules)
+    reasons: dict[str, set[str]] = {}
+    for impact in (old_impact, new_impact):
+        for rule_id, causes in impact.reasons.items():
+            reasons.setdefault(rule_id, set()).update(causes)
+
+    previous = {target.rule_id: target for target in previous_targets}
+    impacted_targets = []
+    for target in targets:
+        old_slice = get_slice(previous.get(target.rule_id, target), before)
+        new_slice = get_slice(target, after)
+        impacted = {target.rule_id, *old_slice.rule_ids, *new_slice.rule_ids} & impacted_rules
+        changed_facts = set(changes.added_facts + changes.removed_facts + changes.changed_facts)
+        changed_facts &= set(old_slice.fact_ids) | set(new_slice.fact_ids)
+        if impacted or changed_facts or old_slice.rule_ids != new_slice.rule_ids:
+            impacted_targets.append(target.rule_id)
+            reasons.setdefault(target.rule_id, set()).update(
+                f"closure contains {rule_id}" for rule_id in impacted
+            )
+            reasons[target.rule_id].update(f"fact {fid} changed" for fid in changed_facts)
+            if old_slice.rule_ids != new_slice.rule_ids:
+                reasons[target.rule_id].add("slice membership changed")
+
+    return InvalidationResult(
+        impacted_rules=tuple(sorted(impacted_rules)),
+        impacted_targets=tuple(sorted(set(impacted_targets))),
+        reasons={key: tuple(sorted(values)) for key, values in sorted(reasons.items())},
+        timing_ms=(time.perf_counter() - started) * 1000,
+    )
+
+
 def diff_snapshots(
     before: RegistrySnapshot,
     after: RegistrySnapshot,
@@ -238,8 +289,17 @@ def diff_snapshots(
         )
     )
 
-    before_concepts = {c.id for c in before.concepts}
-    after_concepts = {c.id for c in after.concepts}
+    before_concepts = before.concept_map()
+    after_concepts = after.concept_map()
+    shared_concepts = before_concepts.keys() & after_concepts.keys()
+    replaced = {
+        concept_id: after_concepts[concept_id].replaced_by
+        for concept_id in shared_concepts
+        if after_concepts[concept_id].replaced_by
+        and after_concepts[concept_id].replaced_by != before_concepts[concept_id].replaced_by
+    }
+    before_items = {item_id for norm in before_norms for item_id in norm.item_ids}
+    after_items = {item_id for norm in after_norms for item_id in norm.item_ids}
     before_relations = {r.id: r for r in before.relations}
     after_relations = {r.id: r for r in after.relations}
     before_facts = {f.id: f for f in before.facts}
@@ -249,9 +309,13 @@ def diff_snapshots(
         added_rules=added,
         removed_rules=removed,
         changed_rules=changed,
-        added_items=tuple(sorted(set(after.concepts) - set(before.concepts))),
-        removed_items=tuple(sorted(set(before.concepts) - set(after.concepts))),
-        merged_concepts=tuple(sorted(set(before_concepts) & set(after_concepts))),
+        added_items=tuple(sorted(after_items - before_items)),
+        removed_items=tuple(sorted(before_items - after_items)),
+        merged_concepts=tuple(sorted(set(replaced) | set(replaced.values()))),
+        changed_concepts=tuple(sorted(
+            (before_concepts.keys() ^ after_concepts.keys())
+            | {cid for cid in shared_concepts if before_concepts[cid] != after_concepts[cid]}
+        )),
         added_relations=tuple(sorted(set(after_relations) - set(before_relations))),
         removed_relations=tuple(sorted(set(before_relations) - set(after_relations))),
         changed_relations=tuple(

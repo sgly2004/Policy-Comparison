@@ -10,6 +10,7 @@ from .invalidation import (
     ChangeSet,
     InvalidationResult,
     compute_impact,
+    compute_update_impact,
     diff_snapshots,
 )
 from .oracle import QueryResult, check_query, replay_witness
@@ -27,6 +28,7 @@ __all__ = [
     "check_partition_consistency",
     "check_query",
     "compute_impact",
+    "compute_update_impact",
     "diff_snapshots",
     "expr_symbols",
     "expr_variables",

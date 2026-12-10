@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from policy_comparison.schemas import Fact, Modality, Norm, Side
+from policy_comparison.schemas import Fact, InterpretationStatus, Modality, Norm, Side
 
 from .index import DependencyIndex
 from .oracle import OracleEncoder, _activation, _constraint, _scope_expr
@@ -76,19 +76,31 @@ def check_domain_consistency(
 
     solver = z3.Solver()
     solver.set("timeout", timeout_ms)
+    background = []
     for fact in facts:
+        if fact.status is not InterpretationStatus.VALIDATED:
+            continue
         try:
-            solver.add(encoder.encode(fact.expr, {}))
-        except ValueError:
-            pass
+            background.append(encoder.encode(fact.expr, {}))
+        except ValueError as exc:
+            return ConsistencyReport(status="unknown", reason=f"fact {fact.id}: {exc}")
+    solver.add(*background)
+    background_status = solver.check()
+    if background_status != z3.sat:
+        return ConsistencyReport(
+            satisfiable=False,
+            status="unsat" if background_status == z3.unsat else "unknown",
+            reason="background facts are inconsistent" if background_status == z3.unsat else solver.reason_unknown(),
+            timing_ms=(time.perf_counter() - started) * 1000.0,
+        )
 
     included: list[str] = []
     scopes: list[z3.ExprRef] = []
     for rule in internal:
         try:
             constraint = _constraint(rule, encoder)
-        except ValueError:
-            continue
+        except ValueError as exc:
+            return ConsistencyReport(status="unknown", reason=f"rule {rule.rule_id}: {exc}")
         if constraint is None:
             continue
         solver.add(constraint)
@@ -120,13 +132,18 @@ def check_domain_consistency(
         # of the rules themselves.
         scope_only = z3.Solver()
         scope_only.set("timeout", timeout_ms)
-        for fact in facts:
-            try:
-                scope_only.add(encoder.encode(fact.expr, {}))
-            except ValueError:
-                pass
+        scope_only.add(*background)
         scope_only.add(z3.Or(*scopes))
-        if scope_only.check() != z3.sat:
+        scope_status = scope_only.check()
+        if scope_status == z3.unknown:
+            return ConsistencyReport(
+                satisfiable=False,
+                status="unknown",
+                reason=scope_only.reason_unknown(),
+                checked_rules=len(included),
+                timing_ms=elapsed,
+            )
+        if scope_status == z3.unsat:
             return ConsistencyReport(
                 satisfiable=True,
                 status="vacuous",
@@ -163,11 +180,7 @@ def check_domain_consistency(
         # to attribute the contradiction.
         sub = z3.Solver()
         sub.set("timeout", timeout_ms)
-        for fact in facts:
-            try:
-                sub.add(encoder.encode(fact.expr, {}))
-            except ValueError:
-                continue
+        sub.add(*background)
         sub_scopes: list[z3.ExprRef] = []
         for other in internal:
             if other.rule_id == rule_id:

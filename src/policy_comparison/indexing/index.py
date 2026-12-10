@@ -315,7 +315,7 @@ class DependencyIndex:
         """True only when a validated disjoint edge proves a and b disjoint."""
         if a == b:
             return False
-        return b in self.relation_partner_symbols(a, RelationType.DISJOINT)
+        return b in self.validated_partner_symbols(a).get(RelationType.DISJOINT, ())
 
     def scope_path(self, rule_id: str) -> tuple[str, ...]:
         return self.rule_article_path.get(rule_id, ())

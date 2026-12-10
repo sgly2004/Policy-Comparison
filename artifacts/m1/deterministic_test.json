@@ -1,0 +1,3406 @@
+{
+  "arms": {
+    "A": {
+      "arm": "A",
+      "failures": [],
+      "incremental_vs_batch": {
+        "arm": "A",
+        "batch_fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+        "batch_seconds": 0.026,
+        "batch_snapshot_hash": "4b55e9e2d52fe7590bf04ebc4baba71388430ec996bf3117240455d7d5950e0e",
+        "batches_per_seed": 3,
+        "runs": [
+          {
+            "b_cubed": {
+              "f1": 0.83072,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.786667
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F11-I10",
+                  "F08-I11",
+                  "F12-I9",
+                  "F12-I2",
+                  "F08-I7",
+                  "F09-I1",
+                  "F12-I1",
+                  "F11-I2",
+                  "F11-I3",
+                  "F08-I3",
+                  "F07-I2",
+                  "F07-I9",
+                  "F09-I2",
+                  "F10-I3",
+                  "F09-I5",
+                  "F10-I11",
+                  "F10-I4",
+                  "F09-I8",
+                  "F09-I10",
+                  "F11-I4",
+                  "F08-I10",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "4bdf8cb037d936b20135c7d25bc0f48dd811232fade6d0ae9ab3e4b760d4a500",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 24
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.006,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F08-I6",
+                  "F11-I9",
+                  "F08-I8",
+                  "F09-I6",
+                  "F10-I9",
+                  "F08-I4",
+                  "F09-I3",
+                  "F12-I6",
+                  "F11-I5",
+                  "F08-I5",
+                  "F12-I10",
+                  "F10-I10",
+                  "F07-I4",
+                  "F07-I5",
+                  "F10-I1",
+                  "F07-I1",
+                  "F07-I11",
+                  "F11-I6",
+                  "F09-I4",
+                  "F10-I6",
+                  "F07-I3",
+                  "F12-I7"
+                ],
+                "snapshot_hash": "d2a147f6443598f2652b0a20607ecd9dd09c33512ddd5695c1188acc622792ac",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.013,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F11-I1",
+                  "F10-I2",
+                  "F07-I6",
+                  "F07-I10",
+                  "F08-I9",
+                  "F09-I7",
+                  "F07-I7",
+                  "F12-I4",
+                  "F11-I7",
+                  "F10-I7",
+                  "F10-I8",
+                  "F09-I9",
+                  "F12-I8",
+                  "F11-I8",
+                  "F08-I1",
+                  "F08-I2",
+                  "F10-I5",
+                  "F11-I11",
+                  "F09-I11",
+                  "F12-I11",
+                  "F12-I5",
+                  "F12-I3"
+                ],
+                "snapshot_hash": "74ca53db0842bf48a1b184728ed955619e71b297fd1bd74c9aa0587669102d7c",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.019,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 0.0,
+              "fn": 7,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 0.0,
+              "pred_pairs": 0,
+              "recall": 0.0,
+              "tp": 0
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.03826583299996855,
+            "seed": 11,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 0
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.83072,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.786667
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I5",
+                  "F07-I8",
+                  "F10-I9",
+                  "F11-I9",
+                  "F09-I4",
+                  "F12-I1",
+                  "F11-I8",
+                  "F10-I10",
+                  "F12-I8",
+                  "F11-I10",
+                  "F11-I1",
+                  "F10-I6",
+                  "F12-I2",
+                  "F11-I5",
+                  "F11-I11",
+                  "F08-I6",
+                  "F12-I7",
+                  "F11-I7",
+                  "F08-I10",
+                  "F11-I2",
+                  "F08-I5",
+                  "F10-I3"
+                ],
+                "snapshot_hash": "9473c03e0b996450f70521519f39b3942879e73a6526ab02cd58289fe3a539c9",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 25
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.006,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I11",
+                  "F12-I10",
+                  "F08-I11",
+                  "F07-I10",
+                  "F09-I9",
+                  "F12-I4",
+                  "F11-I6",
+                  "F12-I5",
+                  "F08-I8",
+                  "F10-I2",
+                  "F10-I4",
+                  "F08-I1",
+                  "F09-I2",
+                  "F12-I9",
+                  "F08-I3",
+                  "F07-I4",
+                  "F12-I3",
+                  "F12-I6",
+                  "F10-I8",
+                  "F09-I11",
+                  "F11-I4",
+                  "F09-I5"
+                ],
+                "snapshot_hash": "320110d221ec49124d0ecea20f201d0136696dbb9feaf05c6ba07b749b8c8acd",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.011,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F09-I10",
+                  "F07-I6",
+                  "F07-I7",
+                  "F07-I2",
+                  "F09-I8",
+                  "F10-I7",
+                  "F08-I4",
+                  "F07-I1",
+                  "F09-I7",
+                  "F08-I7",
+                  "F08-I2",
+                  "F11-I3",
+                  "F07-I9",
+                  "F09-I1",
+                  "F10-I1",
+                  "F09-I3",
+                  "F09-I6",
+                  "F08-I9",
+                  "F12-I11",
+                  "F07-I3",
+                  "F07-I11",
+                  "F10-I5"
+                ],
+                "snapshot_hash": "74ca53db0842bf48a1b184728ed955619e71b297fd1bd74c9aa0587669102d7c",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.018,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 0.0,
+              "fn": 7,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 0.0,
+              "pred_pairs": 0,
+              "recall": 0.0,
+              "tp": 0
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.035694332999810285,
+            "seed": 23,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 0
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.83072,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.786667
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I2",
+                  "F08-I7",
+                  "F11-I6",
+                  "F12-I5",
+                  "F11-I10",
+                  "F11-I1",
+                  "F08-I11",
+                  "F08-I9",
+                  "F07-I9",
+                  "F08-I2",
+                  "F11-I2",
+                  "F08-I4",
+                  "F11-I5",
+                  "F08-I5",
+                  "F10-I7",
+                  "F10-I8",
+                  "F11-I9",
+                  "F09-I10",
+                  "F09-I4",
+                  "F07-I11",
+                  "F12-I1",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "cda974d21216b072fd1009238ea768a4551f523f0d44fab1ba2352b8d2525923",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 26
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.006,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F12-I4",
+                  "F09-I1",
+                  "F09-I9",
+                  "F12-I11",
+                  "F08-I6",
+                  "F08-I10",
+                  "F12-I3",
+                  "F07-I1",
+                  "F10-I3",
+                  "F11-I3",
+                  "F09-I11",
+                  "F08-I3",
+                  "F12-I7",
+                  "F07-I3",
+                  "F12-I2",
+                  "F10-I10",
+                  "F10-I4",
+                  "F10-I5",
+                  "F11-I8",
+                  "F10-I9",
+                  "F09-I2",
+                  "F11-I11"
+                ],
+                "snapshot_hash": "bc5d0a82752cf072895c55d42d7a72fd6152aa7b44df37b644e4f8349ee100f4",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 23,
+                  "new_mentions": 23,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 23,
+                  "removed_mentions": 0,
+                  "seconds": 0.012,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I2",
+                  "F12-I10",
+                  "F09-I5",
+                  "F07-I6",
+                  "F07-I4",
+                  "F07-I10",
+                  "F12-I8",
+                  "F09-I6",
+                  "F12-I9",
+                  "F09-I3",
+                  "F08-I8",
+                  "F12-I6",
+                  "F10-I6",
+                  "F09-I8",
+                  "F10-I11",
+                  "F07-I7",
+                  "F11-I7",
+                  "F10-I1",
+                  "F09-I7",
+                  "F11-I4",
+                  "F07-I5",
+                  "F08-I1"
+                ],
+                "snapshot_hash": "74ca53db0842bf48a1b184728ed955619e71b297fd1bd74c9aa0587669102d7c",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 0,
+                  "pending": 0,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.017,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 0.0,
+              "fn": 7,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 0.0,
+              "pred_pairs": 0,
+              "recall": 0.0,
+              "tp": 0
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.0352950829992551,
+            "seed": 37,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 0
+            }
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "metrics": {
+        "b_cubed": {
+          "f1": 0.944,
+          "n": 66,
+          "precision": 1.0,
+          "recall": 0.893939
+        },
+        "binding": {
+          "correct": 66,
+          "gold_mentions": 66,
+          "precision": 1.0,
+          "recall": 1.0,
+          "wrong": 0
+        },
+        "candidate_recall": {
+          "k": 20,
+          "mention_hit": 0,
+          "mention_recall": 0.0,
+          "mention_total": 66,
+          "missed_pairs": [
+            [
+              "GC-F07-07",
+              "GC-F07-08"
+            ],
+            [
+              "GC-F08-01",
+              "GC-F08-02"
+            ],
+            [
+              "GC-F08-03",
+              "GC-F08-04"
+            ],
+            [
+              "GC-F09-06",
+              "GC-F09-07"
+            ],
+            [
+              "GC-F10-07",
+              "GC-F10-08"
+            ],
+            [
+              "GC-F11-05",
+              "GC-F11-06"
+            ],
+            [
+              "GC-F12-06",
+              "GC-F12-07"
+            ]
+          ],
+          "pair_hit": 0,
+          "pair_recall": 0.0,
+          "pair_total": 7
+        },
+        "cost": {
+          "decisions": 0,
+          "items": 66,
+          "llm": {
+            "calls": 0,
+            "completion_tokens": 0,
+            "failures": 0,
+            "prompt_tokens": 0,
+            "seconds": 0.0,
+            "total_tokens": 0
+          },
+          "mentions": 75,
+          "seconds": 0.026
+        },
+        "equivalent_precision": {
+          "candidate_pairs": 0,
+          "correct": 0,
+          "decided_equivalent": 0,
+          "errors": [],
+          "precision_all_candidate_pairs": null,
+          "precision_decided": null,
+          "unannotated": 0,
+          "wrong": 0
+        },
+        "extraction": {
+          "hit": 66,
+          "missed": 0,
+          "recall": 1.0,
+          "total": 66
+        },
+        "merge": {
+          "merges": 0,
+          "partially_unannotated": 0,
+          "wrong_merge_rate": null,
+          "wrong_merges": 0
+        },
+        "pairwise": {
+          "f1": 0.0,
+          "fn": 7,
+          "fp": 0,
+          "gold_pairs": 7,
+          "precision": 0.0,
+          "pred_pairs": 0,
+          "recall": 0.0,
+          "tp": 0
+        },
+        "registry": {
+          "concepts": 75,
+          "deprecated": 0,
+          "issues": 0,
+          "mentions": 75,
+          "merged_clusters": 0,
+          "pending": 0,
+          "promoted_relations": 0,
+          "redirects": 0,
+          "refused_relations": 0,
+          "relations": 0,
+          "snapshot_hash": "4b55e9e2d52fe7590bf04ebc4baba71388430ec996bf3117240455d7d5950e0e",
+          "validated_relations": 0
+        },
+        "structural": {
+          "accepted_mentions": 75,
+          "illegal_edge_samples": [],
+          "illegal_edges": 0,
+          "invalid_reference_samples": [],
+          "invalid_references": 0,
+          "pass": true,
+          "sourceless_edge_samples": [],
+          "sourceless_edges": 0,
+          "validated_logical_edges": 0
+        },
+        "unknown": {
+          "decisions": 0,
+          "related": 0,
+          "unknown": 0,
+          "unknown_rate": 0.0,
+          "validated": 0
+        }
+      },
+      "order_sensitivity": {
+        "arm": "A",
+        "distinct_clusterings": 1,
+        "distinct_snapshot_hashes": 1,
+        "merge_mode": "pairwise",
+        "order_independent": true,
+        "runs": [
+          {
+            "b_cubed_f1": 0.944,
+            "candidate_recall": 0.0,
+            "concepts": 75,
+            "equivalent_precision": null,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 0,
+            "pairwise_f1": 0.0,
+            "seed": 11,
+            "snapshot_hash": "4b55e9e2d52fe7590bf04ebc4baba71388430ec996bf3117240455d7d5950e0e"
+          },
+          {
+            "b_cubed_f1": 0.944,
+            "candidate_recall": 0.0,
+            "concepts": 75,
+            "equivalent_precision": null,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 0,
+            "pairwise_f1": 0.0,
+            "seed": 23,
+            "snapshot_hash": "4b55e9e2d52fe7590bf04ebc4baba71388430ec996bf3117240455d7d5950e0e"
+          },
+          {
+            "b_cubed_f1": 0.944,
+            "candidate_recall": 0.0,
+            "concepts": 75,
+            "equivalent_precision": null,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\"], [\"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\"], [\"F08-I2@0:4\"], [\"F08-I3@0:2\"], [\"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\"], [\"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\"], [\"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\"], [\"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\"], [\"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 0,
+            "pairwise_f1": 0.0,
+            "seed": 37,
+            "snapshot_hash": "4b55e9e2d52fe7590bf04ebc4baba71388430ec996bf3117240455d7d5950e0e"
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "spec": {
+        "arm": "A",
+        "channels": [
+          "exact_name",
+          "alias"
+        ],
+        "description": "精确名与别名召回，无全局修复",
+        "judge": "deterministic",
+        "merge_mode": "pairwise",
+        "provider": "glm"
+      }
+    },
+    "B": {
+      "arm": "B",
+      "failures": [],
+      "incremental_vs_batch": {
+        "arm": "B",
+        "batch_fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+        "batch_seconds": 0.131,
+        "batch_snapshot_hash": "5191b315b05242956490f54edfb62011d619b234c44081627b009766630a3ebd",
+        "batches_per_seed": 3,
+        "runs": [
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F11-I10",
+                  "F08-I11",
+                  "F12-I9",
+                  "F12-I2",
+                  "F08-I7",
+                  "F09-I1",
+                  "F12-I1",
+                  "F11-I2",
+                  "F11-I3",
+                  "F08-I3",
+                  "F07-I2",
+                  "F07-I9",
+                  "F09-I2",
+                  "F10-I3",
+                  "F09-I5",
+                  "F10-I11",
+                  "F10-I4",
+                  "F09-I8",
+                  "F09-I10",
+                  "F11-I4",
+                  "F08-I10",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "c0189c3bedcf8bdb295731bd28ea7b84d8bcf07f84ecd125a4a858429047dddb",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 1,
+                  "pending": 270,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 24
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.02,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F08-I6",
+                  "F11-I9",
+                  "F08-I8",
+                  "F09-I6",
+                  "F10-I9",
+                  "F08-I4",
+                  "F09-I3",
+                  "F12-I6",
+                  "F11-I5",
+                  "F08-I5",
+                  "F12-I10",
+                  "F10-I10",
+                  "F07-I4",
+                  "F07-I5",
+                  "F10-I1",
+                  "F07-I1",
+                  "F07-I11",
+                  "F11-I6",
+                  "F09-I4",
+                  "F10-I6",
+                  "F07-I3",
+                  "F12-I7"
+                ],
+                "snapshot_hash": "a242de2848dab2dc9017e7296d8310635231194135dac6d127f3553d3094f2fa",
+                "summary": {
+                  "deprecated": 3,
+                  "invalidated_relations": 0,
+                  "issues": 6,
+                  "merged_clusters": 3,
+                  "merged_concepts": 3,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 12,
+                  "pending": 500,
+                  "promoted_relations": 3,
+                  "rebound_mentions": 0,
+                  "redirects": 3,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.049,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F11-I1",
+                  "F10-I2",
+                  "F07-I6",
+                  "F07-I10",
+                  "F08-I9",
+                  "F09-I7",
+                  "F07-I7",
+                  "F12-I4",
+                  "F11-I7",
+                  "F10-I7",
+                  "F10-I8",
+                  "F09-I9",
+                  "F12-I8",
+                  "F11-I8",
+                  "F08-I1",
+                  "F08-I2",
+                  "F10-I5",
+                  "F11-I11",
+                  "F09-I11",
+                  "F12-I11",
+                  "F12-I5",
+                  "F12-I3"
+                ],
+                "snapshot_hash": "23eadcb6f30177654209bf52a48fb4aaca5c94d07cdb6e25d7623d7c6d27e69b",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 11,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 12,
+                  "pending": 520,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 0,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.053,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.1231763330006288,
+            "seed": 11,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I5",
+                  "F07-I8",
+                  "F10-I9",
+                  "F11-I9",
+                  "F09-I4",
+                  "F12-I1",
+                  "F11-I8",
+                  "F10-I10",
+                  "F12-I8",
+                  "F11-I10",
+                  "F11-I1",
+                  "F10-I6",
+                  "F12-I2",
+                  "F11-I5",
+                  "F11-I11",
+                  "F08-I6",
+                  "F12-I7",
+                  "F11-I7",
+                  "F08-I10",
+                  "F11-I2",
+                  "F08-I5",
+                  "F10-I3"
+                ],
+                "snapshot_hash": "bded0ed5940f64a2f25a189bfbfff2088823853b6c6e738b00555214052ed866",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 0,
+                  "pending": 290,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 25
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.021,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I11",
+                  "F12-I10",
+                  "F08-I11",
+                  "F07-I10",
+                  "F09-I9",
+                  "F12-I4",
+                  "F11-I6",
+                  "F12-I5",
+                  "F08-I8",
+                  "F10-I2",
+                  "F10-I4",
+                  "F08-I1",
+                  "F09-I2",
+                  "F12-I9",
+                  "F08-I3",
+                  "F07-I4",
+                  "F12-I3",
+                  "F12-I6",
+                  "F10-I8",
+                  "F09-I11",
+                  "F11-I4",
+                  "F09-I5"
+                ],
+                "snapshot_hash": "c1a6b41f44053ed4c842b5a876faa41a6f3424433443d8a793bd99a116e853be",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 3,
+                  "pending": 480,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 0,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.04,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F09-I10",
+                  "F07-I6",
+                  "F07-I7",
+                  "F07-I2",
+                  "F09-I8",
+                  "F10-I7",
+                  "F08-I4",
+                  "F07-I1",
+                  "F09-I7",
+                  "F08-I7",
+                  "F08-I2",
+                  "F11-I3",
+                  "F07-I9",
+                  "F09-I1",
+                  "F10-I1",
+                  "F09-I3",
+                  "F09-I6",
+                  "F08-I9",
+                  "F12-I11",
+                  "F07-I3",
+                  "F07-I11",
+                  "F10-I5"
+                ],
+                "snapshot_hash": "f895cf9dbaa86ce295b5ede99ce60ed0aad3de83894d691ddbd7e94e8a250dc9",
+                "summary": {
+                  "deprecated": 5,
+                  "invalidated_relations": 0,
+                  "issues": 12,
+                  "merged_clusters": 5,
+                  "merged_concepts": 5,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 23,
+                  "pending": 520,
+                  "promoted_relations": 5,
+                  "rebound_mentions": 0,
+                  "redirects": 5,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.053,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4",
+              "F10-I7@0:4",
+              "F10-I8@0:4",
+              "F12-I6@0:4",
+              "F12-I7@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.11543229200015048,
+            "seed": 23,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I2",
+                  "F08-I7",
+                  "F11-I6",
+                  "F12-I5",
+                  "F11-I10",
+                  "F11-I1",
+                  "F08-I11",
+                  "F08-I9",
+                  "F07-I9",
+                  "F08-I2",
+                  "F11-I2",
+                  "F08-I4",
+                  "F11-I5",
+                  "F08-I5",
+                  "F10-I7",
+                  "F10-I8",
+                  "F11-I9",
+                  "F09-I10",
+                  "F09-I4",
+                  "F07-I11",
+                  "F12-I1",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "f38b4eb868698bbcd59cead370407b9f513586d1b05311179c47946095605294",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 3,
+                  "pending": 310,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 0,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 26
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.024,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F12-I4",
+                  "F09-I1",
+                  "F09-I9",
+                  "F12-I11",
+                  "F08-I6",
+                  "F08-I10",
+                  "F12-I3",
+                  "F07-I1",
+                  "F10-I3",
+                  "F11-I3",
+                  "F09-I11",
+                  "F08-I3",
+                  "F12-I7",
+                  "F07-I3",
+                  "F12-I2",
+                  "F10-I10",
+                  "F10-I4",
+                  "F10-I5",
+                  "F11-I8",
+                  "F10-I9",
+                  "F09-I2",
+                  "F11-I11"
+                ],
+                "snapshot_hash": "651421dce2473904b8a23a69d9ec14b500f4b56da08bdb475281653bafcca003",
+                "summary": {
+                  "deprecated": 1,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 1,
+                  "merged_concepts": 1,
+                  "new_concepts": 23,
+                  "new_mentions": 23,
+                  "new_relations": 8,
+                  "pending": 460,
+                  "promoted_relations": 1,
+                  "rebound_mentions": 0,
+                  "redirects": 1,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 23,
+                  "removed_mentions": 0,
+                  "seconds": 0.038,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I2",
+                  "F12-I10",
+                  "F09-I5",
+                  "F07-I6",
+                  "F07-I4",
+                  "F07-I10",
+                  "F12-I8",
+                  "F09-I6",
+                  "F12-I9",
+                  "F09-I3",
+                  "F08-I8",
+                  "F12-I6",
+                  "F10-I6",
+                  "F09-I8",
+                  "F10-I11",
+                  "F07-I7",
+                  "F11-I7",
+                  "F10-I1",
+                  "F09-I7",
+                  "F11-I4",
+                  "F07-I5",
+                  "F08-I1"
+                ],
+                "snapshot_hash": "1bd81a6a7ed08eb2c153d325242efffad3faf497ccf78dbf46ebf3e4844f5a7f",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 11,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 14,
+                  "pending": 520,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 0,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.053,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4",
+              "F08-I1@0:4",
+              "F08-I2@0:4",
+              "F08-I3@0:2",
+              "F08-I4@0:3",
+              "F12-I6@0:4",
+              "F12-I7@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.11614950000057433,
+            "seed": 37,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "metrics": {
+        "b_cubed": {
+          "f1": 1.0,
+          "n": 66,
+          "precision": 1.0,
+          "recall": 1.0
+        },
+        "binding": {
+          "correct": 66,
+          "gold_mentions": 66,
+          "precision": 1.0,
+          "recall": 1.0,
+          "wrong": 0
+        },
+        "candidate_recall": {
+          "k": 20,
+          "mention_hit": 7,
+          "mention_recall": 0.10606060606060606,
+          "mention_total": 66,
+          "missed_pairs": [],
+          "pair_hit": 7,
+          "pair_recall": 1.0,
+          "pair_total": 7
+        },
+        "cost": {
+          "decisions": 1290,
+          "items": 66,
+          "llm": {
+            "calls": 0,
+            "completion_tokens": 0,
+            "failures": 0,
+            "prompt_tokens": 0,
+            "seconds": 0.0,
+            "total_tokens": 0
+          },
+          "mentions": 75,
+          "seconds": 0.131
+        },
+        "equivalent_precision": {
+          "candidate_pairs": 1290,
+          "correct": 7,
+          "decided_equivalent": 7,
+          "errors": [],
+          "precision_all_candidate_pairs": 0.005426356589147287,
+          "precision_decided": 1.0,
+          "unannotated": 0,
+          "wrong": 0
+        },
+        "extraction": {
+          "hit": 66,
+          "missed": 0,
+          "recall": 1.0,
+          "total": 66
+        },
+        "merge": {
+          "merges": 7,
+          "partially_unannotated": 0,
+          "wrong_merge_rate": 0.0,
+          "wrong_merges": 0
+        },
+        "pairwise": {
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "gold_pairs": 7,
+          "precision": 1.0,
+          "pred_pairs": 7,
+          "recall": 1.0,
+          "tp": 7
+        },
+        "registry": {
+          "concepts": 75,
+          "deprecated": 7,
+          "issues": 14,
+          "mentions": 75,
+          "merged_clusters": 7,
+          "pending": 1290,
+          "promoted_relations": 7,
+          "redirects": 7,
+          "refused_relations": 0,
+          "relations": 25,
+          "snapshot_hash": "5191b315b05242956490f54edfb62011d619b234c44081627b009766630a3ebd",
+          "validated_relations": 7
+        },
+        "structural": {
+          "accepted_mentions": 75,
+          "illegal_edge_samples": [],
+          "illegal_edges": 0,
+          "invalid_reference_samples": [],
+          "invalid_references": 0,
+          "pass": true,
+          "sourceless_edge_samples": [],
+          "sourceless_edges": 0,
+          "validated_logical_edges": 7
+        },
+        "unknown": {
+          "decisions": 1290,
+          "related": 18,
+          "unknown": 1265,
+          "unknown_rate": 0.98062,
+          "validated": 0
+        }
+      },
+      "order_sensitivity": {
+        "arm": "B",
+        "distinct_clusterings": 1,
+        "distinct_snapshot_hashes": 3,
+        "merge_mode": "pairwise",
+        "order_independent": false,
+        "runs": [
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 11,
+            "snapshot_hash": "c88923e1b1ef8856598910225088d63a599e522569566860db050a1d53f30d44"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 23,
+            "snapshot_hash": "47553e04bf9a2d7d65ed43553081dda8e473ad0b8482f7bbe065706673118543"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 37,
+            "snapshot_hash": "9219db111cfa4c27b8e5538454c53681f03f63bf7ac4921f0ef57128c641defd"
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "spec": {
+        "arm": "B",
+        "channels": [
+          "embedding"
+        ],
+        "description": "Embedding 召回，无全局修复",
+        "judge": "deterministic",
+        "merge_mode": "pairwise",
+        "provider": "glm"
+      }
+    },
+    "C": {
+      "arm": "C",
+      "failures": [],
+      "incremental_vs_batch": {
+        "arm": "C",
+        "batch_fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+        "batch_seconds": 0.135,
+        "batch_snapshot_hash": "2bece06de26908eccf7b875bdc490b3f4e10212aafa6bfe40fdba343511d5dbc",
+        "batches_per_seed": 3,
+        "runs": [
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F11-I10",
+                  "F08-I11",
+                  "F12-I9",
+                  "F12-I2",
+                  "F08-I7",
+                  "F09-I1",
+                  "F12-I1",
+                  "F11-I2",
+                  "F11-I3",
+                  "F08-I3",
+                  "F07-I2",
+                  "F07-I9",
+                  "F09-I2",
+                  "F10-I3",
+                  "F09-I5",
+                  "F10-I11",
+                  "F10-I4",
+                  "F09-I8",
+                  "F09-I10",
+                  "F11-I4",
+                  "F08-I10",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "a0c217e09e4f2364787ba04caad258ca988e140f4792eac76eefe5f3f9da37eb",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 1,
+                  "pending": 270,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 24
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.021,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F08-I6",
+                  "F11-I9",
+                  "F08-I8",
+                  "F09-I6",
+                  "F10-I9",
+                  "F08-I4",
+                  "F09-I3",
+                  "F12-I6",
+                  "F11-I5",
+                  "F08-I5",
+                  "F12-I10",
+                  "F10-I10",
+                  "F07-I4",
+                  "F07-I5",
+                  "F10-I1",
+                  "F07-I1",
+                  "F07-I11",
+                  "F11-I6",
+                  "F09-I4",
+                  "F10-I6",
+                  "F07-I3",
+                  "F12-I7"
+                ],
+                "snapshot_hash": "e404b4ff7780f87c03670ca34de3a9c4778aaebd75de64eef2d76fb6f61e6b36",
+                "summary": {
+                  "deprecated": 3,
+                  "invalidated_relations": 0,
+                  "issues": 6,
+                  "merged_clusters": 3,
+                  "merged_concepts": 3,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 13,
+                  "pending": 500,
+                  "promoted_relations": 3,
+                  "rebound_mentions": 0,
+                  "redirects": 3,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.043,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F11-I1",
+                  "F10-I2",
+                  "F07-I6",
+                  "F07-I10",
+                  "F08-I9",
+                  "F09-I7",
+                  "F07-I7",
+                  "F12-I4",
+                  "F11-I7",
+                  "F10-I7",
+                  "F10-I8",
+                  "F09-I9",
+                  "F12-I8",
+                  "F11-I8",
+                  "F08-I1",
+                  "F08-I2",
+                  "F10-I5",
+                  "F11-I11",
+                  "F09-I11",
+                  "F12-I11",
+                  "F12-I5",
+                  "F12-I3"
+                ],
+                "snapshot_hash": "1d6c9fa5a616397e295cf5d52338134d76856e719d3f99a099447bd9832eac4e",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 11,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 12,
+                  "pending": 520,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 0,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.055,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.11998849999963568,
+            "seed": 11,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I5",
+                  "F07-I8",
+                  "F10-I9",
+                  "F11-I9",
+                  "F09-I4",
+                  "F12-I1",
+                  "F11-I8",
+                  "F10-I10",
+                  "F12-I8",
+                  "F11-I10",
+                  "F11-I1",
+                  "F10-I6",
+                  "F12-I2",
+                  "F11-I5",
+                  "F11-I11",
+                  "F08-I6",
+                  "F12-I7",
+                  "F11-I7",
+                  "F08-I10",
+                  "F11-I2",
+                  "F08-I5",
+                  "F10-I3"
+                ],
+                "snapshot_hash": "ca59b478d018b3699b177016634f18873f1681e86792174400d4d0af451623f2",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 0,
+                  "pending": 290,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 25
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.022,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I11",
+                  "F12-I10",
+                  "F08-I11",
+                  "F07-I10",
+                  "F09-I9",
+                  "F12-I4",
+                  "F11-I6",
+                  "F12-I5",
+                  "F08-I8",
+                  "F10-I2",
+                  "F10-I4",
+                  "F08-I1",
+                  "F09-I2",
+                  "F12-I9",
+                  "F08-I3",
+                  "F07-I4",
+                  "F12-I3",
+                  "F12-I6",
+                  "F10-I8",
+                  "F09-I11",
+                  "F11-I4",
+                  "F09-I5"
+                ],
+                "snapshot_hash": "492ef829715ee8463b01e45888351a31cb047ff70ea6971f7a3abcb1d746a73c",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 3,
+                  "pending": 480,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 0,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.041,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F09-I10",
+                  "F07-I6",
+                  "F07-I7",
+                  "F07-I2",
+                  "F09-I8",
+                  "F10-I7",
+                  "F08-I4",
+                  "F07-I1",
+                  "F09-I7",
+                  "F08-I7",
+                  "F08-I2",
+                  "F11-I3",
+                  "F07-I9",
+                  "F09-I1",
+                  "F10-I1",
+                  "F09-I3",
+                  "F09-I6",
+                  "F08-I9",
+                  "F12-I11",
+                  "F07-I3",
+                  "F07-I11",
+                  "F10-I5"
+                ],
+                "snapshot_hash": "06a1bee115a33f6e84cef3c89596ac036a996117bcbd9650c227585bd8e4c5e7",
+                "summary": {
+                  "deprecated": 5,
+                  "invalidated_relations": 0,
+                  "issues": 12,
+                  "merged_clusters": 5,
+                  "merged_concepts": 5,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 23,
+                  "pending": 520,
+                  "promoted_relations": 5,
+                  "rebound_mentions": 0,
+                  "redirects": 5,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.056,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4",
+              "F10-I7@0:4",
+              "F10-I8@0:4",
+              "F12-I6@0:4",
+              "F12-I7@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.12053637500048353,
+            "seed": 23,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I2",
+                  "F08-I7",
+                  "F11-I6",
+                  "F12-I5",
+                  "F11-I10",
+                  "F11-I1",
+                  "F08-I11",
+                  "F08-I9",
+                  "F07-I9",
+                  "F08-I2",
+                  "F11-I2",
+                  "F08-I4",
+                  "F11-I5",
+                  "F08-I5",
+                  "F10-I7",
+                  "F10-I8",
+                  "F11-I9",
+                  "F09-I10",
+                  "F09-I4",
+                  "F07-I11",
+                  "F12-I1",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "fcc14770c33ae74d555909cd275e21306622c001d1378f0d29a7e1828cb3e4ad",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 3,
+                  "pending": 310,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 0,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 26
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.024,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F12-I4",
+                  "F09-I1",
+                  "F09-I9",
+                  "F12-I11",
+                  "F08-I6",
+                  "F08-I10",
+                  "F12-I3",
+                  "F07-I1",
+                  "F10-I3",
+                  "F11-I3",
+                  "F09-I11",
+                  "F08-I3",
+                  "F12-I7",
+                  "F07-I3",
+                  "F12-I2",
+                  "F10-I10",
+                  "F10-I4",
+                  "F10-I5",
+                  "F11-I8",
+                  "F10-I9",
+                  "F09-I2",
+                  "F11-I11"
+                ],
+                "snapshot_hash": "94f7284df35368a10741148c289befbffd02305bbe60a014aca689709dae0674",
+                "summary": {
+                  "deprecated": 1,
+                  "invalidated_relations": 0,
+                  "issues": 4,
+                  "merged_clusters": 1,
+                  "merged_concepts": 1,
+                  "new_concepts": 23,
+                  "new_mentions": 23,
+                  "new_relations": 9,
+                  "pending": 460,
+                  "promoted_relations": 1,
+                  "rebound_mentions": 0,
+                  "redirects": 1,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 23,
+                  "removed_mentions": 0,
+                  "seconds": 0.049,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I2",
+                  "F12-I10",
+                  "F09-I5",
+                  "F07-I6",
+                  "F07-I4",
+                  "F07-I10",
+                  "F12-I8",
+                  "F09-I6",
+                  "F12-I9",
+                  "F09-I3",
+                  "F08-I8",
+                  "F12-I6",
+                  "F10-I6",
+                  "F09-I8",
+                  "F10-I11",
+                  "F07-I7",
+                  "F11-I7",
+                  "F10-I1",
+                  "F09-I7",
+                  "F11-I4",
+                  "F07-I5",
+                  "F08-I1"
+                ],
+                "snapshot_hash": "8b4c87c563722c07ab77a24b83ceafade67c96929eda478b77d94dcdc7ec4606",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 11,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 14,
+                  "pending": 520,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 0,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "pairwise",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.055,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [
+              "F07-I7@0:3",
+              "F07-I8@0:4",
+              "F08-I1@0:4",
+              "F08-I2@0:4",
+              "F08-I3@0:2",
+              "F08-I4@0:3",
+              "F12-I6@0:4",
+              "F12-I7@0:4"
+            ],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.1300123339997299,
+            "seed": 37,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "metrics": {
+        "b_cubed": {
+          "f1": 1.0,
+          "n": 66,
+          "precision": 1.0,
+          "recall": 1.0
+        },
+        "binding": {
+          "correct": 66,
+          "gold_mentions": 66,
+          "precision": 1.0,
+          "recall": 1.0,
+          "wrong": 0
+        },
+        "candidate_recall": {
+          "k": 20,
+          "mention_hit": 7,
+          "mention_recall": 0.10606060606060606,
+          "mention_total": 66,
+          "missed_pairs": [],
+          "pair_hit": 7,
+          "pair_recall": 1.0,
+          "pair_total": 7
+        },
+        "cost": {
+          "decisions": 1290,
+          "items": 66,
+          "llm": {
+            "calls": 0,
+            "completion_tokens": 0,
+            "failures": 0,
+            "prompt_tokens": 0,
+            "seconds": 0.0,
+            "total_tokens": 0
+          },
+          "mentions": 75,
+          "seconds": 0.135
+        },
+        "equivalent_precision": {
+          "candidate_pairs": 1290,
+          "correct": 7,
+          "decided_equivalent": 7,
+          "errors": [],
+          "precision_all_candidate_pairs": 0.005426356589147287,
+          "precision_decided": 1.0,
+          "unannotated": 0,
+          "wrong": 0
+        },
+        "extraction": {
+          "hit": 66,
+          "missed": 0,
+          "recall": 1.0,
+          "total": 66
+        },
+        "merge": {
+          "merges": 7,
+          "partially_unannotated": 0,
+          "wrong_merge_rate": 0.0,
+          "wrong_merges": 0
+        },
+        "pairwise": {
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "gold_pairs": 7,
+          "precision": 1.0,
+          "pred_pairs": 7,
+          "recall": 1.0,
+          "tp": 7
+        },
+        "registry": {
+          "concepts": 75,
+          "deprecated": 7,
+          "issues": 14,
+          "mentions": 75,
+          "merged_clusters": 7,
+          "pending": 1290,
+          "promoted_relations": 7,
+          "redirects": 7,
+          "refused_relations": 0,
+          "relations": 26,
+          "snapshot_hash": "2bece06de26908eccf7b875bdc490b3f4e10212aafa6bfe40fdba343511d5dbc",
+          "validated_relations": 7
+        },
+        "structural": {
+          "accepted_mentions": 75,
+          "illegal_edge_samples": [],
+          "illegal_edges": 0,
+          "invalid_reference_samples": [],
+          "invalid_references": 0,
+          "pass": true,
+          "sourceless_edge_samples": [],
+          "sourceless_edges": 0,
+          "validated_logical_edges": 7
+        },
+        "unknown": {
+          "decisions": 1290,
+          "related": 19,
+          "unknown": 1264,
+          "unknown_rate": 0.979845,
+          "validated": 0
+        }
+      },
+      "order_sensitivity": {
+        "arm": "C",
+        "distinct_clusterings": 1,
+        "distinct_snapshot_hashes": 3,
+        "merge_mode": "pairwise",
+        "order_independent": false,
+        "runs": [
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 11,
+            "snapshot_hash": "6e3c9a57d0fecd3804a3979bbc852f41490080a4b95b83cfdd999f728a53793e"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 23,
+            "snapshot_hash": "e6238bfaf9a851c799b43427208e9b0bf9acf2c917e12ad61970d906a3f81340"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 37,
+            "snapshot_hash": "63864365ec335d4f0543f9d73ebf976602cb9bf138e93653d47a0982534dcbf4"
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "spec": {
+        "arm": "C",
+        "channels": [
+          "exact_name",
+          "alias",
+          "ngram",
+          "lexical",
+          "embedding",
+          "context"
+        ],
+        "description": "六通道混合召回 + 关系判定，无全局修复",
+        "judge": "deterministic",
+        "merge_mode": "pairwise",
+        "provider": "glm"
+      }
+    },
+    "D": {
+      "arm": "D",
+      "failures": [],
+      "incremental_vs_batch": {
+        "arm": "D",
+        "batch_fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+        "batch_seconds": 0.128,
+        "batch_snapshot_hash": "559b40df4dbda8e2727a8093247eb4278544bfe094809c2e449e587f242d1f33",
+        "batches_per_seed": 3,
+        "runs": [
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F11-I10",
+                  "F08-I11",
+                  "F12-I9",
+                  "F12-I2",
+                  "F08-I7",
+                  "F09-I1",
+                  "F12-I1",
+                  "F11-I2",
+                  "F11-I3",
+                  "F08-I3",
+                  "F07-I2",
+                  "F07-I9",
+                  "F09-I2",
+                  "F10-I3",
+                  "F09-I5",
+                  "F10-I11",
+                  "F10-I4",
+                  "F09-I8",
+                  "F09-I10",
+                  "F11-I4",
+                  "F08-I10",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "a0c217e09e4f2364787ba04caad258ca988e140f4792eac76eefe5f3f9da37eb",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 1,
+                  "pending": 270,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 24
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.021,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F08-I6",
+                  "F11-I9",
+                  "F08-I8",
+                  "F09-I6",
+                  "F10-I9",
+                  "F08-I4",
+                  "F09-I3",
+                  "F12-I6",
+                  "F11-I5",
+                  "F08-I5",
+                  "F12-I10",
+                  "F10-I10",
+                  "F07-I4",
+                  "F07-I5",
+                  "F10-I1",
+                  "F07-I1",
+                  "F07-I11",
+                  "F11-I6",
+                  "F09-I4",
+                  "F10-I6",
+                  "F07-I3",
+                  "F12-I7"
+                ],
+                "snapshot_hash": "aa4e28ba63c4d7094d2afeb9fceff1603a6a9ca9a5995ef815979359a52a5b35",
+                "summary": {
+                  "deprecated": 3,
+                  "invalidated_relations": 0,
+                  "issues": 3,
+                  "merged_clusters": 3,
+                  "merged_concepts": 3,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 13,
+                  "pending": 497,
+                  "promoted_relations": 3,
+                  "rebound_mentions": 3,
+                  "redirects": 3,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.043,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F11-I1",
+                  "F10-I2",
+                  "F07-I6",
+                  "F07-I10",
+                  "F08-I9",
+                  "F09-I7",
+                  "F07-I7",
+                  "F12-I4",
+                  "F11-I7",
+                  "F10-I7",
+                  "F10-I8",
+                  "F09-I9",
+                  "F12-I8",
+                  "F11-I8",
+                  "F08-I1",
+                  "F08-I2",
+                  "F10-I5",
+                  "F11-I11",
+                  "F09-I11",
+                  "F12-I11",
+                  "F12-I5",
+                  "F12-I3"
+                ],
+                "snapshot_hash": "39fe177db714fd920546d8f0f7a8412d582f52297e1e828cdfaf70f77aa5737a",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 7,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 12,
+                  "pending": 516,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 4,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.055,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.11977245900015987,
+            "seed": 11,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I5",
+                  "F07-I8",
+                  "F10-I9",
+                  "F11-I9",
+                  "F09-I4",
+                  "F12-I1",
+                  "F11-I8",
+                  "F10-I10",
+                  "F12-I8",
+                  "F11-I10",
+                  "F11-I1",
+                  "F10-I6",
+                  "F12-I2",
+                  "F11-I5",
+                  "F11-I11",
+                  "F08-I6",
+                  "F12-I7",
+                  "F11-I7",
+                  "F08-I10",
+                  "F11-I2",
+                  "F08-I5",
+                  "F10-I3"
+                ],
+                "snapshot_hash": "ca59b478d018b3699b177016634f18873f1681e86792174400d4d0af451623f2",
+                "summary": {
+                  "deprecated": 0,
+                  "invalidated_relations": 0,
+                  "issues": 0,
+                  "merged_clusters": 0,
+                  "merged_concepts": 0,
+                  "new_concepts": 25,
+                  "new_mentions": 25,
+                  "new_relations": 0,
+                  "pending": 290,
+                  "promoted_relations": 0,
+                  "rebound_mentions": 0,
+                  "redirects": 0,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 25
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 25,
+                  "removed_mentions": 0,
+                  "seconds": 0.022,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I11",
+                  "F12-I10",
+                  "F08-I11",
+                  "F07-I10",
+                  "F09-I9",
+                  "F12-I4",
+                  "F11-I6",
+                  "F12-I5",
+                  "F08-I8",
+                  "F10-I2",
+                  "F10-I4",
+                  "F08-I1",
+                  "F09-I2",
+                  "F12-I9",
+                  "F08-I3",
+                  "F07-I4",
+                  "F12-I3",
+                  "F12-I6",
+                  "F10-I8",
+                  "F09-I11",
+                  "F11-I4",
+                  "F09-I5"
+                ],
+                "snapshot_hash": "6c76ccd4342f5857e090351a64e34e2cbdf1519c1addf3b5daeb90e2b37b2424",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 2,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 24,
+                  "new_mentions": 24,
+                  "new_relations": 3,
+                  "pending": 478,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 2,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 24,
+                  "removed_mentions": 0,
+                  "seconds": 0.041,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F09-I10",
+                  "F07-I6",
+                  "F07-I7",
+                  "F07-I2",
+                  "F09-I8",
+                  "F10-I7",
+                  "F08-I4",
+                  "F07-I1",
+                  "F09-I7",
+                  "F08-I7",
+                  "F08-I2",
+                  "F11-I3",
+                  "F07-I9",
+                  "F09-I1",
+                  "F10-I1",
+                  "F09-I3",
+                  "F09-I6",
+                  "F08-I9",
+                  "F12-I11",
+                  "F07-I3",
+                  "F07-I11",
+                  "F10-I5"
+                ],
+                "snapshot_hash": "3f23673401196fca61d9883f6ba1dccfff203c177777fdf012b5243330eac4a9",
+                "summary": {
+                  "deprecated": 5,
+                  "invalidated_relations": 0,
+                  "issues": 7,
+                  "merged_clusters": 5,
+                  "merged_concepts": 5,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 23,
+                  "pending": 515,
+                  "promoted_relations": 5,
+                  "rebound_mentions": 5,
+                  "redirects": 5,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.066,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.12982025000019348,
+            "seed": 23,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          },
+          {
+            "b_cubed": {
+              "f1": 0.88,
+              "n": 75,
+              "precision": 0.88,
+              "recall": 0.88
+            },
+            "batches": [
+              {
+                "item_ids": [
+                  "F07-I2",
+                  "F08-I7",
+                  "F11-I6",
+                  "F12-I5",
+                  "F11-I10",
+                  "F11-I1",
+                  "F08-I11",
+                  "F08-I9",
+                  "F07-I9",
+                  "F08-I2",
+                  "F11-I2",
+                  "F08-I4",
+                  "F11-I5",
+                  "F08-I5",
+                  "F10-I7",
+                  "F10-I8",
+                  "F11-I9",
+                  "F09-I10",
+                  "F09-I4",
+                  "F07-I11",
+                  "F12-I1",
+                  "F07-I8"
+                ],
+                "snapshot_hash": "dc0ce269635ea5802af77b2a2d9f8bd6c8d5bcdc7560f1e58b0a263d0be4e9ea",
+                "summary": {
+                  "deprecated": 2,
+                  "invalidated_relations": 0,
+                  "issues": 2,
+                  "merged_clusters": 2,
+                  "merged_concepts": 2,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 3,
+                  "pending": 308,
+                  "promoted_relations": 2,
+                  "rebound_mentions": 2,
+                  "redirects": 2,
+                  "refused_relations": 0,
+                  "revision": 1,
+                  "splits": 0,
+                  "updated_concepts": 26
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.024,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F12-I4",
+                  "F09-I1",
+                  "F09-I9",
+                  "F12-I11",
+                  "F08-I6",
+                  "F08-I10",
+                  "F12-I3",
+                  "F07-I1",
+                  "F10-I3",
+                  "F11-I3",
+                  "F09-I11",
+                  "F08-I3",
+                  "F12-I7",
+                  "F07-I3",
+                  "F12-I2",
+                  "F10-I10",
+                  "F10-I4",
+                  "F10-I5",
+                  "F11-I8",
+                  "F10-I9",
+                  "F09-I2",
+                  "F11-I11"
+                ],
+                "snapshot_hash": "30d894b6c6346c3511f694e67dd0890e50684fe302fb151528a77c16daa823b9",
+                "summary": {
+                  "deprecated": 1,
+                  "invalidated_relations": 0,
+                  "issues": 3,
+                  "merged_clusters": 1,
+                  "merged_concepts": 1,
+                  "new_concepts": 23,
+                  "new_mentions": 23,
+                  "new_relations": 9,
+                  "pending": 459,
+                  "promoted_relations": 1,
+                  "rebound_mentions": 1,
+                  "redirects": 1,
+                  "refused_relations": 0,
+                  "revision": 2,
+                  "splits": 0,
+                  "updated_concepts": 49
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 23,
+                  "removed_mentions": 0,
+                  "seconds": 0.041,
+                  "splits": 0
+                }
+              },
+              {
+                "item_ids": [
+                  "F10-I2",
+                  "F12-I10",
+                  "F09-I5",
+                  "F07-I6",
+                  "F07-I4",
+                  "F07-I10",
+                  "F12-I8",
+                  "F09-I6",
+                  "F12-I9",
+                  "F09-I3",
+                  "F08-I8",
+                  "F12-I6",
+                  "F10-I6",
+                  "F09-I8",
+                  "F10-I11",
+                  "F07-I7",
+                  "F11-I7",
+                  "F10-I1",
+                  "F09-I7",
+                  "F11-I4",
+                  "F07-I5",
+                  "F08-I1"
+                ],
+                "snapshot_hash": "d1d7cd9082cb2bfa2c3a6082b392cbc8e785cfee55d1d57cbe20a475677d6e58",
+                "summary": {
+                  "deprecated": 4,
+                  "invalidated_relations": 0,
+                  "issues": 7,
+                  "merged_clusters": 4,
+                  "merged_concepts": 4,
+                  "new_concepts": 26,
+                  "new_mentions": 26,
+                  "new_relations": 14,
+                  "pending": 516,
+                  "promoted_relations": 4,
+                  "rebound_mentions": 4,
+                  "redirects": 4,
+                  "refused_relations": 0,
+                  "revision": 3,
+                  "splits": 0,
+                  "updated_concepts": 75
+                },
+                "timing": {
+                  "changed_items": 22,
+                  "deleted_items": 0,
+                  "merge_mode": "checked",
+                  "new_mentions": 26,
+                  "removed_mentions": 0,
+                  "seconds": 0.056,
+                  "splits": 0
+                }
+              }
+            ],
+            "binding": {
+              "correct": 66,
+              "gold_mentions": 66,
+              "precision": 1.0,
+              "recall": 1.0,
+              "wrong": 0
+            },
+            "binding_differences": [],
+            "bindings_compared": 75,
+            "concepts_only_in_batch": [],
+            "concepts_only_in_incremental": [],
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I10@19:21\"], [\"F07-I10@5:18\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F07-I9@23:25\"], [\"F07-I9@5:22\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I1@16:18\"], [\"F10-I1@5:15\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F10-I9@6:11\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I1@16:18\"], [\"F11-I1@5:15\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "llm": {
+              "total_tokens": 0
+            },
+            "pairwise": {
+              "f1": 1.0,
+              "fn": 0,
+              "fp": 0,
+              "gold_pairs": 7,
+              "precision": 1.0,
+              "pred_pairs": 7,
+              "recall": 1.0,
+              "tp": 7
+            },
+            "same_partition_as_batch": true,
+            "seconds": 0.12285874999997759,
+            "seed": 37,
+            "structural": {
+              "accepted_mentions": 75,
+              "illegal_edge_samples": [],
+              "illegal_edges": 0,
+              "invalid_reference_samples": [],
+              "invalid_references": 0,
+              "pass": true,
+              "sourceless_edge_samples": [],
+              "sourceless_edges": 0,
+              "validated_logical_edges": 7
+            }
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "metrics": {
+        "b_cubed": {
+          "f1": 1.0,
+          "n": 66,
+          "precision": 1.0,
+          "recall": 1.0
+        },
+        "binding": {
+          "correct": 66,
+          "gold_mentions": 66,
+          "precision": 1.0,
+          "recall": 1.0,
+          "wrong": 0
+        },
+        "candidate_recall": {
+          "k": 20,
+          "mention_hit": 7,
+          "mention_recall": 0.10606060606060606,
+          "mention_total": 66,
+          "missed_pairs": [],
+          "pair_hit": 7,
+          "pair_recall": 1.0,
+          "pair_total": 7
+        },
+        "cost": {
+          "decisions": 1290,
+          "items": 66,
+          "llm": {
+            "calls": 0,
+            "completion_tokens": 0,
+            "failures": 0,
+            "prompt_tokens": 0,
+            "seconds": 0.0,
+            "total_tokens": 0
+          },
+          "mentions": 75,
+          "seconds": 0.128
+        },
+        "equivalent_precision": {
+          "candidate_pairs": 1290,
+          "correct": 7,
+          "decided_equivalent": 7,
+          "errors": [],
+          "precision_all_candidate_pairs": 0.005426356589147287,
+          "precision_decided": 1.0,
+          "unannotated": 0,
+          "wrong": 0
+        },
+        "extraction": {
+          "hit": 66,
+          "missed": 0,
+          "recall": 1.0,
+          "total": 66
+        },
+        "merge": {
+          "merges": 7,
+          "partially_unannotated": 0,
+          "wrong_merge_rate": 0.0,
+          "wrong_merges": 0
+        },
+        "pairwise": {
+          "f1": 1.0,
+          "fn": 0,
+          "fp": 0,
+          "gold_pairs": 7,
+          "precision": 1.0,
+          "pred_pairs": 7,
+          "recall": 1.0,
+          "tp": 7
+        },
+        "registry": {
+          "concepts": 75,
+          "deprecated": 7,
+          "issues": 7,
+          "mentions": 75,
+          "merged_clusters": 7,
+          "pending": 1283,
+          "promoted_relations": 7,
+          "redirects": 7,
+          "refused_relations": 0,
+          "relations": 26,
+          "snapshot_hash": "559b40df4dbda8e2727a8093247eb4278544bfe094809c2e449e587f242d1f33",
+          "validated_relations": 7
+        },
+        "structural": {
+          "accepted_mentions": 75,
+          "illegal_edge_samples": [],
+          "illegal_edges": 0,
+          "invalid_reference_samples": [],
+          "invalid_references": 0,
+          "pass": true,
+          "sourceless_edge_samples": [],
+          "sourceless_edges": 0,
+          "validated_logical_edges": 7
+        },
+        "unknown": {
+          "decisions": 1290,
+          "related": 19,
+          "unknown": 1264,
+          "unknown_rate": 0.979845,
+          "validated": 0
+        }
+      },
+      "order_sensitivity": {
+        "arm": "D",
+        "distinct_clusterings": 1,
+        "distinct_snapshot_hashes": 3,
+        "merge_mode": "checked",
+        "order_independent": false,
+        "runs": [
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 11,
+            "snapshot_hash": "789bd1048bf671444611de3fcfaf37663e6fa644935b1301825dca2623074f46"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 23,
+            "snapshot_hash": "76d20ef5fa33718d127e6ef562c579994abb03f35dc948f678aede3a3379370c"
+          },
+          {
+            "b_cubed_f1": 1.0,
+            "candidate_recall": 1.0,
+            "concepts": 75,
+            "equivalent_precision": 1.0,
+            "fingerprint": "[[\"F07-I10@0:4\"], [\"F07-I11@1:7\"], [\"F07-I1@0:2\"], [\"F07-I2@0:4\"], [\"F07-I3@0:4\"], [\"F07-I4@0:4\"], [\"F07-I5@0:4\"], [\"F07-I6@0:4\"], [\"F07-I7@0:3\", \"F07-I8@0:4\"], [\"F07-I9@0:4\"], [\"F08-I10@0:4\"], [\"F08-I11@1:7\"], [\"F08-I1@0:4\", \"F08-I2@0:4\"], [\"F08-I3@0:2\", \"F08-I4@0:3\"], [\"F08-I5@0:3\"], [\"F08-I6@0:4\"], [\"F08-I7@0:4\"], [\"F08-I8@0:4\"], [\"F08-I9@0:3\"], [\"F09-I10@1:7\"], [\"F09-I11@0:5\"], [\"F09-I1@0:4\"], [\"F09-I2@0:4\"], [\"F09-I3@0:4\"], [\"F09-I4@0:5\"], [\"F09-I5@0:5\"], [\"F09-I6@0:5\", \"F09-I7@0:4\"], [\"F09-I8@0:4\"], [\"F09-I9@0:4\"], [\"F10-I10@0:6\"], [\"F10-I11@0:6\"], [\"F10-I1@0:4\"], [\"F10-I2@0:4\"], [\"F10-I3@0:4\"], [\"F10-I4@0:6\"], [\"F10-I5@0:4\"], [\"F10-I6@0:3\"], [\"F10-I7@0:4\", \"F10-I8@0:4\"], [\"F10-I9@0:4\"], [\"F11-I10@1:7\"], [\"F11-I11@0:5\"], [\"F11-I1@0:4\"], [\"F11-I2@0:4\"], [\"F11-I3@0:4\"], [\"F11-I4@0:4\"], [\"F11-I5@0:6\", \"F11-I6@0:6\"], [\"F11-I7@0:4\"], [\"F11-I8@0:4\"], [\"F11-I9@0:4\"], [\"F12-I10@1:7\"], [\"F12-I11@0:4\"], [\"F12-I1@0:4\"], [\"F12-I2@0:4\"], [\"F12-I3@0:6\"], [\"F12-I4@0:4\"], [\"F12-I5@0:4\"], [\"F12-I6@0:4\", \"F12-I7@0:4\"], [\"F12-I8@0:4\"], [\"F12-I9@0:4\"]]",
+            "merged_clusters": 7,
+            "pairwise_f1": 1.0,
+            "seed": 37,
+            "snapshot_hash": "69016eda5bf41c6b2235b7acf8e7dbf7701956cd21c9a2c81781d793fbc5ac2c"
+          }
+        ],
+        "seeds": [
+          11,
+          23,
+          37
+        ]
+      },
+      "spec": {
+        "arm": "D",
+        "channels": [
+          "exact_name",
+          "alias",
+          "ngram",
+          "lexical",
+          "embedding",
+          "context"
+        ],
+        "description": "C + 全局修复（union-find、环检查、去重）",
+        "judge": "deterministic",
+        "merge_mode": "checked",
+        "provider": "glm"
+      }
+    }
+  },
+  "settings": {
+    "diagnostic_only": true,
+    "gold_equivalent_pairs": 7,
+    "gold_mentions": 66,
+    "gold_sha256": "0f51c29c51e00301863c946c667c14e2e463806261d2aa8e00c04cccff6eb7e8",
+    "item_ids": [
+      "F07-I1",
+      "F07-I2",
+      "F07-I3",
+      "F07-I4",
+      "F07-I5",
+      "F07-I6",
+      "F07-I7",
+      "F07-I8",
+      "F07-I9",
+      "F07-I10",
+      "F07-I11",
+      "F08-I1",
+      "F08-I2",
+      "F08-I3",
+      "F08-I4",
+      "F08-I5",
+      "F08-I6",
+      "F08-I7",
+      "F08-I8",
+      "F08-I9",
+      "F08-I10",
+      "F08-I11",
+      "F09-I1",
+      "F09-I2",
+      "F09-I3",
+      "F09-I4",
+      "F09-I5",
+      "F09-I6",
+      "F09-I7",
+      "F09-I8",
+      "F09-I9",
+      "F09-I10",
+      "F09-I11",
+      "F10-I1",
+      "F10-I2",
+      "F10-I3",
+      "F10-I4",
+      "F10-I5",
+      "F10-I6",
+      "F10-I7",
+      "F10-I8",
+      "F10-I9",
+      "F10-I10",
+      "F10-I11",
+      "F11-I1",
+      "F11-I2",
+      "F11-I3",
+      "F11-I4",
+      "F11-I5",
+      "F11-I6",
+      "F11-I7",
+      "F11-I8",
+      "F11-I9",
+      "F11-I10",
+      "F11-I11",
+      "F12-I1",
+      "F12-I2",
+      "F12-I3",
+      "F12-I4",
+      "F12-I5",
+      "F12-I6",
+      "F12-I7",
+      "F12-I8",
+      "F12-I9",
+      "F12-I10",
+      "F12-I11"
+    ],
+    "items": 66,
+    "judge": "deterministic",
+    "k": 20,
+    "provider": "glm",
+    "python": "3.11.7",
+    "split": "test"
+  }
+}

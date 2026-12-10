@@ -15,6 +15,8 @@ from policy_comparison.indexing import (
     check_partition_consistency,
     check_query,
     compute_impact,
+    compute_update_impact,
+    diff_snapshots,
     get_slice,
     replay_witness,
 )
@@ -209,6 +211,12 @@ def test_disjointness_prunes_only_proven_disjoint_rules():
     index = DependencyIndex.build(snapshot, [rule_a, rule_b])
     assert index.is_provably_disjoint("C_A", "C_B") is False
 
+    candidate = disjoint.model_copy(update={"status": InterpretationStatus.CANDIDATE})
+    index = DependencyIndex.build(
+        snapshot.model_copy(update={"relations": (candidate,)}), [rule_a, rule_b]
+    )
+    assert index.is_provably_disjoint("C_A", "C_B") is False
+
 
 def test_full_domain_consistency_finds_an_independent_contradiction():
     """An independent contradiction must be reported, not hidden by the slice."""
@@ -322,3 +330,43 @@ def test_invalidation_misses_no_rule_after_a_rule_deletion():
     assert "I_GM" in impact.impacted_rules
     for rule_id in index.rules_for_symbol("C_APPROVED_BY_GM"):
         assert rule_id in impact.impacted_rules
+
+
+def test_noop_snapshot_diff_keeps_the_dependency_cache():
+    scenario = SCENARIOS[0]
+    snapshot = _snapshot()
+    assert diff_snapshots(snapshot, snapshot, scenario.universe, scenario.universe).is_empty()
+
+
+def test_update_follows_added_and_removed_edges_in_both_versions():
+    scenario = next(s for s in SCENARIOS if s.query_id == "M3Q22")
+    concept = Concept(id="C_NEW_GM", kind=ConceptKind.ACTION, canonical_name="新审批符号")
+    before = _snapshot()
+    link = Relation(
+        id="REL_NEW_GM",
+        type=RelationType.EQUIVALENT,
+        lhs="C_APPROVED_BY_GM",
+        rhs=concept.id,
+        status=InterpretationStatus.VALIDATED,
+    )
+    after = before.model_copy(update={"concepts": before.concepts + (concept,), "relations": (link,)})
+    target = scenario.target
+    new_rule = rule(
+        "I_NEW_GM", Side.INTERNAL, Modality.OBLIGATION, "INT-NEW",
+        consequent=apply(concept.id, [], BOOL, []),
+    )
+    before_rules = tuple(scenario.universe)
+    after_rules = before_rules + (new_rule,)
+    for old, new, old_rules, new_rules in (
+        (before, after, before_rules, after_rules),
+        (after, before, after_rules, before_rules),
+    ):
+        changes = diff_snapshots(old, new, old_rules, new_rules)
+        impact = compute_update_impact(
+            DependencyIndex.build(old, old_rules),
+            DependencyIndex.build(new, new_rules),
+            changes,
+            (target,),
+        )
+        assert new_rule.rule_id in impact.impacted_rules
+        assert impact.impacted_targets == (target.rule_id,)

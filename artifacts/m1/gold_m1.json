@@ -1,0 +1,3862 @@
+{
+  "concepts": [
+    {
+      "definition": "建设资金来源已经落实且必须可追溯",
+      "family": "F01",
+      "id": "GC-F01-01",
+      "kind": "predicate",
+      "name": "资金来源已落实",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "建设资金来源已经落实且必须可追溯",
+      "family": "F01",
+      "id": "GC-F01-02",
+      "kind": "predicate",
+      "name": "资金来源落实到位",
+      "phenomenon": "synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "预算已经正式下达并必须严格执行",
+      "family": "F01",
+      "id": "GC-F01-03",
+      "kind": "predicate",
+      "name": "预算已下达",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "建设资金来源已经到位且必须可追溯",
+      "family": "F01",
+      "id": "GC-F01-04",
+      "kind": "predicate",
+      "name": "资金来源已到位",
+      "phenomenon": "near_synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "企业年度资金计划",
+      "family": "F01",
+      "id": "GC-F01-05",
+      "kind": "object_type",
+      "name": "资金计划",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "资金到位金额占预算的比例",
+      "family": "F01",
+      "id": "GC-F01-06",
+      "kind": "attribute",
+      "name": "资金到位率",
+      "phenomenon": "new_concept",
+      "split": "dev"
+    },
+    {
+      "definition": "来源与企业内部资金互斥的资金",
+      "family": "F01",
+      "id": "GC-F01-07",
+      "kind": "entity_type",
+      "name": "外部资金",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "与外部资金互斥的资金",
+      "family": "F01",
+      "id": "GC-F01-08",
+      "kind": "entity_type",
+      "name": "企业内部资金",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "建设资金的对外支付事项",
+      "family": "F01",
+      "id": "GC-F01-09",
+      "kind": "object_type",
+      "name": "资金支付",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "负责资金归口管理的部门",
+      "family": "F01",
+      "id": "GC-F01-10",
+      "kind": "role",
+      "name": "资金归口部门",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "针对预算事项实施的审批行为",
+      "family": "F02",
+      "id": "GC-F02-01",
+      "kind": "action",
+      "name": "审批",
+      "phenomenon": "homonym",
+      "split": "dev"
+    },
+    {
+      "definition": "针对合同事项实施的审批行为",
+      "family": "F02",
+      "id": "GC-F02-02",
+      "kind": "action",
+      "name": "审批",
+      "phenomenon": "homonym",
+      "split": "dev"
+    },
+    {
+      "definition": "针对特定事项开展的专项审批行为",
+      "family": "F02",
+      "id": "GC-F02-03",
+      "kind": "action",
+      "name": "专项审批",
+      "phenomenon": "subsumption",
+      "split": "dev"
+    },
+    {
+      "definition": "不同层级审批主体的权限范围",
+      "family": "F02",
+      "id": "GC-F02-04",
+      "kind": "attribute",
+      "name": "审批权限",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "合同条款审核已经通过",
+      "family": "F02",
+      "id": "GC-F02-05",
+      "kind": "predicate",
+      "name": "合同审核通过",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "合同条款审核已经通过",
+      "family": "F02",
+      "id": "GC-F02-06",
+      "kind": "predicate",
+      "name": "合同审核合格",
+      "phenomenon": "synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "授予审批权限的书面文件",
+      "family": "F02",
+      "id": "GC-F02-07",
+      "kind": "object_type",
+      "name": "审批授权书",
+      "phenomenon": "compound",
+      "split": "dev"
+    },
+    {
+      "definition": "由多个部门共同参与的审批方式",
+      "family": "F02",
+      "id": "GC-F02-08",
+      "kind": "action",
+      "name": "会签",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "在授权范围内开展的审批行为",
+      "family": "F02",
+      "id": "GC-F02-09",
+      "kind": "action",
+      "name": "授权审批",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "审批方式，包括专项审批与会签",
+      "family": "F02",
+      "id": "GC-F02-10",
+      "kind": "entity_type",
+      "name": "审批方式",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "作业活动，包括特种作业与常规作业",
+      "family": "F03",
+      "id": "GC-F03-01",
+      "kind": "entity_type",
+      "name": "作业活动",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "危险程度较高、需要特殊防护的作业活动",
+      "family": "F03",
+      "id": "GC-F03-02",
+      "kind": "entity_type",
+      "name": "特种作业",
+      "phenomenon": "subsumption",
+      "split": "dev"
+    },
+    {
+      "definition": "在易燃易爆场所进行明火作业的活动，与受限空间作业互斥",
+      "family": "F03",
+      "id": "GC-F03-03",
+      "kind": "entity_type",
+      "name": "动火作业",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "在有限空间内进行的作业活动，与动火作业互斥",
+      "family": "F03",
+      "id": "GC-F03-04",
+      "kind": "entity_type",
+      "name": "受限空间作业",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "准许在易燃易爆场所开展动火作业的书面许可",
+      "family": "F03",
+      "id": "GC-F03-05",
+      "kind": "object_type",
+      "name": "动火作业许可",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "准许在易燃易爆场所开展动火作业的书面许可",
+      "family": "F03",
+      "id": "GC-F03-06",
+      "kind": "object_type",
+      "name": "动火作业许可证",
+      "phenomenon": "synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "准许开展受限空间等特殊作业的书面许可",
+      "family": "F03",
+      "id": "GC-F03-07",
+      "kind": "object_type",
+      "name": "作业许可",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "安全生产岗位责任体系",
+      "family": "F03",
+      "id": "GC-F03-08",
+      "kind": "entity_type",
+      "name": "安全生产责任制",
+      "phenomenon": "new_concept",
+      "split": "dev"
+    },
+    {
+      "definition": "可能造成人员伤亡或重大财产损失的危险源",
+      "family": "F03",
+      "id": "GC-F03-09",
+      "kind": "entity_type",
+      "name": "重大危险源",
+      "phenomenon": "cross_clause",
+      "split": "dev"
+    },
+    {
+      "definition": "企业投资的工程建设项目",
+      "family": "F04",
+      "id": "GC-F04-01",
+      "kind": "entity_type",
+      "name": "工程项目",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "企业投资的工程建设项目",
+      "family": "F04",
+      "id": "GC-F04-02",
+      "kind": "entity_type",
+      "name": "工程建设项目",
+      "phenomenon": "synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "工程竣工后进行的价款结算",
+      "family": "F04",
+      "id": "GC-F04-03",
+      "kind": "entity_type",
+      "name": "工程结算",
+      "phenomenon": "new_concept",
+      "split": "dev"
+    },
+    {
+      "definition": "对工程项目立项实施审批的许可",
+      "family": "F04",
+      "id": "GC-F04-04",
+      "kind": "entity_type",
+      "name": "项目审批许可",
+      "phenomenon": "compound",
+      "split": "dev"
+    },
+    {
+      "definition": "对拟建项目开展可行性研究形成的成果",
+      "family": "F04",
+      "id": "GC-F04-05",
+      "kind": "entity_type",
+      "name": "项目可行性研究",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "对项目开展初步设计形成的文件",
+      "family": "F04",
+      "id": "GC-F04-06",
+      "kind": "entity_type",
+      "name": "初步设计",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "工程完工后组织的验收活动",
+      "family": "F04",
+      "id": "GC-F04-07",
+      "kind": "entity_type",
+      "name": "竣工验收",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "工程项目的建设单位",
+      "family": "F04",
+      "id": "GC-F04-08",
+      "kind": "entity_type",
+      "name": "建设单位",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "本制度涉及的金额阈值",
+      "family": "F04",
+      "id": "GC-F04-09",
+      "kind": "attribute",
+      "name": "金额",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "负责项目管理与审批事项的部门",
+      "family": "F04",
+      "id": "GC-F04-10",
+      "kind": "role",
+      "name": "项目主管部门",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "承包人提交的保证合同履约的担保物",
+      "family": "F05",
+      "id": "GC-F05-01",
+      "kind": "entity_type",
+      "name": "履约保证金",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "承包人提交的保证合同履约的担保物",
+      "family": "F05",
+      "id": "GC-F05-02",
+      "kind": "entity_type",
+      "name": "履约保函",
+      "phenomenon": "synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "合同当事人约定的权利义务对象",
+      "family": "F05",
+      "id": "GC-F05-03",
+      "kind": "entity_type",
+      "name": "合同标的",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "向采购人提供货物或者服务的外部主体",
+      "family": "F05",
+      "id": "GC-F05-04",
+      "kind": "entity_type",
+      "name": "供应商",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "经评审合格后纳入管理的供应商集合",
+      "family": "F05",
+      "id": "GC-F05-05",
+      "kind": "entity_type",
+      "name": "供应商库",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "对合同内容进行修改的行为",
+      "family": "F05",
+      "id": "GC-F05-06",
+      "kind": "entity_type",
+      "name": "合同变更",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "承包人保证工程质量的期限",
+      "family": "F05",
+      "id": "GC-F05-07",
+      "kind": "attribute",
+      "name": "质量保证期",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "对合同条款是否符合规定进行的审查活动",
+      "family": "F05",
+      "id": "GC-F05-08",
+      "kind": "entity_type",
+      "name": "合同审查",
+      "phenomenon": "near_synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "对合同条款及履约条件进行的审核活动",
+      "family": "F05",
+      "id": "GC-F05-09",
+      "kind": "entity_type",
+      "name": "合同审核",
+      "phenomenon": "near_synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "负责采购活动归口管理的部门",
+      "family": "F05",
+      "id": "GC-F05-10",
+      "kind": "role",
+      "name": "采购管理部门",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "负责本领域业务归口管理的部门",
+      "family": "F06",
+      "id": "GC-F06-01",
+      "kind": "role",
+      "name": "归口管理部门",
+      "phenomenon": "near_synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "对事项承担主要办理责任的部门",
+      "family": "F06",
+      "id": "GC-F06-02",
+      "kind": "role",
+      "name": "主办部门",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "配合主办部门完成事项的部门",
+      "family": "F06",
+      "id": "GC-F06-03",
+      "kind": "role",
+      "name": "协办部门",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "负责业务归口管理的部门",
+      "family": "F06",
+      "id": "GC-F06-04",
+      "kind": "role",
+      "name": "业务归口管理部门",
+      "phenomenon": "near_synonym",
+      "split": "dev"
+    },
+    {
+      "definition": "与企业内部主体互斥的组织或者个人",
+      "family": "F06",
+      "id": "GC-F06-05",
+      "kind": "entity_type",
+      "name": "外部主体",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "与外部主体互斥的组织或者个人",
+      "family": "F06",
+      "id": "GC-F06-06",
+      "kind": "entity_type",
+      "name": "内部主体",
+      "phenomenon": "mutual_exclusion",
+      "split": "dev"
+    },
+    {
+      "definition": "各部门在事项办理中的职责划分",
+      "family": "F06",
+      "id": "GC-F06-07",
+      "kind": "entity_type",
+      "name": "职责分工",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "将职权授予他人行使的行为",
+      "family": "F06",
+      "id": "GC-F06-08",
+      "kind": "entity_type",
+      "name": "授权委托",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "需要集体决策的事项",
+      "family": "F06",
+      "id": "GC-F06-09",
+      "kind": "entity_type",
+      "name": "决策事项",
+      "phenomenon": "",
+      "split": "dev"
+    },
+    {
+      "definition": "由决策事项清单规定的会议集体作出决定的活动",
+      "family": "F06",
+      "id": "GC-F06-10",
+      "kind": "entity_type",
+      "name": "集体决策",
+      "phenomenon": "new_concept",
+      "split": "dev"
+    },
+    {
+      "definition": "企业在生产经营活动中形成的具有保存价值的文件材料",
+      "family": "F07",
+      "id": "GC-F07-01",
+      "kind": "entity_type",
+      "name": "档案",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "将档案材料完成整理并移交档案馆的行为",
+      "family": "F07",
+      "id": "GC-F07-02",
+      "kind": "entity_type",
+      "name": "档案归档",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "以数字化形式存储并管理的档案",
+      "family": "F07",
+      "id": "GC-F07-03",
+      "kind": "entity_type",
+      "name": "电子档案",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "查阅或者复制档案材料的行为",
+      "family": "F07",
+      "id": "GC-F07-04",
+      "kind": "entity_type",
+      "name": "档案借阅",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "档案材料可以公开的时间界限",
+      "family": "F07",
+      "id": "GC-F07-05",
+      "kind": "attribute",
+      "name": "保密期限",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "内容涉及国家秘密与企业商业秘密的档案",
+      "family": "F07",
+      "id": "GC-F07-06",
+      "kind": "entity_type",
+      "name": "涉密档案",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "集中保管企业档案的专门机构",
+      "family": "F07",
+      "id": "GC-F07-07",
+      "kind": "entity_type",
+      "name": "档案馆",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "集中保管企业档案的专门机构",
+      "family": "F07",
+      "id": "GC-F07-08",
+      "kind": "entity_type",
+      "name": "档案中心",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "对档案材料是否符合归档要求进行的审查活动",
+      "family": "F07",
+      "id": "GC-F07-09",
+      "kind": "entity_type",
+      "name": "档案审查",
+      "phenomenon": "near_synonym",
+      "split": "test"
+    },
+    {
+      "definition": "对档案材料归档质量进行的审核活动",
+      "family": "F07",
+      "id": "GC-F07-10",
+      "kind": "entity_type",
+      "name": "档案审核",
+      "phenomenon": "near_synonym",
+      "split": "test"
+    },
+    {
+      "definition": "从事档案整理与借阅管理的人员",
+      "family": "F07",
+      "id": "GC-F07-11",
+      "kind": "role",
+      "name": "档案管理专员",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "记录经济业务发生内容的会计凭证",
+      "family": "F08",
+      "id": "GC-F08-01",
+      "kind": "entity_type",
+      "name": "记账凭证",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "记录经济业务发生内容的会计凭证",
+      "family": "F08",
+      "id": "GC-F08-02",
+      "kind": "entity_type",
+      "name": "会计凭证",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "按科目汇总登记全部经济业务的账簿",
+      "family": "F08",
+      "id": "GC-F08-03",
+      "kind": "entity_type",
+      "name": "总账",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "按科目汇总登记全部经济业务的账簿",
+      "family": "F08",
+      "id": "GC-F08-04",
+      "kind": "entity_type",
+      "name": "分类账",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "按明细科目分类登记经济业务的账簿",
+      "family": "F08",
+      "id": "GC-F08-05",
+      "kind": "entity_type",
+      "name": "明细账",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对款项支付实施审批的行为",
+      "family": "F08",
+      "id": "GC-F08-06",
+      "kind": "entity_type",
+      "name": "付款审批",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "归集成本费用的责任单元",
+      "family": "F08",
+      "id": "GC-F08-07",
+      "kind": "entity_type",
+      "name": "成本中心",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "职工垫付费用后申请报销的事项",
+      "family": "F08",
+      "id": "GC-F08-08",
+      "kind": "entity_type",
+      "name": "费用报销",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "职工提交的费用报销单据",
+      "family": "F08",
+      "id": "GC-F08-09",
+      "kind": "entity_type",
+      "name": "报销单",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "预算中按照用途划分的科目",
+      "family": "F08",
+      "id": "GC-F08-10",
+      "kind": "entity_type",
+      "name": "预算科目",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "从事会计核算与账务处理的人员",
+      "family": "F08",
+      "id": "GC-F08-11",
+      "kind": "role",
+      "name": "会计核算专员",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "通过公开招标方式实施采购的活动",
+      "family": "F09",
+      "id": "GC-F09-01",
+      "kind": "entity_type",
+      "name": "招标采购",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "公开发布招标信息的文件",
+      "family": "F09",
+      "id": "GC-F09-02",
+      "kind": "entity_type",
+      "name": "招标公告",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对投标人资格进行预先审查的活动",
+      "family": "F09",
+      "id": "GC-F09-03",
+      "kind": "entity_type",
+      "name": "资格预审",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "负责评审投标文件的临时组织",
+      "family": "F09",
+      "id": "GC-F09-04",
+      "kind": "entity_type",
+      "name": "评标委员会",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "经评标后进入候选名单的投标人",
+      "family": "F09",
+      "id": "GC-F09-05",
+      "kind": "entity_type",
+      "name": "中标候选人",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "投标人提交的保证投标真实性的担保物",
+      "family": "F09",
+      "id": "GC-F09-06",
+      "kind": "entity_type",
+      "name": "投标保证金",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "投标人提交的保证投标真实性的担保物",
+      "family": "F09",
+      "id": "GC-F09-07",
+      "kind": "entity_type",
+      "name": "投标保函",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "对投标人进行评审打分的规则",
+      "family": "F09",
+      "id": "GC-F09-08",
+      "kind": "entity_type",
+      "name": "评标办法",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "采购人提出的拟采购标的与要求",
+      "family": "F09",
+      "id": "GC-F09-09",
+      "kind": "entity_type",
+      "name": "采购需求",
+      "phenomenon": "new_concept",
+      "split": "test"
+    },
+    {
+      "definition": "负责采购评审组织的人员",
+      "family": "F09",
+      "id": "GC-F09-10",
+      "kind": "role",
+      "name": "采购评审专员",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "不通过公开招标方式实施采购的活动",
+      "family": "F09",
+      "id": "GC-F09-11",
+      "kind": "entity_type",
+      "name": "非招标采购",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "针对特定对象安排的培训实施方案",
+      "family": "F10",
+      "id": "GC-F10-01",
+      "kind": "entity_type",
+      "name": "培训计划",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "培训课程应当安排的学时数量",
+      "family": "F10",
+      "id": "GC-F10-02",
+      "kind": "attribute",
+      "name": "培训学时",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对人员培训成效进行评价的结论",
+      "family": "F10",
+      "id": "GC-F10-03",
+      "kind": "entity_type",
+      "name": "考核结果",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "担任特定岗位应当具备的条件",
+      "family": "F10",
+      "id": "GC-F10-04",
+      "kind": "entity_type",
+      "name": "岗位任职资格",
+      "phenomenon": "compound",
+      "split": "test"
+    },
+    {
+      "definition": "企业与劳动者确立劳动关系的书面协议",
+      "family": "F10",
+      "id": "GC-F10-05",
+      "kind": "entity_type",
+      "name": "劳动合同",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "劳动合同中约定的试用期间",
+      "family": "F10",
+      "id": "GC-F10-06",
+      "kind": "entity_type",
+      "name": "试用期",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对人员工作业绩进行评价的活动",
+      "family": "F10",
+      "id": "GC-F10-07",
+      "kind": "entity_type",
+      "name": "绩效考核",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对人员工作业绩进行评价的活动",
+      "family": "F10",
+      "id": "GC-F10-08",
+      "kind": "entity_type",
+      "name": "业绩考核",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "记录人员培训经历的资料",
+      "family": "F10",
+      "id": "GC-F10-09",
+      "kind": "entity_type",
+      "name": "培训档案",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对从业人员健康状况进行检查的活动",
+      "family": "F10",
+      "id": "GC-F10-10",
+      "kind": "entity_type",
+      "name": "职业健康检查",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "为从业人员提供的劳动防护物品",
+      "family": "F10",
+      "id": "GC-F10-11",
+      "kind": "entity_type",
+      "name": "劳动保护用品",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "针对突发事件编制的处置方案",
+      "family": "F11",
+      "id": "GC-F11-01",
+      "kind": "entity_type",
+      "name": "应急预案",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "针对预案开展实战检验的活动",
+      "family": "F11",
+      "id": "GC-F11-02",
+      "kind": "entity_type",
+      "name": "应急演练",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "可能导致事故的不安全状态和行为",
+      "family": "F11",
+      "id": "GC-F11-03",
+      "kind": "entity_type",
+      "name": "事故隐患",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对事故隐患进行查找确认的活动",
+      "family": "F11",
+      "id": "GC-F11-04",
+      "kind": "entity_type",
+      "name": "隐患排查",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "承担突发事件救援任务的队伍",
+      "family": "F11",
+      "id": "GC-F11-05",
+      "kind": "entity_type",
+      "name": "应急救援队伍",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "承担突发事件救援任务的队伍",
+      "family": "F11",
+      "id": "GC-F11-06",
+      "kind": "entity_type",
+      "name": "抢险救援队伍",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "对事故情况向上级报告的文件",
+      "family": "F11",
+      "id": "GC-F11-07",
+      "kind": "entity_type",
+      "name": "事故报告",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "在应急状态下承担值班值守的安排",
+      "family": "F11",
+      "id": "GC-F11-08",
+      "kind": "entity_type",
+      "name": "应急值守",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "用于突发事件救援的装备与物品",
+      "family": "F11",
+      "id": "GC-F11-09",
+      "kind": "entity_type",
+      "name": "救援物资",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "负责应急物资与值守保障的人员",
+      "family": "F11",
+      "id": "GC-F11-10",
+      "kind": "role",
+      "name": "应急保障专员",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对事故原因进行调查的组织",
+      "family": "F11",
+      "id": "GC-F11-11",
+      "kind": "entity_type",
+      "name": "事故调查组",
+      "phenomenon": "new_concept",
+      "split": "test"
+    },
+    {
+      "definition": "用户在信息系统中的操作权限",
+      "family": "F12",
+      "id": "GC-F12-01",
+      "kind": "entity_type",
+      "name": "用户权限",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对权限授予进行审批的行为",
+      "family": "F12",
+      "id": "GC-F12-02",
+      "kind": "entity_type",
+      "name": "权限审批",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "按照履行职责需要授予权限的原则",
+      "family": "F12",
+      "id": "GC-F12-03",
+      "kind": "entity_type",
+      "name": "最小权限原则",
+      "phenomenon": "compound",
+      "split": "test"
+    },
+    {
+      "definition": "对信息系统账号进行设立与注销的活动",
+      "family": "F12",
+      "id": "GC-F12-04",
+      "kind": "entity_type",
+      "name": "账号管理",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对业务数据进行备份保存的操作",
+      "family": "F12",
+      "id": "GC-F12-05",
+      "kind": "entity_type",
+      "name": "数据备份",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对加密密钥进行生成保管的活动",
+      "family": "F12",
+      "id": "GC-F12-06",
+      "kind": "entity_type",
+      "name": "密钥管理",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对加密密钥进行生成保管的活动",
+      "family": "F12",
+      "id": "GC-F12-07",
+      "kind": "entity_type",
+      "name": "密钥保管",
+      "phenomenon": "synonym",
+      "split": "test"
+    },
+    {
+      "definition": "对信息系统行为进行审计的活动",
+      "family": "F12",
+      "id": "GC-F12-08",
+      "kind": "entity_type",
+      "name": "安全审计",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "对系统资源访问实施控制的机制",
+      "family": "F12",
+      "id": "GC-F12-09",
+      "kind": "entity_type",
+      "name": "访问控制",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "负责账号权限与密钥安全的人员",
+      "family": "F12",
+      "id": "GC-F12-10",
+      "kind": "role",
+      "name": "安全管理专员",
+      "phenomenon": "",
+      "split": "test"
+    },
+    {
+      "definition": "将备份数据还原到运行状态的操作",
+      "family": "F12",
+      "id": "GC-F12-11",
+      "kind": "entity_type",
+      "name": "数据恢复",
+      "phenomenon": "",
+      "split": "test"
+    }
+  ],
+  "items": [
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I1",
+      "split": "dev",
+      "text": "本办法所称资金来源已落实，是指建设资金来源已经落实且必须可追溯。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I2",
+      "split": "dev",
+      "text": "本办法所称资金来源落实到位，是指建设资金来源已经落实且必须可追溯。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I3",
+      "split": "dev",
+      "text": "预算已下达，是指预算已经正式下达并必须严格执行。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I4",
+      "split": "dev",
+      "text": "资金来源已到位，是指建设资金来源已经到位且必须可追溯。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I5",
+      "split": "dev",
+      "text": "资金计划，是指企业年度资金计划。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I6",
+      "split": "dev",
+      "text": "资金到位率，是指资金到位金额占预算的比例。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I7",
+      "split": "dev",
+      "text": "外部资金，是指来源与企业内部资金互斥的资金。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I8",
+      "split": "dev",
+      "text": "企业内部资金，是指与外部资金互斥的资金。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I9",
+      "split": "dev",
+      "text": "资金支付，是指建设资金的对外支付事项。"
+    },
+    {
+      "article_path": [
+        "F01"
+      ],
+      "doc_id": "SYN-F01",
+      "family": "F01",
+      "id": "F01-I10",
+      "split": "dev",
+      "text": "由资金归口部门负责年度资金计划编制。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I1",
+      "split": "dev",
+      "text": "预算的审批应当由预算归口部门负责。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I2",
+      "split": "dev",
+      "text": "合同的审批应当由合同管理部门负责。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I3",
+      "split": "dev",
+      "text": "专项审批，是指针对特定事项开展的专项审批行为。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I4",
+      "split": "dev",
+      "text": "审批权限，是指不同层级审批主体的权限范围。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I5",
+      "split": "dev",
+      "text": "合同审核通过，是指合同条款审核已经通过。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I6",
+      "split": "dev",
+      "text": "合同审核合格，是指合同条款审核已经通过。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I7",
+      "split": "dev",
+      "text": "审批授权书，是指授予审批权限的书面文件。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I8",
+      "split": "dev",
+      "text": "会签，是指由多个部门共同参与的审批方式。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I9",
+      "split": "dev",
+      "text": "授权审批，是指在授权范围内开展的审批行为。"
+    },
+    {
+      "article_path": [
+        "F02"
+      ],
+      "doc_id": "SYN-F02",
+      "family": "F02",
+      "id": "F02-I10",
+      "split": "dev",
+      "text": "审批方式，是指审批方式，包括专项审批与会签。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I1",
+      "split": "dev",
+      "text": "作业活动，是指作业活动，包括特种作业与常规作业。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I2",
+      "split": "dev",
+      "text": "特种作业，是指危险程度较高、需要特殊防护的作业活动。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I3",
+      "split": "dev",
+      "text": "动火作业，是指在易燃易爆场所进行明火作业的活动，与受限空间作业互斥。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I4",
+      "split": "dev",
+      "text": "受限空间作业，是指在有限空间内进行的作业活动，与动火作业互斥。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I5",
+      "split": "dev",
+      "text": "动火作业许可，是指准许在易燃易爆场所开展动火作业的书面许可。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I6",
+      "split": "dev",
+      "text": "动火作业许可证，是指准许在易燃易爆场所开展动火作业的书面许可。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I7",
+      "split": "dev",
+      "text": "作业许可，是指准许开展受限空间等特殊作业的书面许可。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I8",
+      "split": "dev",
+      "text": "安全生产责任制，是指安全生产岗位责任体系。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I9",
+      "split": "dev",
+      "text": "重大危险源：可能造成人员伤亡或重大财产损失的危险源。"
+    },
+    {
+      "article_path": [
+        "F03"
+      ],
+      "doc_id": "SYN-F03",
+      "family": "F03",
+      "id": "F03-I10",
+      "split": "dev",
+      "text": "重大危险源应当单独建立台账并定期检测。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I1",
+      "split": "dev",
+      "text": "工程项目，是指企业投资的工程建设项目。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I2",
+      "split": "dev",
+      "text": "工程建设项目，是指企业投资的工程建设项目。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I3",
+      "split": "dev",
+      "text": "工程结算，是指工程竣工后进行的价款结算。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I4",
+      "split": "dev",
+      "text": "项目审批许可，是指对工程项目立项实施审批的许可。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I5",
+      "split": "dev",
+      "text": "项目可行性研究，是指对拟建项目开展可行性研究形成的成果。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I6",
+      "split": "dev",
+      "text": "初步设计，是指对项目开展初步设计形成的文件。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I7",
+      "split": "dev",
+      "text": "竣工验收，是指工程完工后组织的验收活动。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I8",
+      "split": "dev",
+      "text": "建设单位，是指工程项目的建设单位。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I9",
+      "split": "dev",
+      "text": "单项工程金额不得超过 500 万元。"
+    },
+    {
+      "article_path": [
+        "F04"
+      ],
+      "doc_id": "SYN-F04",
+      "family": "F04",
+      "id": "F04-I10",
+      "split": "dev",
+      "text": "由项目主管部门负责工程结算审核。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I1",
+      "split": "dev",
+      "text": "履约保证金，是指承包人提交的保证合同履约的担保物。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I2",
+      "split": "dev",
+      "text": "履约保函，是指承包人提交的保证合同履约的担保物。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I3",
+      "split": "dev",
+      "text": "合同标的，是指合同当事人约定的权利义务对象。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I4",
+      "split": "dev",
+      "text": "供应商，是指向采购人提供货物或者服务的外部主体。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I5",
+      "split": "dev",
+      "text": "供应商库，是指经评审合格后纳入管理的供应商集合。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I6",
+      "split": "dev",
+      "text": "合同变更，是指对合同内容进行修改的行为。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I7",
+      "split": "dev",
+      "text": "质量保证期，是指承包人保证工程质量的期限。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I8",
+      "split": "dev",
+      "text": "合同审查，是指对合同条款是否符合规定进行的审查活动。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I9",
+      "split": "dev",
+      "text": "合同审核，是指对合同条款及履约条件进行的审核活动。"
+    },
+    {
+      "article_path": [
+        "F05"
+      ],
+      "doc_id": "SYN-F05",
+      "family": "F05",
+      "id": "F05-I10",
+      "split": "dev",
+      "text": "由采购管理部门负责供应商入库审核。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I1",
+      "split": "dev",
+      "text": "由归口管理部门负责事项统筹办理。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I2",
+      "split": "dev",
+      "text": "由主办部门负责具体组织实施。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I3",
+      "split": "dev",
+      "text": "由协办部门配合主办部门完成相关工作。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I4",
+      "split": "dev",
+      "text": "由业务归口管理部门负责归口事项具体办理。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I5",
+      "split": "dev",
+      "text": "外部主体，是指与企业内部主体互斥的组织或者个人。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I6",
+      "split": "dev",
+      "text": "内部主体，是指与外部主体互斥的组织或者个人。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I7",
+      "split": "dev",
+      "text": "职责分工，是指各部门在事项办理中的职责划分。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I8",
+      "split": "dev",
+      "text": "授权委托，是指将职权授予他人行使的行为。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I9",
+      "split": "dev",
+      "text": "决策事项，是指需要集体决策的事项。"
+    },
+    {
+      "article_path": [
+        "F06"
+      ],
+      "doc_id": "SYN-F06",
+      "family": "F06",
+      "id": "F06-I10",
+      "split": "dev",
+      "text": "集体决策，是指由决策事项清单规定的会议集体作出决定的活动。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I1",
+      "split": "test",
+      "text": "档案，是指企业在生产经营活动中形成的具有保存价值的文件材料。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I2",
+      "split": "test",
+      "text": "档案归档，是指将档案材料完成整理并移交档案馆的行为。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I3",
+      "split": "test",
+      "text": "电子档案，是指以数字化形式存储并管理的档案。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I4",
+      "split": "test",
+      "text": "档案借阅，是指查阅或者复制档案材料的行为。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I5",
+      "split": "test",
+      "text": "保密期限，是指档案材料可以公开的时间界限。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I6",
+      "split": "test",
+      "text": "涉密档案，是指内容涉及国家秘密与企业商业秘密的档案。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I7",
+      "split": "test",
+      "text": "档案馆，是指集中保管企业档案的专门机构。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I8",
+      "split": "test",
+      "text": "档案中心，是指集中保管企业档案的专门机构。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I9",
+      "split": "test",
+      "text": "档案审查，是指对档案材料是否符合归档要求进行的审查活动。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I10",
+      "split": "test",
+      "text": "档案审核，是指对档案材料归档质量进行的审核活动。"
+    },
+    {
+      "article_path": [
+        "F07"
+      ],
+      "doc_id": "SYN-F07",
+      "family": "F07",
+      "id": "F07-I11",
+      "split": "test",
+      "text": "由档案管理专员负责档案材料整理。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I1",
+      "split": "test",
+      "text": "记账凭证，是指记录经济业务发生内容的会计凭证。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I2",
+      "split": "test",
+      "text": "会计凭证，是指记录经济业务发生内容的会计凭证。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I3",
+      "split": "test",
+      "text": "总账，是指按科目汇总登记全部经济业务的账簿。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I4",
+      "split": "test",
+      "text": "分类账，是指按科目汇总登记全部经济业务的账簿。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I5",
+      "split": "test",
+      "text": "明细账，是指按明细科目分类登记经济业务的账簿。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I6",
+      "split": "test",
+      "text": "付款审批，是指对款项支付实施审批的行为。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I7",
+      "split": "test",
+      "text": "成本中心，是指归集成本费用的责任单元。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I8",
+      "split": "test",
+      "text": "费用报销，是指职工垫付费用后申请报销的事项。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I9",
+      "split": "test",
+      "text": "报销单，是指职工提交的费用报销单据。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I10",
+      "split": "test",
+      "text": "预算科目，是指预算中按照用途划分的科目。"
+    },
+    {
+      "article_path": [
+        "F08"
+      ],
+      "doc_id": "SYN-F08",
+      "family": "F08",
+      "id": "F08-I11",
+      "split": "test",
+      "text": "由会计核算专员负责记账凭证审核。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I1",
+      "split": "test",
+      "text": "招标采购，是指通过公开招标方式实施采购的活动。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I2",
+      "split": "test",
+      "text": "招标公告，是指公开发布招标信息的文件。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I3",
+      "split": "test",
+      "text": "资格预审，是指对投标人资格进行预先审查的活动。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I4",
+      "split": "test",
+      "text": "评标委员会，是指负责评审投标文件的临时组织。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I5",
+      "split": "test",
+      "text": "中标候选人，是指经评标后进入候选名单的投标人。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I6",
+      "split": "test",
+      "text": "投标保证金，是指投标人提交的保证投标真实性的担保物。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I7",
+      "split": "test",
+      "text": "投标保函，是指投标人提交的保证投标真实性的担保物。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I8",
+      "split": "test",
+      "text": "评标办法，是指对投标人进行评审打分的规则。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I9",
+      "split": "test",
+      "text": "采购需求，是指采购人提出的拟采购标的与要求。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I10",
+      "split": "test",
+      "text": "由采购评审专员负责评标办法执行。"
+    },
+    {
+      "article_path": [
+        "F09"
+      ],
+      "doc_id": "SYN-F09",
+      "family": "F09",
+      "id": "F09-I11",
+      "split": "test",
+      "text": "非招标采购，是指不通过公开招标方式实施采购的活动。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I1",
+      "split": "test",
+      "text": "培训计划，是指针对特定对象安排的培训实施方案。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I2",
+      "split": "test",
+      "text": "培训学时，是指培训课程应当安排的学时数量。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I3",
+      "split": "test",
+      "text": "考核结果，是指对人员培训成效进行评价的结论。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I4",
+      "split": "test",
+      "text": "岗位任职资格，是指担任特定岗位应当具备的条件。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I5",
+      "split": "test",
+      "text": "劳动合同，是指企业与劳动者确立劳动关系的书面协议。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I6",
+      "split": "test",
+      "text": "试用期，是指劳动合同中约定的试用期间。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I7",
+      "split": "test",
+      "text": "绩效考核，是指对人员工作业绩进行评价的活动。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I8",
+      "split": "test",
+      "text": "业绩考核，是指对人员工作业绩进行评价的活动。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I9",
+      "split": "test",
+      "text": "培训档案，是指记录人员培训经历的资料。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I10",
+      "split": "test",
+      "text": "职业健康检查，是指对从业人员健康状况进行检查的活动。"
+    },
+    {
+      "article_path": [
+        "F10"
+      ],
+      "doc_id": "SYN-F10",
+      "family": "F10",
+      "id": "F10-I11",
+      "split": "test",
+      "text": "劳动保护用品，是指为从业人员提供的劳动防护物品。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I1",
+      "split": "test",
+      "text": "应急预案，是指针对突发事件编制的处置方案。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I2",
+      "split": "test",
+      "text": "应急演练，是指针对预案开展实战检验的活动。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I3",
+      "split": "test",
+      "text": "事故隐患，是指可能导致事故的不安全状态和行为。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I4",
+      "split": "test",
+      "text": "隐患排查，是指对事故隐患进行查找确认的活动。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I5",
+      "split": "test",
+      "text": "应急救援队伍，是指承担突发事件救援任务的队伍。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I6",
+      "split": "test",
+      "text": "抢险救援队伍，是指承担突发事件救援任务的队伍。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I7",
+      "split": "test",
+      "text": "事故报告，是指对事故情况向上级报告的文件。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I8",
+      "split": "test",
+      "text": "应急值守，是指在应急状态下承担值班值守的安排。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I9",
+      "split": "test",
+      "text": "救援物资，是指用于突发事件救援的装备与物品。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I10",
+      "split": "test",
+      "text": "由应急保障专员负责救援物资储备。"
+    },
+    {
+      "article_path": [
+        "F11"
+      ],
+      "doc_id": "SYN-F11",
+      "family": "F11",
+      "id": "F11-I11",
+      "split": "test",
+      "text": "事故调查组，是指对事故原因进行调查的组织。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I1",
+      "split": "test",
+      "text": "用户权限，是指用户在信息系统中的操作权限。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I2",
+      "split": "test",
+      "text": "权限审批，是指对权限授予进行审批的行为。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I3",
+      "split": "test",
+      "text": "最小权限原则，是指按照履行职责需要授予权限的原则。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I4",
+      "split": "test",
+      "text": "账号管理，是指对信息系统账号进行设立与注销的活动。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I5",
+      "split": "test",
+      "text": "数据备份，是指对业务数据进行备份保存的操作。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I6",
+      "split": "test",
+      "text": "密钥管理，是指对加密密钥进行生成保管的活动。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I7",
+      "split": "test",
+      "text": "密钥保管，是指对加密密钥进行生成保管的活动。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I8",
+      "split": "test",
+      "text": "安全审计，是指对信息系统行为进行审计的活动。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I9",
+      "split": "test",
+      "text": "访问控制，是指对系统资源访问实施控制的机制。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I10",
+      "split": "test",
+      "text": "由安全管理专员负责账号权限核查。"
+    },
+    {
+      "article_path": [
+        "F12"
+      ],
+      "doc_id": "SYN-F12",
+      "family": "F12",
+      "id": "F12-I11",
+      "split": "test",
+      "text": "数据恢复，是指将备份数据还原到运行状态的操作。"
+    }
+  ],
+  "mentions": [
+    {
+      "concept_id": "GC-F01-01",
+      "end": 12,
+      "family": "F01",
+      "id": "GM-F01-01",
+      "item_id": "F01-I1",
+      "split": "dev",
+      "start": 5,
+      "surface": "资金来源已落实"
+    },
+    {
+      "concept_id": "GC-F01-02",
+      "end": 13,
+      "family": "F01",
+      "id": "GM-F01-02",
+      "item_id": "F01-I2",
+      "split": "dev",
+      "start": 5,
+      "surface": "资金来源落实到位"
+    },
+    {
+      "concept_id": "GC-F01-03",
+      "end": 5,
+      "family": "F01",
+      "id": "GM-F01-03",
+      "item_id": "F01-I3",
+      "split": "dev",
+      "start": 0,
+      "surface": "预算已下达"
+    },
+    {
+      "concept_id": "GC-F01-04",
+      "end": 7,
+      "family": "F01",
+      "id": "GM-F01-04",
+      "item_id": "F01-I4",
+      "split": "dev",
+      "start": 0,
+      "surface": "资金来源已到位"
+    },
+    {
+      "concept_id": "GC-F01-05",
+      "end": 4,
+      "family": "F01",
+      "id": "GM-F01-05",
+      "item_id": "F01-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "资金计划"
+    },
+    {
+      "concept_id": "GC-F01-06",
+      "end": 5,
+      "family": "F01",
+      "id": "GM-F01-06",
+      "item_id": "F01-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "资金到位率"
+    },
+    {
+      "concept_id": "GC-F01-07",
+      "end": 4,
+      "family": "F01",
+      "id": "GM-F01-07",
+      "item_id": "F01-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "外部资金"
+    },
+    {
+      "concept_id": "GC-F01-08",
+      "end": 6,
+      "family": "F01",
+      "id": "GM-F01-08",
+      "item_id": "F01-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "企业内部资金"
+    },
+    {
+      "concept_id": "GC-F01-09",
+      "end": 4,
+      "family": "F01",
+      "id": "GM-F01-09",
+      "item_id": "F01-I9",
+      "split": "dev",
+      "start": 0,
+      "surface": "资金支付"
+    },
+    {
+      "concept_id": "GC-F01-10",
+      "end": 7,
+      "family": "F01",
+      "id": "GM-F01-10",
+      "item_id": "F01-I10",
+      "split": "dev",
+      "start": 1,
+      "surface": "资金归口部门"
+    },
+    {
+      "concept_id": "GC-F02-01",
+      "end": 5,
+      "family": "F02",
+      "id": "GM-F02-01",
+      "item_id": "F02-I1",
+      "split": "dev",
+      "start": 3,
+      "surface": "审批"
+    },
+    {
+      "concept_id": "GC-F02-02",
+      "end": 5,
+      "family": "F02",
+      "id": "GM-F02-02",
+      "item_id": "F02-I2",
+      "split": "dev",
+      "start": 3,
+      "surface": "审批"
+    },
+    {
+      "concept_id": "GC-F02-03",
+      "end": 4,
+      "family": "F02",
+      "id": "GM-F02-03",
+      "item_id": "F02-I3",
+      "split": "dev",
+      "start": 0,
+      "surface": "专项审批"
+    },
+    {
+      "concept_id": "GC-F02-04",
+      "end": 4,
+      "family": "F02",
+      "id": "GM-F02-04",
+      "item_id": "F02-I4",
+      "split": "dev",
+      "start": 0,
+      "surface": "审批权限"
+    },
+    {
+      "concept_id": "GC-F02-05",
+      "end": 6,
+      "family": "F02",
+      "id": "GM-F02-05",
+      "item_id": "F02-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同审核通过"
+    },
+    {
+      "concept_id": "GC-F02-06",
+      "end": 6,
+      "family": "F02",
+      "id": "GM-F02-06",
+      "item_id": "F02-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同审核合格"
+    },
+    {
+      "concept_id": "GC-F02-07",
+      "end": 5,
+      "family": "F02",
+      "id": "GM-F02-07",
+      "item_id": "F02-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "审批授权书"
+    },
+    {
+      "concept_id": "GC-F02-08",
+      "end": 2,
+      "family": "F02",
+      "id": "GM-F02-08",
+      "item_id": "F02-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "会签"
+    },
+    {
+      "concept_id": "GC-F02-09",
+      "end": 4,
+      "family": "F02",
+      "id": "GM-F02-09",
+      "item_id": "F02-I9",
+      "split": "dev",
+      "start": 0,
+      "surface": "授权审批"
+    },
+    {
+      "concept_id": "GC-F02-10",
+      "end": 4,
+      "family": "F02",
+      "id": "GM-F02-10",
+      "item_id": "F02-I10",
+      "split": "dev",
+      "start": 0,
+      "surface": "审批方式"
+    },
+    {
+      "concept_id": "GC-F03-01",
+      "end": 4,
+      "family": "F03",
+      "id": "GM-F03-01",
+      "item_id": "F03-I1",
+      "split": "dev",
+      "start": 0,
+      "surface": "作业活动"
+    },
+    {
+      "concept_id": "GC-F03-02",
+      "end": 4,
+      "family": "F03",
+      "id": "GM-F03-02",
+      "item_id": "F03-I2",
+      "split": "dev",
+      "start": 0,
+      "surface": "特种作业"
+    },
+    {
+      "concept_id": "GC-F03-03",
+      "end": 4,
+      "family": "F03",
+      "id": "GM-F03-03",
+      "item_id": "F03-I3",
+      "split": "dev",
+      "start": 0,
+      "surface": "动火作业"
+    },
+    {
+      "concept_id": "GC-F03-04",
+      "end": 6,
+      "family": "F03",
+      "id": "GM-F03-04",
+      "item_id": "F03-I4",
+      "split": "dev",
+      "start": 0,
+      "surface": "受限空间作业"
+    },
+    {
+      "concept_id": "GC-F03-05",
+      "end": 6,
+      "family": "F03",
+      "id": "GM-F03-05",
+      "item_id": "F03-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "动火作业许可"
+    },
+    {
+      "concept_id": "GC-F03-06",
+      "end": 7,
+      "family": "F03",
+      "id": "GM-F03-06",
+      "item_id": "F03-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "动火作业许可证"
+    },
+    {
+      "concept_id": "GC-F03-07",
+      "end": 4,
+      "family": "F03",
+      "id": "GM-F03-07",
+      "item_id": "F03-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "作业许可"
+    },
+    {
+      "concept_id": "GC-F03-08",
+      "end": 7,
+      "family": "F03",
+      "id": "GM-F03-08",
+      "item_id": "F03-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "安全生产责任制"
+    },
+    {
+      "concept_id": "GC-F03-09",
+      "end": 5,
+      "family": "F03",
+      "id": "GM-F03-09",
+      "item_id": "F03-I9",
+      "split": "dev",
+      "start": 0,
+      "surface": "重大危险源"
+    },
+    {
+      "concept_id": "GC-F03-09",
+      "end": 5,
+      "family": "F03",
+      "id": "GM-F03-10",
+      "item_id": "F03-I10",
+      "split": "dev",
+      "start": 0,
+      "surface": "重大危险源"
+    },
+    {
+      "concept_id": "GC-F04-01",
+      "end": 4,
+      "family": "F04",
+      "id": "GM-F04-01",
+      "item_id": "F04-I1",
+      "split": "dev",
+      "start": 0,
+      "surface": "工程项目"
+    },
+    {
+      "concept_id": "GC-F04-02",
+      "end": 6,
+      "family": "F04",
+      "id": "GM-F04-02",
+      "item_id": "F04-I2",
+      "split": "dev",
+      "start": 0,
+      "surface": "工程建设项目"
+    },
+    {
+      "concept_id": "GC-F04-03",
+      "end": 4,
+      "family": "F04",
+      "id": "GM-F04-03",
+      "item_id": "F04-I3",
+      "split": "dev",
+      "start": 0,
+      "surface": "工程结算"
+    },
+    {
+      "concept_id": "GC-F04-04",
+      "end": 6,
+      "family": "F04",
+      "id": "GM-F04-04",
+      "item_id": "F04-I4",
+      "split": "dev",
+      "start": 0,
+      "surface": "项目审批许可"
+    },
+    {
+      "concept_id": "GC-F04-05",
+      "end": 7,
+      "family": "F04",
+      "id": "GM-F04-05",
+      "item_id": "F04-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "项目可行性研究"
+    },
+    {
+      "concept_id": "GC-F04-06",
+      "end": 4,
+      "family": "F04",
+      "id": "GM-F04-06",
+      "item_id": "F04-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "初步设计"
+    },
+    {
+      "concept_id": "GC-F04-07",
+      "end": 4,
+      "family": "F04",
+      "id": "GM-F04-07",
+      "item_id": "F04-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "竣工验收"
+    },
+    {
+      "concept_id": "GC-F04-08",
+      "end": 4,
+      "family": "F04",
+      "id": "GM-F04-08",
+      "item_id": "F04-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "建设单位"
+    },
+    {
+      "concept_id": "GC-F04-09",
+      "end": 6,
+      "family": "F04",
+      "id": "GM-F04-09",
+      "item_id": "F04-I9",
+      "split": "dev",
+      "start": 4,
+      "surface": "金额"
+    },
+    {
+      "concept_id": "GC-F04-10",
+      "end": 7,
+      "family": "F04",
+      "id": "GM-F04-10",
+      "item_id": "F04-I10",
+      "split": "dev",
+      "start": 1,
+      "surface": "项目主管部门"
+    },
+    {
+      "concept_id": "GC-F05-01",
+      "end": 5,
+      "family": "F05",
+      "id": "GM-F05-01",
+      "item_id": "F05-I1",
+      "split": "dev",
+      "start": 0,
+      "surface": "履约保证金"
+    },
+    {
+      "concept_id": "GC-F05-02",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-02",
+      "item_id": "F05-I2",
+      "split": "dev",
+      "start": 0,
+      "surface": "履约保函"
+    },
+    {
+      "concept_id": "GC-F05-03",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-03",
+      "item_id": "F05-I3",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同标的"
+    },
+    {
+      "concept_id": "GC-F05-04",
+      "end": 3,
+      "family": "F05",
+      "id": "GM-F05-04",
+      "item_id": "F05-I4",
+      "split": "dev",
+      "start": 0,
+      "surface": "供应商"
+    },
+    {
+      "concept_id": "GC-F05-05",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-05",
+      "item_id": "F05-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "供应商库"
+    },
+    {
+      "concept_id": "GC-F05-06",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-06",
+      "item_id": "F05-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同变更"
+    },
+    {
+      "concept_id": "GC-F05-07",
+      "end": 5,
+      "family": "F05",
+      "id": "GM-F05-07",
+      "item_id": "F05-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "质量保证期"
+    },
+    {
+      "concept_id": "GC-F05-08",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-08",
+      "item_id": "F05-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同审查"
+    },
+    {
+      "concept_id": "GC-F05-09",
+      "end": 4,
+      "family": "F05",
+      "id": "GM-F05-09",
+      "item_id": "F05-I9",
+      "split": "dev",
+      "start": 0,
+      "surface": "合同审核"
+    },
+    {
+      "concept_id": "GC-F05-10",
+      "end": 7,
+      "family": "F05",
+      "id": "GM-F05-10",
+      "item_id": "F05-I10",
+      "split": "dev",
+      "start": 1,
+      "surface": "采购管理部门"
+    },
+    {
+      "concept_id": "GC-F06-01",
+      "end": 7,
+      "family": "F06",
+      "id": "GM-F06-01",
+      "item_id": "F06-I1",
+      "split": "dev",
+      "start": 1,
+      "surface": "归口管理部门"
+    },
+    {
+      "concept_id": "GC-F06-02",
+      "end": 5,
+      "family": "F06",
+      "id": "GM-F06-02",
+      "item_id": "F06-I2",
+      "split": "dev",
+      "start": 1,
+      "surface": "主办部门"
+    },
+    {
+      "concept_id": "GC-F06-03",
+      "end": 5,
+      "family": "F06",
+      "id": "GM-F06-03",
+      "item_id": "F06-I3",
+      "split": "dev",
+      "start": 1,
+      "surface": "协办部门"
+    },
+    {
+      "concept_id": "GC-F06-04",
+      "end": 9,
+      "family": "F06",
+      "id": "GM-F06-04",
+      "item_id": "F06-I4",
+      "split": "dev",
+      "start": 1,
+      "surface": "业务归口管理部门"
+    },
+    {
+      "concept_id": "GC-F06-05",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-05",
+      "item_id": "F06-I5",
+      "split": "dev",
+      "start": 0,
+      "surface": "外部主体"
+    },
+    {
+      "concept_id": "GC-F06-06",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-06",
+      "item_id": "F06-I6",
+      "split": "dev",
+      "start": 0,
+      "surface": "内部主体"
+    },
+    {
+      "concept_id": "GC-F06-07",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-07",
+      "item_id": "F06-I7",
+      "split": "dev",
+      "start": 0,
+      "surface": "职责分工"
+    },
+    {
+      "concept_id": "GC-F06-08",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-08",
+      "item_id": "F06-I8",
+      "split": "dev",
+      "start": 0,
+      "surface": "授权委托"
+    },
+    {
+      "concept_id": "GC-F06-09",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-09",
+      "item_id": "F06-I9",
+      "split": "dev",
+      "start": 0,
+      "surface": "决策事项"
+    },
+    {
+      "concept_id": "GC-F06-10",
+      "end": 4,
+      "family": "F06",
+      "id": "GM-F06-10",
+      "item_id": "F06-I10",
+      "split": "dev",
+      "start": 0,
+      "surface": "集体决策"
+    },
+    {
+      "concept_id": "GC-F07-01",
+      "end": 2,
+      "family": "F07",
+      "id": "GM-F07-01",
+      "item_id": "F07-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "档案"
+    },
+    {
+      "concept_id": "GC-F07-02",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-02",
+      "item_id": "F07-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "档案归档"
+    },
+    {
+      "concept_id": "GC-F07-03",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-03",
+      "item_id": "F07-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "电子档案"
+    },
+    {
+      "concept_id": "GC-F07-04",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-04",
+      "item_id": "F07-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "档案借阅"
+    },
+    {
+      "concept_id": "GC-F07-05",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-05",
+      "item_id": "F07-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "保密期限"
+    },
+    {
+      "concept_id": "GC-F07-06",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-06",
+      "item_id": "F07-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "涉密档案"
+    },
+    {
+      "concept_id": "GC-F07-07",
+      "end": 3,
+      "family": "F07",
+      "id": "GM-F07-07",
+      "item_id": "F07-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "档案馆"
+    },
+    {
+      "concept_id": "GC-F07-08",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-08",
+      "item_id": "F07-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "档案中心"
+    },
+    {
+      "concept_id": "GC-F07-09",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-09",
+      "item_id": "F07-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "档案审查"
+    },
+    {
+      "concept_id": "GC-F07-10",
+      "end": 4,
+      "family": "F07",
+      "id": "GM-F07-10",
+      "item_id": "F07-I10",
+      "split": "test",
+      "start": 0,
+      "surface": "档案审核"
+    },
+    {
+      "concept_id": "GC-F07-11",
+      "end": 7,
+      "family": "F07",
+      "id": "GM-F07-11",
+      "item_id": "F07-I11",
+      "split": "test",
+      "start": 1,
+      "surface": "档案管理专员"
+    },
+    {
+      "concept_id": "GC-F08-01",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-01",
+      "item_id": "F08-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "记账凭证"
+    },
+    {
+      "concept_id": "GC-F08-02",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-02",
+      "item_id": "F08-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "会计凭证"
+    },
+    {
+      "concept_id": "GC-F08-03",
+      "end": 2,
+      "family": "F08",
+      "id": "GM-F08-03",
+      "item_id": "F08-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "总账"
+    },
+    {
+      "concept_id": "GC-F08-04",
+      "end": 3,
+      "family": "F08",
+      "id": "GM-F08-04",
+      "item_id": "F08-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "分类账"
+    },
+    {
+      "concept_id": "GC-F08-05",
+      "end": 3,
+      "family": "F08",
+      "id": "GM-F08-05",
+      "item_id": "F08-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "明细账"
+    },
+    {
+      "concept_id": "GC-F08-06",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-06",
+      "item_id": "F08-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "付款审批"
+    },
+    {
+      "concept_id": "GC-F08-07",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-07",
+      "item_id": "F08-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "成本中心"
+    },
+    {
+      "concept_id": "GC-F08-08",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-08",
+      "item_id": "F08-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "费用报销"
+    },
+    {
+      "concept_id": "GC-F08-09",
+      "end": 3,
+      "family": "F08",
+      "id": "GM-F08-09",
+      "item_id": "F08-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "报销单"
+    },
+    {
+      "concept_id": "GC-F08-10",
+      "end": 4,
+      "family": "F08",
+      "id": "GM-F08-10",
+      "item_id": "F08-I10",
+      "split": "test",
+      "start": 0,
+      "surface": "预算科目"
+    },
+    {
+      "concept_id": "GC-F08-11",
+      "end": 7,
+      "family": "F08",
+      "id": "GM-F08-11",
+      "item_id": "F08-I11",
+      "split": "test",
+      "start": 1,
+      "surface": "会计核算专员"
+    },
+    {
+      "concept_id": "GC-F09-01",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-01",
+      "item_id": "F09-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "招标采购"
+    },
+    {
+      "concept_id": "GC-F09-02",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-02",
+      "item_id": "F09-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "招标公告"
+    },
+    {
+      "concept_id": "GC-F09-03",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-03",
+      "item_id": "F09-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "资格预审"
+    },
+    {
+      "concept_id": "GC-F09-04",
+      "end": 5,
+      "family": "F09",
+      "id": "GM-F09-04",
+      "item_id": "F09-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "评标委员会"
+    },
+    {
+      "concept_id": "GC-F09-05",
+      "end": 5,
+      "family": "F09",
+      "id": "GM-F09-05",
+      "item_id": "F09-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "中标候选人"
+    },
+    {
+      "concept_id": "GC-F09-06",
+      "end": 5,
+      "family": "F09",
+      "id": "GM-F09-06",
+      "item_id": "F09-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "投标保证金"
+    },
+    {
+      "concept_id": "GC-F09-07",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-07",
+      "item_id": "F09-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "投标保函"
+    },
+    {
+      "concept_id": "GC-F09-08",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-08",
+      "item_id": "F09-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "评标办法"
+    },
+    {
+      "concept_id": "GC-F09-09",
+      "end": 4,
+      "family": "F09",
+      "id": "GM-F09-09",
+      "item_id": "F09-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "采购需求"
+    },
+    {
+      "concept_id": "GC-F09-10",
+      "end": 7,
+      "family": "F09",
+      "id": "GM-F09-10",
+      "item_id": "F09-I10",
+      "split": "test",
+      "start": 1,
+      "surface": "采购评审专员"
+    },
+    {
+      "concept_id": "GC-F09-11",
+      "end": 5,
+      "family": "F09",
+      "id": "GM-F09-11",
+      "item_id": "F09-I11",
+      "split": "test",
+      "start": 0,
+      "surface": "非招标采购"
+    },
+    {
+      "concept_id": "GC-F10-01",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-01",
+      "item_id": "F10-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "培训计划"
+    },
+    {
+      "concept_id": "GC-F10-02",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-02",
+      "item_id": "F10-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "培训学时"
+    },
+    {
+      "concept_id": "GC-F10-03",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-03",
+      "item_id": "F10-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "考核结果"
+    },
+    {
+      "concept_id": "GC-F10-04",
+      "end": 6,
+      "family": "F10",
+      "id": "GM-F10-04",
+      "item_id": "F10-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "岗位任职资格"
+    },
+    {
+      "concept_id": "GC-F10-05",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-05",
+      "item_id": "F10-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "劳动合同"
+    },
+    {
+      "concept_id": "GC-F10-06",
+      "end": 3,
+      "family": "F10",
+      "id": "GM-F10-06",
+      "item_id": "F10-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "试用期"
+    },
+    {
+      "concept_id": "GC-F10-07",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-07",
+      "item_id": "F10-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "绩效考核"
+    },
+    {
+      "concept_id": "GC-F10-08",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-08",
+      "item_id": "F10-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "业绩考核"
+    },
+    {
+      "concept_id": "GC-F10-09",
+      "end": 4,
+      "family": "F10",
+      "id": "GM-F10-09",
+      "item_id": "F10-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "培训档案"
+    },
+    {
+      "concept_id": "GC-F10-10",
+      "end": 6,
+      "family": "F10",
+      "id": "GM-F10-10",
+      "item_id": "F10-I10",
+      "split": "test",
+      "start": 0,
+      "surface": "职业健康检查"
+    },
+    {
+      "concept_id": "GC-F10-11",
+      "end": 6,
+      "family": "F10",
+      "id": "GM-F10-11",
+      "item_id": "F10-I11",
+      "split": "test",
+      "start": 0,
+      "surface": "劳动保护用品"
+    },
+    {
+      "concept_id": "GC-F11-01",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-01",
+      "item_id": "F11-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "应急预案"
+    },
+    {
+      "concept_id": "GC-F11-02",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-02",
+      "item_id": "F11-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "应急演练"
+    },
+    {
+      "concept_id": "GC-F11-03",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-03",
+      "item_id": "F11-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "事故隐患"
+    },
+    {
+      "concept_id": "GC-F11-04",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-04",
+      "item_id": "F11-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "隐患排查"
+    },
+    {
+      "concept_id": "GC-F11-05",
+      "end": 6,
+      "family": "F11",
+      "id": "GM-F11-05",
+      "item_id": "F11-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "应急救援队伍"
+    },
+    {
+      "concept_id": "GC-F11-06",
+      "end": 6,
+      "family": "F11",
+      "id": "GM-F11-06",
+      "item_id": "F11-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "抢险救援队伍"
+    },
+    {
+      "concept_id": "GC-F11-07",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-07",
+      "item_id": "F11-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "事故报告"
+    },
+    {
+      "concept_id": "GC-F11-08",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-08",
+      "item_id": "F11-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "应急值守"
+    },
+    {
+      "concept_id": "GC-F11-09",
+      "end": 4,
+      "family": "F11",
+      "id": "GM-F11-09",
+      "item_id": "F11-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "救援物资"
+    },
+    {
+      "concept_id": "GC-F11-10",
+      "end": 7,
+      "family": "F11",
+      "id": "GM-F11-10",
+      "item_id": "F11-I10",
+      "split": "test",
+      "start": 1,
+      "surface": "应急保障专员"
+    },
+    {
+      "concept_id": "GC-F11-11",
+      "end": 5,
+      "family": "F11",
+      "id": "GM-F11-11",
+      "item_id": "F11-I11",
+      "split": "test",
+      "start": 0,
+      "surface": "事故调查组"
+    },
+    {
+      "concept_id": "GC-F12-01",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-01",
+      "item_id": "F12-I1",
+      "split": "test",
+      "start": 0,
+      "surface": "用户权限"
+    },
+    {
+      "concept_id": "GC-F12-02",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-02",
+      "item_id": "F12-I2",
+      "split": "test",
+      "start": 0,
+      "surface": "权限审批"
+    },
+    {
+      "concept_id": "GC-F12-03",
+      "end": 6,
+      "family": "F12",
+      "id": "GM-F12-03",
+      "item_id": "F12-I3",
+      "split": "test",
+      "start": 0,
+      "surface": "最小权限原则"
+    },
+    {
+      "concept_id": "GC-F12-04",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-04",
+      "item_id": "F12-I4",
+      "split": "test",
+      "start": 0,
+      "surface": "账号管理"
+    },
+    {
+      "concept_id": "GC-F12-05",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-05",
+      "item_id": "F12-I5",
+      "split": "test",
+      "start": 0,
+      "surface": "数据备份"
+    },
+    {
+      "concept_id": "GC-F12-06",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-06",
+      "item_id": "F12-I6",
+      "split": "test",
+      "start": 0,
+      "surface": "密钥管理"
+    },
+    {
+      "concept_id": "GC-F12-07",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-07",
+      "item_id": "F12-I7",
+      "split": "test",
+      "start": 0,
+      "surface": "密钥保管"
+    },
+    {
+      "concept_id": "GC-F12-08",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-08",
+      "item_id": "F12-I8",
+      "split": "test",
+      "start": 0,
+      "surface": "安全审计"
+    },
+    {
+      "concept_id": "GC-F12-09",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-09",
+      "item_id": "F12-I9",
+      "split": "test",
+      "start": 0,
+      "surface": "访问控制"
+    },
+    {
+      "concept_id": "GC-F12-10",
+      "end": 7,
+      "family": "F12",
+      "id": "GM-F12-10",
+      "item_id": "F12-I10",
+      "split": "test",
+      "start": 1,
+      "surface": "安全管理专员"
+    },
+    {
+      "concept_id": "GC-F12-11",
+      "end": 4,
+      "family": "F12",
+      "id": "GM-F12-11",
+      "item_id": "F12-I11",
+      "split": "test",
+      "start": 0,
+      "surface": "数据恢复"
+    }
+  ],
+  "relations": [
+    {
+      "family": "F01",
+      "lhs": "GC-F01-01",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为建设资金来源已经落实且必须可追溯",
+      "rhs": "GC-F01-02",
+      "split": "dev",
+      "type": "equivalent"
+    },
+    {
+      "family": "F01",
+      "lhs": "GC-F01-01",
+      "phenomenon": "near_synonym",
+      "reasoning": "资金来源已到位与资金来源已落实高度接近但定义不同，不能合并",
+      "rhs": "GC-F01-04",
+      "split": "dev",
+      "type": "related"
+    },
+    {
+      "family": "F01",
+      "lhs": "GC-F01-07",
+      "phenomenon": "mutual_exclusion",
+      "reasoning": "外部资金与企业内部资金的定义互相声明互斥",
+      "rhs": "GC-F01-08",
+      "split": "dev",
+      "type": "disjoint"
+    },
+    {
+      "family": "F02",
+      "lhs": "GC-F02-05",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为合同条款审核已经通过",
+      "rhs": "GC-F02-06",
+      "split": "dev",
+      "type": "equivalent"
+    },
+    {
+      "family": "F02",
+      "lhs": "GC-F02-03",
+      "phenomenon": "subsumption",
+      "reasoning": "审批方式的定义明确包含专项审批，专项审批是审批方式的一种",
+      "rhs": "GC-F02-10",
+      "split": "dev",
+      "type": "subclass"
+    },
+    {
+      "family": "F02",
+      "lhs": "GC-F02-08",
+      "phenomenon": "subsumption",
+      "reasoning": "审批方式的定义明确包含会签，会签是审批方式的一种",
+      "rhs": "GC-F02-10",
+      "split": "dev",
+      "type": "subclass"
+    },
+    {
+      "family": "F02",
+      "lhs": "GC-F02-01",
+      "phenomenon": "homonym",
+      "reasoning": "同一词审批在预算语境与合同语境下受事不同，不得合并",
+      "rhs": "GC-F02-02",
+      "split": "dev",
+      "type": "unknown"
+    },
+    {
+      "family": "F03",
+      "lhs": "GC-F03-05",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为准许在易燃易爆场所开展动火作业的书面许可",
+      "rhs": "GC-F03-06",
+      "split": "dev",
+      "type": "equivalent"
+    },
+    {
+      "family": "F03",
+      "lhs": "GC-F03-02",
+      "phenomenon": "subsumption",
+      "reasoning": "作业活动的定义明确包含特种作业，特种作业是作业活动的一种",
+      "rhs": "GC-F03-01",
+      "split": "dev",
+      "type": "subclass"
+    },
+    {
+      "family": "F03",
+      "lhs": "GC-F03-03",
+      "phenomenon": "mutual_exclusion",
+      "reasoning": "动火作业与受限空间作业的定义互相声明互斥",
+      "rhs": "GC-F03-04",
+      "split": "dev",
+      "type": "disjoint"
+    },
+    {
+      "family": "F04",
+      "lhs": "GC-F04-01",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为企业投资的工程建设项目",
+      "rhs": "GC-F04-02",
+      "split": "dev",
+      "type": "equivalent"
+    },
+    {
+      "family": "F05",
+      "lhs": "GC-F05-01",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为承包人提交的保证合同履约的担保物",
+      "rhs": "GC-F05-02",
+      "split": "dev",
+      "type": "equivalent"
+    },
+    {
+      "family": "F05",
+      "lhs": "GC-F05-08",
+      "phenomenon": "near_synonym",
+      "reasoning": "合同审查与合同审核名称相近但定义不同，不能合并",
+      "rhs": "GC-F05-09",
+      "split": "dev",
+      "type": "related"
+    },
+    {
+      "family": "F06",
+      "lhs": "GC-F06-01",
+      "phenomenon": "near_synonym",
+      "reasoning": "归口管理部门与业务归口管理部门名称相近，但职责表述不同，不能合并",
+      "rhs": "GC-F06-04",
+      "split": "dev",
+      "type": "related"
+    },
+    {
+      "family": "F06",
+      "lhs": "GC-F06-05",
+      "phenomenon": "mutual_exclusion",
+      "reasoning": "外部主体与内部主体的定义互相声明互斥",
+      "rhs": "GC-F06-06",
+      "split": "dev",
+      "type": "disjoint"
+    },
+    {
+      "family": "F07",
+      "lhs": "GC-F07-07",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为集中保管企业档案的专门机构",
+      "rhs": "GC-F07-08",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F07",
+      "lhs": "GC-F07-09",
+      "phenomenon": "near_synonym",
+      "reasoning": "档案审查与档案审核名称相近但定义不同，不能合并",
+      "rhs": "GC-F07-10",
+      "split": "test",
+      "type": "related"
+    },
+    {
+      "family": "F08",
+      "lhs": "GC-F08-01",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为记录经济业务发生内容的会计凭证",
+      "rhs": "GC-F08-02",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F08",
+      "lhs": "GC-F08-03",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为按科目汇总登记全部经济业务的账簿",
+      "rhs": "GC-F08-04",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F09",
+      "lhs": "GC-F09-06",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为投标人提交的保证投标真实性的担保物",
+      "rhs": "GC-F09-07",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F10",
+      "lhs": "GC-F10-07",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为对人员工作业绩进行评价的活动",
+      "rhs": "GC-F10-08",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F11",
+      "lhs": "GC-F11-05",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为承担突发事件救援任务的队伍",
+      "rhs": "GC-F11-06",
+      "split": "test",
+      "type": "equivalent"
+    },
+    {
+      "family": "F12",
+      "lhs": "GC-F12-06",
+      "phenomenon": "synonym",
+      "reasoning": "两条定义逐字相同，均为对加密密钥进行生成保管的活动",
+      "rhs": "GC-F12-07",
+      "split": "test",
+      "type": "equivalent"
+    }
+  ]
+}

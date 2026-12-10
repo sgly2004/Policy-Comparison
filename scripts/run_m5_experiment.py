@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy_comparison.compiler.backends import build_pipechina_backends  # noqa: E402
 from policy_comparison.evaluation.ablation import (  # noqa: E402
+    ARMS,
     ArmResult,
     ArmTask,
     Corpus,
@@ -64,7 +65,7 @@ def matrix_corpus() -> Corpus:
     return Corpus(rules=tuple(rules), snapshot=REGISTRY)
 
 
-def matrix_tasks(corpus: Corpus, protocol: CompareProtocol) -> tuple[list[ArmTask], dict]:
+def matrix_tasks(corpus: Corpus, protocol: CompareProtocol, max_distractors: int = 8) -> tuple[list[ArmTask], dict]:
     """把冻结矩阵转成消融任务, 并为每条任务构造干扰规则池。
 
     参考结论 = 只用该场景自身内规算出的结论。干扰规则不得改变它。
@@ -98,7 +99,9 @@ def matrix_tasks(corpus: Corpus, protocol: CompareProtocol) -> tuple[list[ArmTas
             reference_disposition=reference,
         )
         if scenario_rules:
-            accepted, dropped = build_distractor_pool(task, corpus, protocol=protocol)
+            accepted, dropped = build_distractor_pool(
+                task, corpus, protocol=protocol, max_distractors=max_distractors
+            )
             task.distractors = accepted
             task.pool_rule_ids = scenario_ids + accepted
             pool_stats["accepted"] += len(accepted)
@@ -123,10 +126,15 @@ def main() -> int:
         help="只跑 D 组 (不需要模型)",
     )
     args = parser.parse_args()
+    groups = [group.strip() for group in args.groups.split(",") if group.strip()]
+    if not groups or any(group not in ARMS for group in groups) or len(set(groups)) != len(groups):
+        parser.error("--groups must be a comma-separated list of distinct A, B, C, D arms")
+    if args.solver_only and groups != ["D"]:
+        parser.error("--solver-only requires --groups D")
 
     corpus = matrix_corpus()
     protocol = CompareProtocol(timeout_ms=args.timeout_ms)
-    tasks, pool_stats = matrix_tasks(corpus, protocol)
+    tasks, pool_stats = matrix_tasks(corpus, protocol, args.max_distractors)
     expected = {t.id: t.expected for t in tasks if t.expected is not None}
 
     payload = {
@@ -142,7 +150,6 @@ def main() -> int:
         "groups": {},
     }
 
-    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
     results: list[ArmResult] = []
 
     need_llm = any(g in ("A", "B", "C") for g in groups)
@@ -227,6 +234,27 @@ def main() -> int:
     payload["upstream_error_localization"] = upstream_error_localization(
         results, expected
     )
+    slice_arm = next((arm for arm in results if arm.arm == "D"), None)
+    if slice_arm is not None:
+        full_arm = run_solver_arm(tasks, corpus, timeout_ms=args.timeout_ms, use_dependency_closure=False)
+        differences = [
+            {
+                "id": task.id,
+                "slice": slice_arm.dispositions[task.id],
+                "full": full_arm.dispositions[task.id],
+            }
+            for task in tasks
+            if (slice_arm.dispositions[task.id], slice_arm.solver_statuses.get(task.id))
+            != (full_arm.dispositions[task.id], full_arm.solver_statuses.get(task.id))
+        ]
+        payload["full_vs_slice"] = {
+            "matched": len(tasks) - len(differences),
+            "total": len(tasks),
+            "differences": differences,
+            "full_ms": full_arm.elapsed_ms,
+            "slice_ms": slice_arm.elapsed_ms,
+            "full_raw": full_arm.to_dict(),
+        }
 
     # 冻结矩阵自身的协议判定 (不经过消融 arm), 作为 solver 路径的独立基准
     base_results = evaluate_queries(MATRIX, protocol)
@@ -262,7 +290,7 @@ def main() -> int:
     print("frozen matrix protocol:", payload["frozen_matrix_protocol"])
     print("distractor pool:", payload["corpus"]["distractor_pool"])
     print("written:", str(out))
-    return 0
+    return 3 if any(arm.arm in {"A", "B", "C"} and arm.rejected_ids for arm in results) else 0
 
 
 if __name__ == "__main__":

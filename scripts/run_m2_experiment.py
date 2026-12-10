@@ -31,6 +31,7 @@ from policy_comparison.compiler.compile import compile_draft  # noqa: E402
 from policy_comparison.compiler.evaluate import FactBase, norm_status  # noqa: E402
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of  # noqa: E402
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item  # noqa: E402
+from policy_comparison.compiler.prompts import COMPILER_PROMPT_VERSION, REVIEWER_PROMPT_VERSION  # noqa: E402
 from policy_comparison.compiler.review import run_review  # noqa: E402
 from policy_comparison.schemas import Item, Side, SourceSpan  # noqa: E402
 from tests.fixtures.m2_gold import GOLD_REGISTRY  # noqa: E402
@@ -93,32 +94,21 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
     mode = MODE_FREE if group == "free" else MODE_REGISTRY
     started = time.perf_counter()
     pipeline = compile_item(item, GOLD_REGISTRY, backend=backend, mode=mode)
-    elapsed_ms = (time.perf_counter() - started) * 1000.0
     result = pipeline.compile_result
-    if result is None:
-        return {
-            "item_id": gold_item.id,
-            "error": list(pipeline.errors),
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "elapsed_ms": elapsed_ms,
-        }
 
     usage = pipeline.usage
     prompt_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
     completion_tokens = getattr(usage, "completion_tokens", 0) if usage else 0
 
-    rules = list(result.rules)
+    rules = list(result.rules) if result else []
     review_payload = None
-    review_tokens = 0
-    if group == "registry+review" and review_backend is not None:
+    if group == "registry+review" and result is not None:
         outcome = run_review(item, result, review_backend)
         review_payload = outcome.to_dict()
         if outcome.usage is not None:
             prompt_tokens += getattr(outcome.usage, "prompt_tokens", 0)
             completion_tokens += getattr(outcome.usage, "completion_tokens", 0)
-        if outcome.revised_rules:
-            rules = list(outcome.revised_rules)
+        rules = list(outcome.revised_rules)
 
     matched = predicted = gold = 0
     omitted: list[str] = []
@@ -133,44 +123,55 @@ def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, regis
         matched += len(want & got)
         omitted.extend(f"{name}:{v}" for v in sorted(want - got))
 
-    invented = {s for s in draft_symbols(result.draft) if s and s not in registry_ids}
+    invented = {
+        s for s in draft_symbols(result.draft if result else None) if s and s not in registry_ids
+    }
 
-    behavior_total = behavior_matched = 0
-    for case in cases_by_item.get(gold_item.id, []):
-        if not gold_item.expect_compilable:
-            continue
-        behavior_total += 1
-        facts = FactBase.build(case.facts, case.binders)
-        for rule in rules:
-            status = norm_status(rule, facts)
-            if case.expected == "violation" and status.violated is True:
-                behavior_matched += 1
-                break
-            if case.expected == "satisfaction" and status.satisfied is True:
-                behavior_matched += 1
-                break
-            if case.expected == "inactive" and status.active is False:
-                behavior_matched += 1
-                break
+    behavior = score_cases(cases_by_item.get(gold_item.id, ()), rules, gold_item.expect_compilable)
+    draft_count = len(result.draft.norms) if result and result.draft else 0
 
     return {
         "item_id": gold_item.id,
         "accepted_rules": len(rules),
-        "rejected_rules": len(result.rejected),
+        "rejected_rules": draft_count - len(rules),
         "slot_matched": matched,
         "slot_predicted": predicted,
         "slot_gold": gold,
         "omitted_slots": omitted,
         "invented_symbols": sorted(invented),
-        "unresolved": len(result.unresolved),
-        "behavior_matched": behavior_matched,
-        "behavior_total": behavior_total,
-        "draft_rules": len(result.draft.norms) if result.draft else 0,
+        "unresolved": len(result.unresolved) if result else 0,
+        "unknown_item": not rules or bool(result and result.unresolved),
+        **behavior,
+        "draft_rules": draft_count,
+        "compile": {**pipeline.to_dict(), "raw_output": pipeline.raw_output},
+        "final_rules": [rule.model_dump(mode="json") for rule in rules],
         "review": review_payload,
         "errors": list(pipeline.errors),
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
-        "elapsed_ms": elapsed_ms,
+        "elapsed_ms": (time.perf_counter() - started) * 1000.0,
+    }
+
+
+def score_cases(cases, rules, expect_compilable) -> dict:
+    matched = unknown = 0
+    outcomes = []
+    expectations = {"violation": ("violated", True), "satisfaction": ("satisfied", True), "inactive": ("active", False)}
+    for case in cases:
+        attribute, expected = expectations[case.expected]
+        facts = FactBase.build(case.facts, case.binders)
+        values = [getattr(norm_status(rule, facts), attribute) for rule in rules] if expect_compilable else []
+        outcome = "match" if expected in values else (
+            "mismatch" if values and all(value is not None for value in values) else "unknown"
+        )
+        outcomes.append({"case_id": case.id, "outcome": outcome})
+        matched += outcome == "match"
+        unknown += outcome == "unknown"
+    return {
+        "behavior_matched": matched,
+        "behavior_total": len(cases),
+        "behavior_unknown": unknown,
+        "behavior_cases": outcomes,
     }
 
 
@@ -201,8 +202,8 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
     hallucination_total = sum(len(r.get("invented_symbols", [])) for r in per_item)
     items_with_hallucination = sum(1 for r in per_item if r.get("invented_symbols"))
     items_with_omission = sum(1 for r in per_item if r.get("omitted_slots"))
-    unknown_items = sum(1 for r in per_item if r.get("unresolved"))
-    compile_errors = sum(1 for r in per_item if r.get("error"))
+    unknown_items = sum(r["unknown_item"] for r in per_item)
+    compile_errors = sum(bool(r["errors"]) for r in per_item)
     prompt_tokens = sum(r.get("prompt_tokens", 0) for r in per_item)
     completion_tokens = sum(r.get("completion_tokens", 0) for r in per_item)
     elapsed_ms = sum(r.get("elapsed_ms", 0.0) for r in per_item)
@@ -221,10 +222,13 @@ def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
         "slot_f1": round(f1, 4),
         "behavior_matched": behavior_matched,
         "behavior_total": behavior_total,
+        "behavior_unknown": sum(r["behavior_unknown"] for r in per_item),
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
         "rules_total": rules_total,
         "rules_accepted": rules_accepted,
         "rules_rejected": rules_rejected,
+        "compilable_items": sum(r["accepted_rules"] > 0 for r in per_item),
+        "compilable_coverage": sum(r["accepted_rules"] > 0 for r in per_item) / len(items),
         "acceptance_rate": round(rules_accepted / rules_total, 4) if rules_total else 0.0,
         "rules_with_unresolved": sum(
             1 for r in per_item for _ in range(r.get("unresolved", 0))
@@ -246,9 +250,13 @@ def run_baseline(limit) -> dict:
     """人工 gold IR 自检基线: 不用模型, 只验证度量管线与 gold 一致性。"""
     items = GOLD_ITEMS[:limit] if limit else GOLD_ITEMS
     matched = predicted = gold = 0
-    behavior_total = behavior_matched = 0
+    behavior_total = behavior_matched = behavior_unknown = 0
     rules_total = rules_accepted = 0
     rejected = 0
+    cases_by_item: dict[str, list] = {}
+    for case in GOLD_CASES:
+        cases_by_item.setdefault(case.id.split("-c")[0], []).append(case)
+    gaps = []
     for gold_item in items:
         item = gold_item_to_item(gold_item)
         result = compile_draft(item, build_gold_draft(gold_item.id), GOLD_REGISTRY, strict_registry=True)
@@ -256,6 +264,7 @@ def run_baseline(limit) -> dict:
         rules_accepted += len(result.rules)
         rejected += len(result.rejected)
         agg = item_slots(result.rules)
+        omitted = []
         for name in SLOT_NAMES:
             want = set(gold_item.slots.get(name, set()))
             got = agg.get(name, set())
@@ -264,25 +273,19 @@ def run_baseline(limit) -> dict:
             gold += len(want)
             predicted += len(got)
             matched += len(want & got)
-    for case in GOLD_CASES:
-        gold_item = next(i for i in items if i.id == case.id.split("-c")[0])
-        if not gold_item.expect_compilable:
-            continue
-        item = gold_item_to_item(gold_item)
-        result = compile_draft(item, build_gold_draft(gold_item.id), GOLD_REGISTRY, strict_registry=True)
-        facts = FactBase.build(case.facts, case.binders)
-        behavior_total += 1
-        for rule in result.rules:
-            status = norm_status(rule, facts)
-            if case.expected == "violation" and status.violated is True:
-                behavior_matched += 1
-                break
-            if case.expected == "satisfaction" and status.satisfied is True:
-                behavior_matched += 1
-                break
-            if case.expected == "inactive" and status.active is False:
-                behavior_matched += 1
-                break
+            omitted.extend(f"{name}:{value}" for value in sorted(want - got))
+        behavior = score_cases(cases_by_item.get(gold_item.id, ()), result.rules, gold_item.expect_compilable)
+        behavior_total += behavior["behavior_total"]
+        behavior_matched += behavior["behavior_matched"]
+        behavior_unknown += behavior["behavior_unknown"]
+        unmatched = [row for row in behavior["behavior_cases"] if row["outcome"] != "match"]
+        if omitted or unmatched or result.rejected:
+            gaps.append({
+                "item_id": gold_item.id,
+                "omitted_slots": omitted,
+                "behavior_cases": unmatched,
+                "rejected_rules": len(result.rejected),
+            })
     precision = matched / predicted if predicted else 0.0
     recall = matched / gold if gold else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
@@ -298,10 +301,12 @@ def run_baseline(limit) -> dict:
         "slot_f1": round(f1, 4),
         "behavior_matched": behavior_matched,
         "behavior_total": behavior_total,
+        "behavior_unknown": behavior_unknown,
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
         "rules_total": rules_total,
         "rules_accepted": rules_accepted,
         "rules_rejected": rejected,
+        "gaps": gaps,
     }
 
 
@@ -316,7 +321,15 @@ def main() -> int:
     parser.add_argument("--out", default="artifacts/local/m2/experiment.json")
     args = parser.parse_args()
 
-    payload: dict = {"version": "m2-experiment-1.1.0"}
+    groups = [group.strip() for group in args.groups.split(",") if group.strip()]
+    if not groups or any(group not in GROUPS for group in groups):
+        parser.error(f"--groups must contain only {', '.join(GROUPS)}")
+    if args.concurrency < 1 or (args.limit is not None and args.limit < 1):
+        parser.error("--concurrency and --limit must be positive")
+    payload: dict = {
+        "version": "m2-experiment-1.2.0",
+        "prompt_versions": {"compile": COMPILER_PROMPT_VERSION, "review": REVIEWER_PROMPT_VERSION},
+    }
 
     if args.baseline:
         payload["baseline"] = run_baseline(args.limit)
@@ -343,8 +356,13 @@ def main() -> int:
             )
         )
         return 3
-    if not getattr(backend, "real", False):
+    if not backend.real:
         print(json.dumps({"error": "refusing to run a non-real backend"}, ensure_ascii=False))
+        return 3
+    if "registry+review" in groups and (
+        review_backend is None or not review_backend.real or review_backend.model == backend.model
+    ):
+        print(json.dumps({"error": "independent real review backend unavailable", "requested": args.review_backend}))
         return 3
 
     payload["backends"] = {
@@ -357,9 +375,7 @@ def main() -> int:
         "concurrency": args.concurrency,
     }
     results = {}
-    for group in [g.strip() for g in args.groups.split(",") if g.strip()]:
-        if group not in GROUPS:
-            continue
+    for group in groups:
         rb = review_backend if group == "registry+review" else None
         started = time.perf_counter()
         results[group] = evaluate_group(group, backend, rb, args.limit, args.concurrency)
@@ -380,7 +396,11 @@ def main() -> int:
     Path(args.out).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
     )
-    return 0
+    return 3 if any(
+        any(error.startswith("模型调用失败:") for error in row["errors"])
+        or any(error.startswith("审查调用失败:") for error in (row["review"] or {}).get("errors", ()))
+        for group in results.values() for row in group["per_item"]
+    ) else 0
 
 
 if __name__ == "__main__":

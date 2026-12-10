@@ -1,0 +1,25 @@
+name: Synthetic verification
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.lock -e .
+      - run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/install-elan.sh
+          sh /tmp/install-elan.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: lake build
+        working-directory: lean
+      - run: python -m pytest tests/ -o addopts='' -q -ra --junitxml=verification/pytest.xml
+      - run: python scripts/run_m3_verification.py --out verification/m3.json
+      - run: python scripts/run_m5_experiment.py --solver-only --groups D --out verification/m5.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-verification
+          path: verification/

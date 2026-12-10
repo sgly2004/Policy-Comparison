@@ -40,14 +40,22 @@ class QueryResult:
     title: str
     outcome: CompareOutcome
     expected: dict
-    protocol: ProtocolResult
+    protocol: ProtocolResult | None
+    spec: QuerySpec | None = None
+    error: str | None = None
+    details: dict = field(default_factory=dict)
 
     @property
     def matches(self) -> bool:
         want = self.expected.get("disposition")
         if want is None:
             return False
-        return self.outcome.disposition.value == want
+        want_status = self.expected.get("solver_status")
+        return (
+            self.error is None
+            and self.outcome.disposition.value == want
+            and (want_status is None or self.outcome.solver_status.value == want_status)
+        )
 
     def to_dict(self) -> dict:
         d = self.expected.get("disposition")
@@ -67,7 +75,9 @@ class QueryResult:
             "unresolved": list(self.outcome.unresolved),
             "timing_ms": round(self.outcome.timing_ms, 3),
             "matches": self.matches,
-            "notes": self.spec.notes if hasattr(self, "spec") else "",
+            "notes": self.spec.notes if self.spec is not None else "",
+            "error": self.error,
+            **self.details,
         }
 
 
@@ -91,7 +101,7 @@ def evaluate_queries(
             outcome=outcome,
             expected=dict(spec.expected),
             protocol=protocol_result,
+            spec=spec,
         )
-        result.spec = spec  # type: ignore[attr-defined]
         results.append(result)
     return results

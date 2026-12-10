@@ -20,6 +20,34 @@ from typing import Any, Optional
 from .ports import LLMRequest, LLMResponse, LLMUsage
 
 
+def post_gateway_json(
+    url: str, body: dict, headers: dict, timeout: float, *, attempts: int = 1,
+) -> bytes:
+    """Retry narrowly scoped transient errors while keeping TLS verification."""
+    import http.client
+
+    request = urllib.request.Request(
+        url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers=headers, method="POST",
+    )
+    context = ssl_context()
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in {429, 502, 503, 504} or attempt + 1 >= attempts:
+                raise
+            exc.close()
+        except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.RemoteDisconnected) as exc:
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            transient = isinstance(reason, (ConnectionError, TimeoutError, ssl.SSLEOFError))
+            if not transient or attempt + 1 >= attempts:
+                raise
+        time.sleep(2 ** attempt)
+    raise ValueError("attempts must be positive")
+
+
 def ssl_context() -> ssl.SSLContext:
     """显式指定 CA 信任库, 但**不关闭证书校验**。
 
@@ -114,17 +142,17 @@ class HttpChatBackend:
             body["response_format"] = {
                 "type": "json_object",
             }
-        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
         headers.update(self.extra_headers)
-        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=ssl_context()) as resp:
-                raw = resp.read()
+            raw = post_gateway_json(
+                url, body, headers, self.timeout,
+                attempts=3 if request.tag != "gateway-probe" else 1,
+            )
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:400].decode("utf-8", "replace")
             raise RuntimeError(f"{self.name} HTTP {exc.code}: {detail}") from exc

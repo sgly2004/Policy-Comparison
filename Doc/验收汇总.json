@@ -1,0 +1,371 @@
+{
+  "baseline_commit": "06cb21f3f8a9b4a5c60a098b44b3324eb4ba535c",
+  "branch": "main",
+  "verification": "local worktree",
+  "approval": "验收方确认待定",
+  "model_block": {
+    "sandbox_dns_exit": 3,
+    "host_review_timeouts": 2,
+    "model_groups_started": 0,
+    "scope": "Codex 沙箱探测；本机终端的短探测成功，批量运行详见 host_model_attempt"
+  },
+  "model_and_prompt": {
+    "compiler": "pipechina-glm / glm-pro / m2-compile-v1",
+    "reviewer": "pipechina-deepseek / deepseek / m2-review-v1"
+  },
+  "environment": {
+    "python": "3.11.7",
+    "platform": "Darwin",
+    "machine": "arm64",
+    "pydantic": "2.10.4",
+    "pytest": "8.3.4",
+    "z3-solver": "4.13.4.0",
+    "lean": "4.36.0"
+  },
+  "test": {
+    "exit": 0,
+    "passed": 352,
+    "failed": 0,
+    "skipped": 0,
+    "log": "artifacts/local/acceptance/pytest-worktree.log"
+  },
+  "evidence_sha256": {
+    "artifacts/local/acceptance/pytest-worktree.xml": "cffca1c53e61b03c9e0bbe5bfb487e90cb591ec26e39d621c55be1dd486a4ec1",
+    "artifacts/local/acceptance/pipechina-gateway-recheck.log": "410bafb83376a4e3abae6cf9e94e7099cffcef97bd60d6a85cd88887c3c353e1",
+    "artifacts/local/acceptance/m2-gold-baseline.json": "69132d51e3d3e81a6be8bfe3a02314f944ce9b00976de4bc1d01848753d7b89a",
+    "artifacts/local/acceptance/m3-slice-full.json": "f9e90e133f5d5d82f52ffd769424dbebe6f650d87195126e2b5c4517bb1bcf54",
+    "artifacts/local/acceptance/m4/metrics.json": "65680d2048d4c458efd0de6b9b04ec405449abdabcae48828175bf4fb4bfe6d4",
+    "artifacts/local/acceptance/m5-synthetic-d.json": "c5f2d387e2d6074ad54c2e2e7bd8e14af0590eabfa785287d8eb03a3a20b3ac0",
+    "artifacts/m1/gold_m1.json": "0f51c29c51e00301863c946c667c14e2e463806261d2aa8e00c04cccff6eb7e8",
+    "artifacts/local/m5/real-domain/summary.json": "311c808ecf89069aad205a3498db1e42c7b844bd5eb3a741ebf3eb558e7ec2da",
+    "artifacts/local/m2/experiment.json": "239cc7193d7345b376d1b0e3c92b8ded7b14b51d6f895f197880546bd115fd78",
+    "artifacts/local/m5/ablation.json": "2b605f890db11f5207091b0c55b0d064b6b6d81f7b172835f056392573c6b5b3",
+    "artifacts/local/acceptance/m1-real-model.log": "c09d75ab2beb97a095c10e03ffc868c3a12bae76b1f735052d525686b23f4427",
+    "artifacts/local/acceptance/pipechina-run.oHr7Ms/gateway-probe.log": "b26d1b9b4434e79419b9b1d8670b8c46dabbaaadd6e4b24397a506d62e2942f0"
+  },
+  "rows": [
+    {
+      "id": "M0-01",
+      "requirement": "统一 schema 与类型、来源及引用硬门",
+      "result": "合成测试通过，真实 accepted Norm 需另测",
+      "status": "PASS",
+      "source": "schemas.py、validation.py",
+      "command": ".venv/bin/python -m pytest tests/test_m0_schemas.py tests/test_m0_ingestion.py -q",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M0-02",
+      "requirement": "真实条目完整导入及回链",
+      "result": "19,820/19,820，102 文档，0 导入失败",
+      "status": "PASS",
+      "source": "ingestion/",
+      "command": ".venv/bin/python scripts/run_m5_real_experiment.py --out-dir artifacts/local/m5/real-domain",
+      "evidence": "artifacts/local/m5/real-domain/summary.json"
+    },
+    {
+      "id": "M0-03",
+      "requirement": "JSONL/SQLite、哈希、至少 15 条人工 gold",
+      "result": "往返、哈希和四模态 fixture 测试通过",
+      "status": "PASS",
+      "source": "storage.py、tests/fixtures/gold_norms.py",
+      "command": ".venv/bin/python -m pytest tests/test_m0_schemas.py tests/test_m0_ingestion.py -q",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M0-04",
+      "requirement": "可安装、锁定、CLI、全套测试",
+      "result": "本地 352/352，0 失败、0 跳过，退出 0",
+      "status": "PASS",
+      "source": "README.md、requirements.lock、cli.py",
+      "command": ".venv/bin/python -m pytest tests/ -o addopts='' -q -ra --junitxml=artifacts/local/acceptance/pytest-worktree.xml",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M1-01",
+      "requirement": "每个 Item 明确抽取或未决，完整上下文",
+      "result": "19,820/19,820 已有处理记录，55 Item 未决，真实模型完整性待测",
+      "status": "BLOCKED",
+      "source": "ontology/extract.py",
+      "command": ".venv/bin/python -m pytest tests/test_m1_ontology.py -q + bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/m1/real_extract_metrics.json"
+    },
+    {
+      "id": "M1-02",
+      "requirement": "注册表、多通道、六关系、逻辑准入硬门",
+      "result": "确定性测试覆盖签名、互斥、持久化和六类关系；真实 LLM 路径未测",
+      "status": "BLOCKED",
+      "source": "ontology/registry.py、ontology/matcher.py、ontology/reconcile.py",
+      "command": ".venv/bin/python -m pytest tests/test_m1_ontology.py -q + bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M1-03",
+      "requirement": "生命周期与真实三批三序",
+      "result": "合成 3/3 顺序一致，75 个绑定/序；真实三批完整方法待测",
+      "status": "BLOCKED",
+      "source": "ontology/reconcile.py、ontology/pipeline.py",
+      "command": ".venv/bin/python -m pytest tests/test_m1_ontology.py -q",
+      "evidence": "artifacts/m1/deterministic_test.json"
+    },
+    {
+      "id": "M1-04",
+      "requirement": "冻结 ≥100 mention、≥50 概念的独立人工 gold 并运行真实方法",
+      "result": "合成 fixture 已冻结，独立人工标注和全方法真实运行待补",
+      "status": "BLOCKED",
+      "source": "tests/fixtures/m1_gold.py、ontology/experiments.py",
+      "command": "bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/pipechina-gateway-recheck.log"
+    },
+    {
+      "id": "M1-05",
+      "requirement": "四组实际对照、P/R/F1、B-cubed、代价",
+      "result": "本机 GLM 探测成功，正式关系判定因 TLS EOF 中断，退出 1",
+      "status": "BLOCKED",
+      "source": "ontology/experiments.py",
+      "command": "bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/m1-real-model.log"
+    },
+    {
+      "id": "M1-06",
+      "requirement": "CLI、快照、变更日志、上游记录",
+      "result": "build-ontology 与 update 已接入，SQLite 和 CLI 测试通过",
+      "status": "PASS",
+      "source": "ontology/cli.py、Doc/实现说明-M1.md",
+      "command": ".venv/bin/python -m pytest tests/test_m1_ontology.py -q",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M2-01",
+      "requirement": "同一 typed AST、accepted 来源和 M4 编译硬门",
+      "result": "gold 自检接受 64/65，实际模型到 M4 待验证",
+      "status": "BLOCKED",
+      "source": "compiler/compile.py、solver/",
+      "command": ".venv/bin/python scripts/run_m2_experiment.py --baseline --out artifacts/local/acceptance/m2-gold-baseline.json",
+      "evidence": "artifacts/local/acceptance/m2-gold-baseline.json"
+    },
+    {
+      "id": "M2-02",
+      "requirement": "全局注册表、跨条款、上下文、未知和 proposal",
+      "result": "受约束绑定及坏引文回归通过，真实全域联调待验证",
+      "status": "BLOCKED",
+      "source": "compiler/pipeline.py、compiler/candidates.py",
+      "command": ".venv/bin/python -m pytest tests/ -o addopts='' -q -ra --junitxml=artifacts/local/acceptance/pytest-worktree.xml",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M2-03",
+      "requirement": "独立双向审查、行为用例、修订与拒绝",
+      "result": "gold 自检 147/149，2 unknown，真实审查待运行",
+      "status": "BLOCKED",
+      "source": "compiler/review.py、scripts/run_m2_experiment.py",
+      "command": ".venv/bin/python scripts/run_m2_experiment.py --baseline --out artifacts/local/acceptance/m2-gold-baseline.json + bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/pipechina-gateway-recheck.log"
+    },
+    {
+      "id": "M2-04",
+      "requirement": "三组真实消融与全分母",
+      "result": "端侧本机执行，三组 192 次编译尝试中 178 次连接失败；审查 0 次；每组行为分母 149",
+      "status": "BLOCKED",
+      "source": "scripts/run_m2_experiment.py",
+      "command": "bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/m2/experiment.json"
+    },
+    {
+      "id": "M2-05",
+      "requirement": "compile 版本链、失败案例、真实条款对接 M4",
+      "result": "CLI 接入，真实条款联调及 ≥10 边界证据待补",
+      "status": "BLOCKED",
+      "source": "cli.py、compiler/",
+      "command": "bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/pipechina-gateway-recheck.log"
+    },
+    {
+      "id": "M3-01",
+      "requirement": "完整双向索引、闭包、路径、完备性",
+      "result": "合成 44 个路径已记录，生产参数映射完整性未证实",
+      "status": "FAIL",
+      "source": "indexing/index.py、indexing/slice.py",
+      "command": ".venv/bin/python scripts/run_m3_verification.py --out artifacts/local/acceptance/m3-slice-full.json",
+      "evidence": "artifacts/local/acceptance/m3-slice-full.json"
+    },
+    {
+      "id": "M3-02",
+      "requirement": "全域/分区一致性、适用性与独立矛盾",
+      "result": "合成场景、独立矛盾及背景空真回归通过",
+      "status": "PASS",
+      "source": "indexing/consistency.py",
+      "command": ".venv/bin/python -m pytest tests/ -o addopts='' -q -ra --junitxml=artifacts/local/acceptance/pytest-worktree.xml",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M3-03",
+      "requirement": "≥40 查询，full/slice 状态/业务分类、全量反例重放",
+      "result": "Z3 状态 44/44，反例 16/16；综合 M5 业务分类/状态 70/70",
+      "status": "PASS",
+      "source": "indexing/oracle.py、scripts/run_m3_verification.py",
+      "command": ".venv/bin/python scripts/run_m3_verification.py --out artifacts/local/acceptance/m3-slice-full.json + .venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json",
+      "evidence": "artifacts/local/acceptance/m3-slice-full.json"
+    },
+    {
+      "id": "M3-04",
+      "requirement": "全变更类型、失效和重算指标",
+      "result": "已覆盖无变更和关系双向回归，全部类型的增量性能及漏报独立统计缺失",
+      "status": "FAIL",
+      "source": "indexing/invalidation.py、tests/test_m3_index.py",
+      "command": ".venv/bin/python -m pytest tests/ -o addopts='' -q -ra --junitxml=artifacts/local/acceptance/pytest-worktree.xml",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M3-05",
+      "requirement": "索引与更新 CLI、fallback 和真实 Z3",
+      "result": "index/update-index CLI 已接入；回退与 CLI 综合验收尚缺",
+      "status": "FAIL",
+      "source": "cli.py、indexing/",
+      "command": ".venv/bin/python -m pytest tests/ -o addopts='' -q -ra --junitxml=artifacts/local/acceptance/pytest-worktree.xml",
+      "evidence": "artifacts/local/acceptance/pytest-worktree.xml"
+    },
+    {
+      "id": "M4-01",
+      "requirement": "完整共享 IR、B/I/A/R、多维可判定片段",
+      "result": "46/46 Z3 查询，独立 time_point 与时间点减法缺失",
+      "status": "FAIL",
+      "source": "solver/ir.py、solver/protocol.py",
+      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "evidence": "artifacts/local/acceptance/m4/metrics.json"
+    },
+    {
+      "id": "M4-02",
+      "requirement": "≥40 独立合成 gold，预期 unknown/unsupported",
+      "result": "46/46，unknown 8，unsupported 1",
+      "status": "PASS",
+      "source": "tests/fixtures/m4_gold.py",
+      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "evidence": "artifacts/local/acceptance/m4/metrics.json"
+    },
+    {
+      "id": "M4-03",
+      "requirement": "独立 SAT/UNSAT 证据重放",
+      "result": "SAT 203/203、UNSAT core 208/208、SMT-LIB 411/411",
+      "status": "PASS",
+      "source": "solver/z3_backend.py",
+      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "evidence": "artifacts/local/acceptance/m4/metrics.json"
+    },
+    {
+      "id": "M4-04",
+      "requirement": "Lean 共享对拍、lake build 及证明依赖",
+      "result": "45/45 查询，406/406 共享子查询，814/814 零公理依赖，lake 退出 0",
+      "status": "PASS",
+      "source": "lean/、solver/lean_backend.py",
+      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "evidence": "artifacts/local/acceptance/m4/metrics.json"
+    },
+    {
+      "id": "M4-05",
+      "requirement": "真实、独立人工 gold IR、求解回链和 CLI",
+      "result": "真实 gold IR 0/1；check 已实际求解合成 fixture",
+      "status": "BLOCKED",
+      "source": "cli.py、solver/",
+      "command": ".venv/bin/python -m tests.test_m4_solver --out artifacts/local/acceptance/m4",
+      "evidence": "artifacts/local/acceptance/cli-checked.json"
+    },
+    {
+      "id": "M5-01",
+      "requirement": "固定快照完整端到端自动化与回链",
+      "result": "typed evaluate 经 M3/M4 实际执行；真实自动抽取、编译与预期回链未完成",
+      "status": "BLOCKED",
+      "source": "cli.py、evaluation/realdomain.py",
+      "command": ".venv/bin/python scripts/run_m5_real_experiment.py --out-dir artifacts/local/m5/real-domain + bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/cli-predictions.jsonl"
+    },
+    {
+      "id": "M5-02",
+      "requirement": "冻结 ≥40 合成、full/slice、增量与实际 CI",
+      "result": "70/70 矩阵及 full/slice；M5 全增量和远程 CI 待运行",
+      "status": "FAIL",
+      "source": "tests/fixtures/m5_matrix.py、.github/workflows/verification.yml",
+      "command": ".venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json",
+      "evidence": "artifacts/local/acceptance/m5-synthetic-d.json"
+    },
+    {
+      "id": "M5-03",
+      "requirement": "完整采购域、事实、≥30 已复核与 ≥30 独立抽样",
+      "result": "33 历史采购外规对；30/30 独立来源抽样，0/30 独立人工标注；无完整组织事实",
+      "status": "BLOCKED",
+      "source": "evaluation/realdomain.py",
+      "command": ".venv/bin/python scripts/run_m5_real_experiment.py --out-dir artifacts/local/m5/real-domain",
+      "evidence": "artifacts/local/m5/real-domain/summary.json"
+    },
+    {
+      "id": "M5-04",
+      "requirement": "A/B/C/D、两种 gold/自动配置、full/slice",
+      "result": "本机 A/B/C 全部连接失败 210/210；D 确定性 70/70；混合 gold/自动与真实组待跑；本机重跑在 GLM 预检遇 TLS EOF，未发出评估请求",
+      "status": "BLOCKED",
+      "source": "evaluation/ablation.py、scripts/run_m5_experiment.py",
+      "command": ".venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json + bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/m5/ablation.json"
+    },
+    {
+      "id": "M5-05",
+      "requirement": "逐类指标、误报、发现、成本、产物及回链",
+      "result": "D 分类 F1=1.0，unknown 2/70；真实标签及指标待复核",
+      "status": "BLOCKED",
+      "source": "evaluation/metrics.py、evaluation/realdomain.py",
+      "command": ".venv/bin/python scripts/run_m5_real_experiment.py --out-dir artifacts/local/m5/real-domain + .venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json",
+      "evidence": "artifacts/local/acceptance/m5-synthetic-d.json"
+    },
+    {
+      "id": "M5-06",
+      "requirement": "可比较的贡献、失败归因和是否投入的证据",
+      "result": "D 组证据可核查；真实和对照缺失，投资判断缺充分实证",
+      "status": "BLOCKED",
+      "source": "Doc/实现说明-M5.md、evaluation/ablation.py",
+      "command": "bash scripts/run_pipechina_ablations.sh",
+      "evidence": "artifacts/local/acceptance/pipechina-gateway-recheck.log"
+    }
+  ],
+  "host_model_attempt": {
+    "probe": {
+      "glm-pro": 14,
+      "deepseek": 12
+    },
+    "m2": {
+      "exit": 0,
+      "transport_failures_by_arm": {
+        "free": 50,
+        "registry": 64,
+        "registry+review": 64
+      },
+      "model_responses_by_arm": {
+        "free": 14,
+        "registry": 0,
+        "registry+review": 0
+      },
+      "free_tokens": 93081,
+      "review_calls": 0
+    },
+    "m5": {
+      "exit": 0,
+      "transport_failures_by_arm": {
+        "A": 70,
+        "B": 70,
+        "C": 70
+      },
+      "D_matched": 70,
+      "D_total": 70
+    },
+    "m1": {
+      "exit": 1,
+      "error": "TLS EOF",
+      "complete_formal_run": false
+    },
+    "interpretation": "原脚本在写出 JSON 后返回 0，不能从退出码推断真实模型组完成。"
+  },
+  "host_model_recheck": {
+    "module": "m5",
+    "source": "user terminal output",
+    "probe": "TLS EOF at GLM preflight",
+    "evaluation_requests_started": 0,
+    "evidence": "artifacts/local/acceptance/pipechina-run.oHr7Ms/gateway-probe.log"
+  }
+}

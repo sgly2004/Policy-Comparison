@@ -48,7 +48,7 @@ from ..compiler.render import render_expr, render_norm
 from ..indexing.consistency import check_domain_consistency
 from ..indexing.index import DependencyIndex, expr_symbols
 from ..indexing.slice import get_slice
-from ..schemas import Disposition, Fact, Norm, RegistrySnapshot
+from ..schemas import Disposition, Fact, Norm, RegistrySnapshot, SolverStatus
 from .classify import classify
 from .protocol import CompareProtocol
 
@@ -157,6 +157,9 @@ class ArmResult:
     arm: str
     description: str = ""
     dispositions: dict[str, str] = field(default_factory=dict)
+    solver_statuses: dict[str, str] = field(default_factory=dict)
+    witnesses: dict[str, dict[str, object]] = field(default_factory=dict)
+    raw_responses: dict[str, str] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
     support_rule_ids: dict[str, tuple[str, ...]] = field(default_factory=dict)
     evidence: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -177,6 +180,9 @@ class ArmResult:
             "total": len(self.dispositions),
             "rejected": len(self.rejected_ids),
             "dispositions": self.dispositions,
+            "solver_statuses": self.solver_statuses,
+            "witnesses": self.witnesses,
+            "raw_responses": self.raw_responses,
             "reasons": self.reasons,
             "support_rule_ids": {k: list(v) for k, v in self.support_rule_ids.items()},
             "evidence": {k: list(v) for k, v in self.evidence.items()},
@@ -441,6 +447,7 @@ def run_llm_arm(
                 tag="m5-" + arm,
             )
             response = backend.chat(request)
+            result.raw_responses[task.id] = response.text
             if response.usage is not None:
                 result.prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
                 result.completion_tokens += getattr(response.usage, "completion_tokens", 0)
@@ -513,10 +520,15 @@ def run_solver_arm(
             result.consistency[task.id] = consistency.to_dict()
             if not consistency.satisfiable and consistency.status == "unsat":
                 outcome.disposition = Disposition.INCONSISTENT
+                outcome.solver_status = SolverStatus.UNSAT
+                outcome.witness = {}
                 outcome.reason = (
                     "内规集合自身矛盾: " + consistency.reason
                 )
             result.dispositions[task.id] = outcome.disposition.value
+            result.solver_statuses[task.id] = outcome.solver_status.value
+            if outcome.witness:
+                result.witnesses[task.id] = outcome.witness
             result.reasons[task.id] = outcome.reason
             result.support_rule_ids[task.id] = tuple(r.rule_id for r in rules)
             result.evidence[task.id] = tuple(

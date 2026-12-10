@@ -494,6 +494,29 @@ def test_missing_quote_keeps_rule_as_candidate_with_unresolved():
     assert "缺少逐字引文" in reasons
 
 
+def test_gateway_retries_connection_reset_with_the_same_verified_request(monkeypatch):
+    import io
+    import urllib.error
+
+    from policy_comparison.compiler import backends
+
+    attempts = []
+    trust_store = backends.ssl_context()
+
+    def open_request(request, *, timeout, context):
+        attempts.append((request.data, timeout, context))
+        if len(attempts) == 1:
+            raise urllib.error.URLError(ConnectionResetError(54, "peer reset"))
+        return io.BytesIO(b'{"choices":[]}')
+
+    monkeypatch.setattr(backends.urllib.request, "urlopen", open_request)
+    monkeypatch.setattr(backends, "ssl_context", lambda: trust_store)
+    monkeypatch.setattr(backends.time, "sleep", lambda _: None)
+    assert backends.post_gateway_json("https://example.invalid", {"model": "test"}, {}, 20, attempts=3)
+    assert len(attempts) == 2
+    assert attempts[0] == attempts[1]
+
+
 def test_review_rejects_draft_and_keeps_original():
     from policy_comparison.compiler.backends import ScriptedBackend
     from policy_comparison.compiler.review import run_review

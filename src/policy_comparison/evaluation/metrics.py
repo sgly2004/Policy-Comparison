@@ -18,14 +18,7 @@ from policy_comparison.schemas import Disposition
 from .runner import QueryResult
 
 #: 需要单独报告 P/R/F1 的类别
-CLASSES = (
-    Disposition.COVERED_IN_MODEL,
-    Disposition.MODEL_GAP,
-    Disposition.EXPLICIT_CONFLICT_CANDIDATE,
-    Disposition.NOT_APPLICABLE,
-    Disposition.INCONSISTENT,
-    Disposition.UNKNOWN,
-)
+CLASSES = tuple(Disposition)
 
 
 @dataclass
@@ -141,7 +134,7 @@ def score_reports(
             report.unknown_actual += 1
         if expected == Disposition.UNKNOWN.value:
             report.unknown_expected += 1
-        if actual != Disposition.UNKNOWN.value:
+        if actual not in (Disposition.UNKNOWN.value, Disposition.UNSUPPORTED.value):
             report.automatic_coverage += 1
         if result.outcome.witness:
             report.with_witness += 1

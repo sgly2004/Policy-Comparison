@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -17,6 +18,30 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .ports import LLMRequest, LLMResponse, LLMUsage
+
+
+def ssl_context() -> ssl.SSLContext:
+    """显式指定 CA 信任库, 但**不关闭证书校验**。
+
+    本机 Python 发行版自带的 CA bundle 缺少企业网关使用的 DigiCert 根证书,
+    直接调用会得到 CERTIFICATE_VERIFY_FAILED。按 certifi -> macOS 系统 bundle
+    的顺序挑选可信 CA 文件; 都没有时退回默认上下文。
+    """
+    candidates: list[str] = []
+    try:
+        import certifi
+
+        candidates.append(certifi.where())
+    except Exception:  # noqa: BLE001 - certifi 可选
+        pass
+    candidates.append("/etc/ssl/cert.pem")
+    for ca in candidates:
+        if ca and os.path.exists(ca):
+            try:
+                return ssl.create_default_context(cafile=ca)
+            except Exception:  # noqa: BLE001 - 换下一个候选
+                continue
+    return ssl.create_default_context()
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
@@ -98,7 +123,7 @@ class HttpChatBackend:
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=ssl_context()) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:400].decode("utf-8", "replace")

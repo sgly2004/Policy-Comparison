@@ -74,6 +74,15 @@ def _literals(expr):
     return out
 
 
+def _walk_exprs(expr):
+    """递归遍历表达式树 (all_exprs 只给顶层节点)。"""
+    out = [expr]
+    for a in getattr(expr, "args", ()) or ():
+        if hasattr(a, "op"):
+            out.extend(_walk_exprs(a))
+    return out
+
+
 # ------------------------------------------------------------------ 数据完整性
 
 
@@ -360,6 +369,129 @@ def test_apply_patches_modifies_draft_and_reports_failures():
     assert len(failed) == 1
     assert not rejected
     assert new_draft.norms[0].condition.kind == "and"
+
+
+
+# ------------------------------------------------------------------ 来源记账回归
+#
+# 回归背景 (M2-04 真实模型实验暴露): 模型输出的 binder 原子是**变量引用**,
+# 本身没有对应的原文片段, 于是不带 evidence。早期实现把"未提供引文"记成
+# "来源锚定失败", 导致整条规则被拒收, 真实实验指标全 0。
+# 修复后必须区分两种失败:
+#   * 引文非空但原文中找不到 -> 模型编造出处 -> 整条规则拒收 (忠实性硬门)
+#   * 模型根本没给引文       -> 记 unresolved, 规则保留但降级为 candidate
+
+
+def test_binder_atom_inherits_declaration_evidence():
+    """binder 原子不带引文时, 来源锚点取自 binder 声明。"""
+    item = make_item("M2G01")
+    draft = CompileDraft(
+        norms=(
+            {
+                "draft_id": "n1",
+                "modality": "obligation",
+                "evidence": "采购金额超过200万元的采购项目",
+                "binders": [
+                    {"name": "p", "concept": "C_PURCHASE", "evidence": "采购项目"}
+                ],
+                "condition": {
+                    "kind": "compare",
+                    "op": "gt",
+                    "evidence": "超过200万元",
+                    "left": {
+                        "kind": "concept",
+                        "symbol": "AT_AMOUNT",
+                        "evidence": "采购金额",
+                        "args": [{"kind": "binder", "name": "p"}],
+                    },
+                    "right": {
+                        "kind": "number",
+                        "value": 200,
+                        "unit": "万元",
+                        "evidence": "200万元",
+                    },
+                },
+                "consequent": {
+                    "kind": "concept",
+                    "symbol": "A_APPROVED_BY_GM",
+                    "evidence": "报分管总经理批准",
+                    "args": [{"kind": "binder", "name": "p"}],
+                },
+            },
+        ),
+    )
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_REGISTRY, draft=draft)
+    assert result.compile_result is not None
+    assert len(result.compile_result.rules) == 1, result.compile_result.unresolved
+    rule = result.compile_result.rules[0]
+    assert not result.compile_result.rejected
+    assert rule.interpretation_status.value == "validated"
+    # binder 节点必须带回声明级锚点, 而不是空来源
+    binder_nodes = _walk_exprs(rule.consequent)
+    binder_nodes = [e for e in binder_nodes if e.op == "var"]
+    assert binder_nodes
+    for node in binder_nodes:
+        assert node.has_evidence
+        for ev in node.evidence:
+            assert ev.span is not None
+
+
+def test_fabricated_quote_still_rejects_whole_rule():
+    """引文非空但原文里找不到 -> 整条规则拒收, 不得因上面的修复而放宽。"""
+    item = make_item("M2G01")
+    draft = CompileDraft(
+        norms=(
+            {
+                "draft_id": "n1",
+                "modality": "obligation",
+                "evidence": "采购金额超过200万元的采购项目",
+                "binders": [
+                    {"name": "p", "concept": "C_PURCHASE", "evidence": "采购项目"}
+                ],
+                "consequent": {
+                    "kind": "concept",
+                    "symbol": "A_APPROVED_BY_GM",
+                    "evidence": "报分管总经理和总会计师共同批准",
+                    "args": [{"kind": "binder", "name": "p"}],
+                },
+            },
+        ),
+    )
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_REGISTRY, draft=draft)
+    assert result.compile_result is not None
+    assert not result.compile_result.rules
+    assert result.compile_result.rejected
+    reasons = " ".join(u.reason for u in result.compile_result.unresolved)
+    assert "来源锚定失败" in reasons
+
+
+def test_missing_quote_keeps_rule_as_candidate_with_unresolved():
+    """模型没给引文 -> 不拒收, 但必须记 unresolved 且状态降级为 candidate。"""
+    item = make_item("M2G01")
+    draft = CompileDraft(
+        norms=(
+            {
+                "draft_id": "n1",
+                "modality": "obligation",
+                "evidence": "采购金额超过200万元的采购项目",
+                "binders": [
+                    {"name": "p", "concept": "C_PURCHASE", "evidence": "采购项目"}
+                ],
+                "consequent": {
+                    "kind": "concept",
+                    "symbol": "A_APPROVED_BY_GM",
+                    "args": [{"kind": "binder", "name": "p"}],
+                },
+            },
+        ),
+    )
+    result = compile_item(item, GOLD_REGISTRY, mode=MODE_REGISTRY, draft=draft)
+    assert result.compile_result is not None
+    assert len(result.compile_result.rules) == 1
+    rule = result.compile_result.rules[0]
+    assert rule.interpretation_status.value == "candidate"
+    reasons = " ".join(u.reason for u in rule.unresolved)
+    assert "缺少逐字引文" in reasons
 
 
 def test_review_rejects_draft_and_keeps_original():

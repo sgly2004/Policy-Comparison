@@ -55,7 +55,7 @@ from .draft import (
 )
 from .units import normalize_unit, value_type_for
 
-COMPILER_VERSION = "m2-compiler-1.0.0"
+COMPILER_VERSION = "m2-compiler-1.1.0"
 
 BOOL = ValueType(kind=ExprTypeKind.BOOL)
 
@@ -266,6 +266,8 @@ class _Ctx:
         self.strict = strict
         self.current_draft_id = ""
         self.binder_types: dict[str, ValueType] = {}
+        #: binder 名称 -> 声明级引文 (变量引用的来源锚点)
+        self.binder_evidence: dict[str, EvidenceRef] = {}
         self.bindings: list[Binding] = []
         self.unresolved: list[Unresolved] = []
         self.errors: list[str] = []
@@ -276,11 +278,28 @@ class _Ctx:
         return Unresolved(id=f"U{self._uid}", reason=reason, detail=detail or None, span=span)
 
     def evidence_for(self, quote: str) -> EvidenceRef:
+        """把模型给出的引文锚定到原文。
+
+        两种失败必须分开记账:
+
+        * 引文非空但无法在原文中逐字定位 -> "来源锚定失败", 整条规则拒收
+          (这是模型编造了出处, 属于忠实性错误);
+        * 模型根本没给引文 -> "缺少逐字引文", 记为 unresolved 并保留显式
+          说明, 节点仍带 item_id 级别的来源, 规则不因此被拒收, 但状态
+          降级为 candidate。Doc/02 允许 "item_id+span 或明确的背景证据"。
+        """
+        if not quote or not quote.strip():
+            return self.unattributed("模型未提供逐字引文")
         span, reason = anchor_quote(self.item.text, quote)
         if span is None:
             self.unresolved.append(self.new_unresolved("来源锚定失败", reason))
             return EvidenceRef(item_id=self.item.id, context=quote or None, note="引文未定位")
         return EvidenceRef(item_id=self.item.id, span=span)
+
+    def unattributed(self, note: str) -> EvidenceRef:
+        """模型未给出引文时的来源标记: 不伪造 span, 记 unresolved。"""
+        self.unresolved.append(self.new_unresolved("缺少逐字引文", note))
+        return EvidenceRef(item_id=self.item.id, note=note)
 
 
 def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
@@ -315,10 +334,17 @@ def _atom_to_expr(atom: Atom, ctx: _Ctx, path: str) -> Expr:
         vt = ValueType(kind=ExprTypeKind.ENUM, domain=(atom.value,))
         return _lit(atom.value, vt, ev)
     if isinstance(atom, BinderAtom):
-        ev = ctx.evidence_for(atom.evidence)
         vt = ctx.binder_types.get(atom.name)
         if vt is None:
             raise CompileError("变量未声明", f"{path}: binder {atom.name!r}")
+        # 变量引用本身不是原文片段, 它的来源是 binder 声明。
+        # 原子自带引文时按引文校验 (必须逐字命中), 否则继承声明的引文。
+        if atom.evidence:
+            ev = ctx.evidence_for(atom.evidence)
+        else:
+            ev = ctx.binder_evidence.get(atom.name)
+            if ev is None:
+                ev = ctx.unattributed(f"变量 {atom.name!r} 既没有自带引文, 其声明也没有引文")
         return _var(atom.name, vt, ev)
     if isinstance(atom, ConceptAtom):
         return _concept_to_expr(atom, ctx, path)
@@ -568,6 +594,7 @@ def _compile_one_norm(dn: DraftNorm, item, ctx: _Ctx, snapshot: RegistrySnapshot
     binding_start = len(ctx.bindings)
     binder_types: dict[str, ValueType] = {}
     binders: list[Binder] = []
+    ctx.binder_evidence = {}
     for db in dn.binders:
         concept = ctx.concepts.get(db.concept) or ctx.proposals.get(db.concept)
         if concept is None:
@@ -579,12 +606,18 @@ def _compile_one_norm(dn: DraftNorm, item, ctx: _Ctx, snapshot: RegistrySnapshot
             )
         vt = ValueType(kind=ExprTypeKind.ENTITY_TYPE)
         binder_types[db.name] = vt
+        if db.evidence:
+            # 声明级引文必须逐字命中: 否则整条规则拒收 (来源锚定失败)。
+            binder_ev = ctx.evidence_for(db.evidence)
+        else:
+            binder_ev = ctx.unattributed(f"变量 {db.name!r} 的声明没有引文")
+        ctx.binder_evidence[db.name] = binder_ev
         binders.append(
             Binder(
                 name=db.name,
                 type=vt,
                 concept_id=concept.id,
-                evidence=(ctx.evidence_for(db.evidence),) if db.evidence else (),
+                evidence=(binder_ev,),
             )
         )
     ctx.binder_types = binder_types

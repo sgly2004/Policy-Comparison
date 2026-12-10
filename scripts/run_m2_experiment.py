@@ -2,8 +2,8 @@
 """M2 三组对照实验执行器 (Issue #3 / M2-04).
 
 三组:
-  free          -- 自由抽取: 不给候选概念, 模型自定概念名
-  registry      -- 受约束: 先检索候选概念, 模型只能绑定候选 id
+  free            -- 自由抽取: 不给候选概念, 模型自定概念名
+  registry        -- 受约束: 先检索候选概念, 模型只能绑定候选 id
   registry+review -- 受约束 + 独立双向审查 + 结构化修订
 
 每组都报告 (分子/分母):
@@ -12,8 +12,8 @@
   * 关键条件遗漏 / 幻觉符号 / unknown
   * token / 耗时
 
-真实模型组要求 backend.real == True; 确定性桩只能用于 --baseline gold 的
-自检模式, 结果会明确标注 baseline, 不得当作真实模型结果。
+真实模型组要求 backend.real == True; 确定性桩只能用于 --baseline 的自检模式,
+结果会明确标注 baseline, 不得当作真实模型结果。
 """
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ import argparse
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from policy_comparison.compiler.backends import build_pipechina_backends  # noqa: E402
 from policy_comparison.compiler.compile import compile_draft  # noqa: E402
-from policy_comparison.compiler.draft import ConceptAtom  # noqa: E402
 from policy_comparison.compiler.evaluate import FactBase, norm_status  # noqa: E402
 from policy_comparison.compiler.metrics import SLOT_NAMES, slots_of  # noqa: E402
 from policy_comparison.compiler.pipeline import MODE_FREE, MODE_REGISTRY, compile_item  # noqa: E402
@@ -75,6 +75,8 @@ def draft_symbols(draft) -> set[str]:
             for v in node:
                 walk(v)
 
+    if draft is None:
+        return out
     for norm in draft.norms:
         walk(norm.scope)
         walk(norm.condition)
@@ -85,123 +87,125 @@ def draft_symbols(draft) -> set[str]:
     return out
 
 
-def evaluate_group(group: str, backend, review_backend, limit: int | None) -> dict:
+def evaluate_one(gold_item, group, backend, review_backend, cases_by_item, registry_ids) -> dict:
+    """跑一条条款, 返回该条的原始预测与分项计数。"""
+    item = gold_item_to_item(gold_item)
+    mode = MODE_FREE if group == "free" else MODE_REGISTRY
+    started = time.perf_counter()
+    pipeline = compile_item(item, GOLD_REGISTRY, backend=backend, mode=mode)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    result = pipeline.compile_result
+    if result is None:
+        return {
+            "item_id": gold_item.id,
+            "error": list(pipeline.errors),
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    usage = pipeline.usage
+    prompt_tokens = getattr(usage, "prompt_tokens", 0) if usage else 0
+    completion_tokens = getattr(usage, "completion_tokens", 0) if usage else 0
+
+    rules = list(result.rules)
+    review_payload = None
+    review_tokens = 0
+    if group == "registry+review" and review_backend is not None:
+        outcome = run_review(item, result, review_backend)
+        review_payload = outcome.to_dict()
+        if outcome.usage is not None:
+            prompt_tokens += getattr(outcome.usage, "prompt_tokens", 0)
+            completion_tokens += getattr(outcome.usage, "completion_tokens", 0)
+        if outcome.revised_rules:
+            rules = list(outcome.revised_rules)
+
+    matched = predicted = gold = 0
+    omitted: list[str] = []
+    agg = item_slots(rules)
+    for name in SLOT_NAMES:
+        want = set(gold_item.slots.get(name, set()))
+        got = agg.get(name, set())
+        if not want and not got:
+            continue
+        gold += len(want)
+        predicted += len(got)
+        matched += len(want & got)
+        omitted.extend(f"{name}:{v}" for v in sorted(want - got))
+
+    invented = {s for s in draft_symbols(result.draft) if s and s not in registry_ids}
+
+    behavior_total = behavior_matched = 0
+    for case in cases_by_item.get(gold_item.id, []):
+        if not gold_item.expect_compilable:
+            continue
+        behavior_total += 1
+        facts = FactBase.build(case.facts, case.binders)
+        for rule in rules:
+            status = norm_status(rule, facts)
+            if case.expected == "violation" and status.violated is True:
+                behavior_matched += 1
+                break
+            if case.expected == "satisfaction" and status.satisfied is True:
+                behavior_matched += 1
+                break
+            if case.expected == "inactive" and status.active is False:
+                behavior_matched += 1
+                break
+
+    return {
+        "item_id": gold_item.id,
+        "accepted_rules": len(rules),
+        "rejected_rules": len(result.rejected),
+        "slot_matched": matched,
+        "slot_predicted": predicted,
+        "slot_gold": gold,
+        "omitted_slots": omitted,
+        "invented_symbols": sorted(invented),
+        "unresolved": len(result.unresolved),
+        "behavior_matched": behavior_matched,
+        "behavior_total": behavior_total,
+        "draft_rules": len(result.draft.norms) if result.draft else 0,
+        "review": review_payload,
+        "errors": list(pipeline.errors),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def evaluate_group(group, backend, review_backend, limit, concurrency) -> dict:
     registry_ids = {c.id for c in GOLD_REGISTRY.concepts}
-    items = GOLD_ITEMS[: limit] if limit else GOLD_ITEMS
+    items = GOLD_ITEMS[:limit] if limit else GOLD_ITEMS
     cases_by_item: dict[str, list] = {}
     for case in GOLD_CASES:
         cases_by_item.setdefault(case.id.split("-c")[0], []).append(case)
 
-    matched = predicted = gold = 0
-    behavior_total = behavior_matched = 0
-    rules_total = rules_accepted = rules_unresolved = 0
-    hallucination_total = 0
-    items_with_hallucination = 0
-    items_with_omission = 0
-    unknown_items = 0
-    compile_errors = 0
-    prompt_tokens = completion_tokens = 0
-    elapsed_ms = 0.0
     per_item: list[dict] = []
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [
+            pool.submit(evaluate_one, gi, group, backend, review_backend, cases_by_item, registry_ids)
+            for gi in items
+        ]
+        for fut in futures:
+            per_item.append(fut.result())
 
-    for gold_item in items:
-        item = gold_item_to_item(gold_item)
-        mode = MODE_FREE if group == "free" else MODE_REGISTRY
-        started = time.perf_counter()
-        pipeline = compile_item(item, GOLD_REGISTRY, backend=backend, mode=mode)
-        elapsed_ms += (time.perf_counter() - started) * 1000.0
-        result = pipeline.compile_result
-        if result is None:
-            compile_errors += 1
-            per_item.append({"item_id": gold_item.id, "error": list(pipeline.errors)})
-            continue
-
-        usage = pipeline.usage
-        if usage is not None:
-            prompt_tokens += getattr(usage, "prompt_tokens", 0)
-            completion_tokens += getattr(usage, "completion_tokens", 0)
-
-        rules = list(result.rules)
-        review_payload = None
-        if group == "registry+review" and review_backend is not None:
-            outcome = run_review(item, result, review_backend)
-            review_payload = outcome.to_dict()
-            if outcome.revised_rules:
-                rules = list(outcome.revised_rules)
-
-        rules_total += len(result.draft.norms) if result.draft else 0
-        rules_accepted += len(rules)
-        rules_unresolved += sum(1 for r in rules if r.unresolved)
-        if result.unresolved:
-            unknown_items += 1
-
-        # 关键槽
-        agg = item_slots(rules)
-        item_matched = item_predicted = item_gold = 0
-        omitted: list[str] = []
-        for name in SLOT_NAMES:
-            want = set(gold_item.slots.get(name, set()))
-            got = agg.get(name, set())
-            if not want and not got:
-                continue
-            item_gold += len(want)
-            item_predicted += len(got)
-            item_matched += len(want & got)
-            omitted.extend(f"{name}:{v}" for v in sorted(want - got))
-        matched += item_matched
-        predicted += item_predicted
-        gold += item_gold
-        if omitted:
-            items_with_omission += 1
-
-        # 幻觉符号: 草稿引用了概念库没有的符号
-        registry_ids_local = registry_ids
-        invented = {
-            s
-            for s in draft_symbols(result.draft)
-            if s and s not in registry_ids_local
-        }
-        if invented:
-            hallucination_total += len(invented)
-            items_with_hallucination += 1
-
-        # 行为案例
-        item_behavior_total = 0
-        item_behavior_matched = 0
-        for case in cases_by_item.get(gold_item.id, []):
-            if not gold_item.expect_compilable:
-                continue
-            item_behavior_total += 1
-            behavior_total += 1
-            facts = FactBase.build(case.facts, case.binders)
-            hit = False
-            for rule in rules:
-                status = norm_status(rule, facts)
-                if case.expected == "violation" and status.violated is True:
-                    hit = True
-                elif case.expected == "satisfaction" and status.satisfied is True:
-                    hit = True
-                elif case.expected == "inactive" and status.active is False:
-                    hit = True
-            if hit:
-                item_behavior_matched += 1
-                behavior_matched += 1
-
-        per_item.append(
-            {
-                "item_id": gold_item.id,
-                "accepted_rules": len(rules),
-                "slot_matched": item_matched,
-                "slot_predicted": item_predicted,
-                "slot_gold": item_gold,
-                "omitted_slots": omitted,
-                "invented_symbols": sorted(invented),
-                "unresolved": len(result.unresolved),
-                "behavior_matched": item_behavior_matched,
-                "behavior_total": item_behavior_total,
-                "review": review_payload,
-            }
-        )
+    matched = sum(r.get("slot_matched", 0) for r in per_item)
+    predicted = sum(r.get("slot_predicted", 0) for r in per_item)
+    gold = sum(r.get("slot_gold", 0) for r in per_item)
+    behavior_total = sum(r.get("behavior_total", 0) for r in per_item)
+    behavior_matched = sum(r.get("behavior_matched", 0) for r in per_item)
+    rules_total = sum(r.get("draft_rules", 0) for r in per_item)
+    rules_accepted = sum(r.get("accepted_rules", 0) for r in per_item)
+    rules_rejected = sum(r.get("rejected_rules", 0) for r in per_item)
+    hallucination_total = sum(len(r.get("invented_symbols", [])) for r in per_item)
+    items_with_hallucination = sum(1 for r in per_item if r.get("invented_symbols"))
+    items_with_omission = sum(1 for r in per_item if r.get("omitted_slots"))
+    unknown_items = sum(1 for r in per_item if r.get("unresolved"))
+    compile_errors = sum(1 for r in per_item if r.get("error"))
+    prompt_tokens = sum(r.get("prompt_tokens", 0) for r in per_item)
+    completion_tokens = sum(r.get("completion_tokens", 0) for r in per_item)
+    elapsed_ms = sum(r.get("elapsed_ms", 0.0) for r in per_item)
 
     precision = matched / predicted if predicted else 0.0
     recall = matched / gold if gold else 0.0
@@ -220,7 +224,11 @@ def evaluate_group(group: str, backend, review_backend, limit: int | None) -> di
         "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
         "rules_total": rules_total,
         "rules_accepted": rules_accepted,
-        "rules_with_unresolved": rules_unresolved,
+        "rules_rejected": rules_rejected,
+        "acceptance_rate": round(rules_accepted / rules_total, 4) if rules_total else 0.0,
+        "rules_with_unresolved": sum(
+            1 for r in per_item for _ in range(r.get("unresolved", 0))
+        ),
         "hallucination_symbols": hallucination_total,
         "items_with_hallucination": items_with_hallucination,
         "items_with_omission": items_with_omission,
@@ -234,9 +242,9 @@ def evaluate_group(group: str, backend, review_backend, limit: int | None) -> di
     }
 
 
-def run_baseline(limit: int | None) -> dict:
+def run_baseline(limit) -> dict:
     """人工 gold IR 自检基线: 不用模型, 只验证度量管线与 gold 一致性。"""
-    items = GOLD_ITEMS[: limit] if limit else GOLD_ITEMS
+    items = GOLD_ITEMS[:limit] if limit else GOLD_ITEMS
     matched = predicted = gold = 0
     behavior_total = behavior_matched = 0
     rules_total = rules_accepted = 0
@@ -303,11 +311,12 @@ def main() -> int:
     parser.add_argument("--review-backend", default="pipechina-deepseek")
     parser.add_argument("--groups", default="free,registry,registry+review")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--concurrency", type=int, default=3)
     parser.add_argument("--baseline", action="store_true", help="只跑人工 gold IR 基线")
     parser.add_argument("--out", default="artifacts/local/m2/experiment.json")
     args = parser.parse_args()
 
-    payload: dict = {"version": "m2-experiment-1.0.0"}
+    payload: dict = {"version": "m2-experiment-1.1.0"}
 
     if args.baseline:
         payload["baseline"] = run_baseline(args.limit)
@@ -328,7 +337,6 @@ def main() -> int:
                     "error": "backend unavailable",
                     "requested": args.backend,
                     "available": sorted(backends),
-                    "hint": "网关不可达时先跑 --baseline gold 验证管线",
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -346,13 +354,16 @@ def main() -> int:
             if review_backend
             else None
         ),
+        "concurrency": args.concurrency,
     }
     results = {}
     for group in [g.strip() for g in args.groups.split(",") if g.strip()]:
         if group not in GROUPS:
             continue
         rb = review_backend if group == "registry+review" else None
-        results[group] = evaluate_group(group, backend, rb, args.limit)
+        started = time.perf_counter()
+        results[group] = evaluate_group(group, backend, rb, args.limit, args.concurrency)
+        results[group]["wall_seconds"] = round(time.perf_counter() - started, 2)
     payload["groups"] = results
 
     print(

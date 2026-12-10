@@ -1,0 +1,5 @@
+name = "policy-m4"
+defaultTargets = ["PolicyM4"]
+
+[[lean_lib]]
+name = "PolicyM4"

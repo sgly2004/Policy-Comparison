@@ -51,7 +51,7 @@ from ..core.records import (
 )
 from ..core.rewrite import collect_symbols
 from ..core.types import SourceRef
-from .diagnose import Diagnoser, items_of, rule_payload
+from .diagnose import Diagnoser, items_of, rule_payload, target_rule_ids
 from .evidence import EvidenceProvider
 from .patches import PatchValidator
 from .sensitivity import (
@@ -532,6 +532,24 @@ class Optimizer:
             return False
         return issue.kind == "unresolved"
 
+    def _independent_rules(self, issue: DiagnosticIssue, verifier: Any) -> list:
+        """The rules of the independent formalisation of the clause.
+
+        They are real rules of the domain: the optimiser has to be able
+        to name them, and a local symbol of the independent version that
+        has no binding yet is what a rebind has to bind.
+        """
+        items = items_of(issue)
+        out: list = []
+        if verifier is None:
+            return out
+        for bundle in list(getattr(verifier, "bundles_b", []) or []):
+            if items and bundle.item_id not in items:
+                continue
+            for rule in bundle.rules:
+                out.append(rule)
+        return out
+
     def _formalisations(
         self, issue: DiagnosticIssue, snapshot: KnowledgeSnapshot, verifier: Any
     ) -> dict:
@@ -543,10 +561,19 @@ class Optimizer:
         """
         items = items_of(issue)
         current: list = []
+        seen: set = set()
+        targets = set(target_rule_ids(issue))
+        for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+            if rule.rule_id in targets:
+                current.append(rule_payload(rule))
+                seen.add(rule.rule_id)
         for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
             if items and not (set(rule.item_ids) & items):
                 continue
+            if rule.rule_id in seen:
+                continue
             current.append(rule_payload(rule))
+            seen.add(rule.rule_id)
             if len(current) >= 12:
                 break
         independent: list = []
@@ -684,10 +711,18 @@ class Optimizer:
             }
             for item in bundle.items[:3]
         ]
+        independent = self._independent_rules(issue, verifier)
+        known_local = set()
+        for rule in independent:
+            for binder in rule.binders:
+                if binder.concept_id:
+                    known_local.add(str(binder.concept_id))
         validator = PatchValidator(
             store=self.store,
             source_texts={clause.item_id: clause.text for clause in clauses},
             solver_timeout_ms=self.solver_timeout_ms,
+            independent_rules=independent,
+            known_local_ids=sorted(known_local),
         )
         outcome_patch = validator.apply(snapshot, patch, issue=issue)
         decision.detail["patch"] = outcome_patch.to_dict()

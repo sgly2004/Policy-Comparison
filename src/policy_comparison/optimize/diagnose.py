@@ -39,7 +39,7 @@ from .patches import (
     operation_schema_text,
 )
 
-DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.4"
+DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.5"
 
 DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到一条数学反例、两版互相竞争的语义解释、相关原文证据和当前共享知识。
 
@@ -54,7 +54,7 @@ DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到�
 3. 修订必须有独立证据。仅仅因为“消除了反例”不构成修订理由；没有原文依据就不要提修订。
 4. 不得把待证明的外规要求本身当作背景来证明它被满足。
 5. 每一个引用的原文片段必须逐字出现在给出的证据里。
-6. 只能使用输入里 allowed 中列出的 id：rule_ids、local_ids、canonical_ids 里的 id 必须逐字照抄，不得自造 id，不得把 local id 写成 canonical id（除非 symbol_bindings 里给出的那一对）。canonical_ids 里的 id 才是可以写进 lhs/rhs/symbol_id 的 id。
+6. 只能使用输入里 allowed 中列出的 id：rule_ids、local_ids、canonical_ids 里的 id 必须逐字照抄，不得自造 id，不得把 local id 写成 canonical id（除非 symbol_bindings 里给出的那一对）。canonical_ids 里的 id 才是可以写进 lhs/rhs/symbol_id 的 id。 rebind 的 lhs 可以取 allowed.bindable_local_ids 里的 id：该局部符号在独立形式化产物中真实存在，但尚未与共享概念库绑定，这条操作就是为它建立绑定；rhs 必须取 allowed.canonical_ids 里的 id。
 7. formula 与 guard 只能用 allowed.expression_ops 里的算子，type.kind 只能用 allowed.expression_types 里的取值；没有 iff 算子，双向蕴含写成 and(implies(A,B), implies(B,A))。
 8. relation 的 kind 只能是 allowed.relation_kinds 里的取值；op 只能是 allowed.operations 里的取值。
 
@@ -161,34 +161,75 @@ def items_of(issue: DiagnosticIssue) -> set:
     return out
 
 
+def target_rule_ids(issue: DiagnosticIssue) -> list:
+    """The id of the rule the issue is about.
+
+    A query names the rule it asks about: "cov:<item>|<rule>" or
+    "eq:<item>".  The diagnosis is about that rule, so it has to be in
+    the payload even when the payload is limited.
+    """
+    query = str(issue.origin_query or "")
+    for prefix in ("cov:", "eq:"):
+        if query.startswith(prefix):
+            rest = query[len(prefix):]
+            if "|" in rest:
+                return [rest]
+    return []
+
+
 def rules_payload(
-    issue: DiagnosticIssue, snapshot: KnowledgeSnapshot, limit: int = 12
+    issue: DiagnosticIssue,
+    snapshot: KnowledgeSnapshot,
+    limit: int = 12,
+    independent: Sequence = (),
 ) -> list:
     """The rules of the issue, in the intermediate representation.
 
     The diagnosis has to see the rule it is about: the formula, the
-    binders and the modality, and not only the ids.
+    binders and the modality, and not only the ids.  The rule the issue
+    is about therefore comes first and is never dropped by the limit: a
+    truncated list without its subject is a diagnosis of nothing.
     """
     ids = {str(x) for x in issue.rule_ids}
     rules = list(snapshot.i_norms) + list(snapshot.e_norms)
     out: list = []
+    seen: set = set()
+
+    def add(rule) -> None:
+        key = str(getattr(rule, "rule_id", "") or "")
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(rule_payload(rule))
+
+    for rule_id in target_rule_ids(issue):
+        for rule in rules:
+            if rule.rule_id == rule_id:
+                add(rule)
+                break
     for rule in rules:
         if ids and rule.rule_id not in ids:
             continue
-        out.append(rule_payload(rule))
+        add(rule)
         if len(out) >= limit:
-            return out
+            break
     items = items_of(issue)
     for rule in rules:
         if items and not (set(rule.item_ids) & items):
             continue
-        out.append(rule_payload(rule))
+        add(rule)
         if len(out) >= limit:
             break
     return out
 
 
-def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> dict:
+
+
+def allowed_vocabulary(
+    issue: DiagnosticIssue,
+    snapshot: KnowledgeSnapshot,
+    independent: Sequence = (),
+) -> dict:
     """The ids and the operators a proposal may use.
 
     The model is told what exists and not what it should invent: the
@@ -198,6 +239,11 @@ def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> d
     intermediate representation.  A proposal that names an id that is
     not in this list cannot be applied, and the reason of the refusal
     says so.
+
+    The independent formalisation of the same clause is part of the
+    issue, so its rules and its local symbols are part of the
+    vocabulary: a local symbol of the independent version that has no
+    binding yet is exactly what a rebind has to name.
     """
     items = items_of(issue)
     rules = [
@@ -206,6 +252,18 @@ def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> d
         if not items or (set(rule.item_ids) & items)
     ]
     rule_ids = [rule.rule_id for rule in rules]
+    bindable: set = set()
+    for entry in independent or []:
+        if not isinstance(entry, dict):
+            continue
+        entry_items = set(entry.get("item_ids") or [])
+        rid = str(entry.get("rule_id") or "")
+        if rid and (not items or (entry_items & items)):
+            rule_ids.append(rid)
+        for binder in entry.get("binders") or []:
+            cid = str(binder.get("concept_id") or "")
+            if cid:
+                bindable.add(cid)
     symbols: set = {str(x) for x in issue.symbol_ids}
     for rule in rules:
         symbols.update(rule_symbol_refs(rule))
@@ -214,10 +272,12 @@ def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> d
     )
     local_ids: list = []
     bindings: list = []
+    bound: set = set()
     for mapping in snapshot.local_to_canonical:
         if not mapping.canonical_id:
             continue
         local = str(mapping.local_id)
+        bound.add(local)
         if not (
             mapping.canonical_id in symbols
             or (items and _item_of(local) in items)
@@ -227,6 +287,7 @@ def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> d
         bindings.append(
             {"local_id": local, "canonical_id": str(mapping.canonical_id)}
         )
+    bindable -= bound
     return {
         "operations": list(ALLOWED_OPERATIONS),
         "relation_kinds": list(ALLOWED_RELATION_KINDS),
@@ -235,10 +296,13 @@ def allowed_vocabulary(issue: DiagnosticIssue, snapshot: KnowledgeSnapshot) -> d
         "rule_ids": rule_ids[:60],
         "local_ids": sorted(local_ids)[:60],
         "canonical_ids": canonical_ids[:120],
+        "bindable_local_ids": sorted(bindable)[:60],
         "symbol_bindings": sorted(
             bindings, key=lambda entry: entry["local_id"]
         )[:60],
     }
+
+
 
 
 def _item_of(local_id: str) -> str:
@@ -321,6 +385,7 @@ class Diagnoser:
         extra: Sequence[str] = (),
         formalisations: Optional[dict] = None,
     ) -> DiagnosticDecision:
+        _independent_payload = list((formalisations or {}).get("independent") or [])
         payload = {
             "issue": {
                 "id": issue.id,
@@ -335,7 +400,9 @@ class Diagnoser:
             "evidence": evidence_text,
             # The rule the issue is about, and the two readings of it.
             # The ids alone do not tell the model what the rule says.
-            "rules": rules_payload(issue, snapshot),
+            "rules": rules_payload(
+                issue, snapshot, independent=_independent_payload
+            ),
             "formalisations": dict(formalisations or {}),
             "known_symbols": [
                 {
@@ -349,7 +416,9 @@ class Diagnoser:
                 if not issue.symbol_ids or concept.id in issue.symbol_ids
             ][:40],
             "extra": list(extra),
-            "allowed": allowed_vocabulary(issue, snapshot),
+            "allowed": allowed_vocabulary(
+                issue, snapshot, independent=_independent_payload
+            ),
         }
         messages = [
             {"role": "system", "content": DIAGNOSE_SYSTEM},

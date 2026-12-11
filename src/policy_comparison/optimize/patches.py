@@ -472,9 +472,20 @@ class PatchValidator:
         source_texts: Optional[dict] = None,
         regression: Optional[Callable] = None,
         solver_timeout_ms: int = 10000,
+        independent_rules: Sequence = (),
+        known_local_ids: Sequence = (),
     ) -> None:
         self.store = store
         self.source_texts = dict(source_texts or {})
+        #: the rules of the independent formalisation of the clause: they
+        #: are real rules of the domain, but they are not part of the
+        #: shared knowledge base.
+        self.independent_rules = list(independent_rules or [])
+        #: the local symbols that exist in the independent formalisation
+        #: but carry no binding yet.
+        self.known_local_ids = {str(x) for x in (known_local_ids or [])}
+        #: the independent rules this transaction revised.
+        self.revised_independent: list = []
         #: regression(snapshot) -> (ok, detail): the confirmed regressions
         self.regression = regression
         self.solver_timeout_ms = solver_timeout_ms
@@ -522,11 +533,20 @@ class PatchValidator:
             outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
-        if not checks.get("types_ok", True):
+        if not checks.get("types_ok", True) and not checks.get(
+            "type_error_is_preexisting", False
+        ):
             outcome.reason = "the revised rules do not type check: " + str(checks.get("type_error", ""))
             outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
+        if checks.get("type_error_is_preexisting", False):
+            # the error stands in the knowledge base, but it is not an
+            # error of this revision: it is recorded and the revision
+            # goes on.
+            outcome.checks["preexisting_type_error"] = checks.get(
+                "preexisting_type_error", ""
+            )
         consistency = str(checks.get("consistency_status", "unknown"))
         if consistency != "consistent":
             outcome.reason = "the revision is not consistent: " + str(
@@ -848,7 +868,27 @@ class PatchValidator:
                 record = mapping
                 break
         if record is None:
-            return unchanged + ("the rebind names a local symbol that is not bound",)
+            # A local symbol that exists but carries no binding yet is
+            # exactly what a rebind is for.  Refusing it makes the
+            # optimiser unable to establish the bindings it is looking
+            # for: the symbol that has to be investigated cannot be
+            # bound.  A symbol the domain does not contain is refused.
+            if local_id not in self.known_local_ids:
+                return unchanged + ("the rebind names a local symbol that is not bound",)
+            from ..core.records import LocalToCanonical
+
+            fields = set(LocalToCanonical.model_fields.keys())
+            kwargs = {
+                "local_id": local_id,
+                "canonical_id": "",
+                "status": "pending",
+                "reason": str(operation.get("reason") or ""),
+                "revision": 0,
+            }
+            record = LocalToCanonical(
+                **{k: v for k, v in kwargs.items() if k in fields}
+            )
+            mappings = list(mappings) + [record]
         old = record.canonical_id
         if old == target:
             return unchanged + ("the rebind does not change the binding of " + local_id,)
@@ -874,6 +914,7 @@ class PatchValidator:
         if not rule_ids:
             return unchanged + ("the rebind does not name the rules that use the symbol",)
         known = {rule.rule_id for rule in list(i_norms) + list(e_norms)}
+        known |= {rule.rule_id for rule in self.independent_rules}
         missing = [rid for rid in rule_ids if rid not in known]
         if missing:
             return unchanged + ("the rebind names the rule " + missing[0] + ", which does not exist",)
@@ -890,6 +931,21 @@ class PatchValidator:
         if old:
             i_norms = _rewrite_selected(i_norms, rule_ids, {old: target})
             e_norms = _rewrite_selected(e_norms, rule_ids, {old: target})
+        elif self.independent_rules:
+            # the rules of the independent version now speak about the
+            # canonical symbol; they are recorded, not asserted.
+            rewritten = _rewrite_selected(
+                list(self.independent_rules), rule_ids, {local_id: target}
+            )
+            changed = [
+                rule for rule in rewritten if rule.rule_id in set(rule_ids)
+            ]
+            if changed:
+                self.revised_independent = [
+                    rule
+                    for rule in self.independent_rules
+                    if rule.rule_id not in {r.rule_id for r in changed}
+                ] + changed
         return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
 
     def _definition(self, definitions: list, facts: list, operation: dict) -> tuple:
@@ -1036,6 +1092,16 @@ class PatchValidator:
                 target = rule
                 break
         if target is None:
+            for rule in self.independent_rules:
+                if rule.rule_id == rule_id:
+                    return (
+                        i_norms,
+                        e_norms,
+                        "the rule "
+                        + rule_id
+                        + " belongs to the independent formalisation and is not part of "
+                        "the shared knowledge base",
+                    )
             return i_norms, e_norms, "the revision names a rule that does not exist"
         formula, error = parse_expr(detail.get("formula"))
         if formula is None:
@@ -1089,7 +1155,17 @@ class PatchValidator:
         checks["evidence_ok"] = evidence_ok
         checks["evidence_error"] = evidence_error
         checks["evidence"] = evidence_detail
-        checks["types_ok"], checks["type_error"] = self._types_ok(trial)
+        before_ok, before_error = self._types_ok(before)
+        after_ok, after_error = self._types_ok(trial)
+        checks["types_ok"] = after_ok
+        checks["type_error"] = after_error
+        # A type error that is already in the knowledge base is not
+        # introduced by this revision: it must not block a revision that
+        # touches another clause.  It is reported as it stands.
+        checks["preexisting_type_error"] = "" if before_ok else before_error
+        checks["type_error_is_preexisting"] = bool(
+            (not after_ok) and (not before_ok) and before_error == after_error
+        )
         status, reason = self._consistency(before, trial)
         checks["consistency_status"] = status
         checks["consistency_reason"] = reason

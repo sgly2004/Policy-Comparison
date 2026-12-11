@@ -19,6 +19,7 @@ import json
 import os
 import re
 import ssl
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,10 @@ PROFILES = {
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 
 
+_SSL_CONTEXT: ssl.SSLContext | None = None
+_SSL_CONTEXT_LOCK = threading.Lock()
+
+
 def ssl_context() -> ssl.SSLContext:
     """Explicitly select the CA trust store, but **never disable the check**.
 
@@ -52,22 +57,38 @@ def ssl_context() -> ssl.SSLContext:
     context is used.  TLS verification is never turned off.
 
     Same rule as policy_comparison.compiler.backends.ssl_context.
-    """
-    candidates: list[str] = []
-    try:
-        import certifi
 
-        candidates.append(certifi.where())
-    except Exception:  # noqa: BLE001 - certifi is optional
-        pass
-    candidates.append("/etc/ssl/cert.pem")
-    for ca in candidates:
-        if ca and os.path.exists(ca):
-            try:
-                return ssl.create_default_context(cafile=ca)
-            except Exception:  # noqa: BLE001 - try the next candidate
-                continue
-    return ssl.create_default_context()
+    **The context is created once and reused**: building a fresh SSLContext
+    per request makes concurrent handshakes unstable (native segfault under
+    memory pressure); one SSLContext per process is the supported OpenSSL
+    usage and also avoids reloading the CA bundle on every call.
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is not None:
+        return _SSL_CONTEXT
+    with _SSL_CONTEXT_LOCK:
+        if _SSL_CONTEXT is not None:
+            return _SSL_CONTEXT
+        candidates: list[str] = []
+        try:
+            import certifi
+
+            candidates.append(certifi.where())
+        except Exception:  # noqa: BLE001 - certifi is optional
+            pass
+        candidates.append("/etc/ssl/cert.pem")
+        context: ssl.SSLContext | None = None
+        for ca in candidates:
+            if ca and os.path.exists(ca):
+                try:
+                    context = ssl.create_default_context(cafile=ca)
+                    break
+                except Exception:  # noqa: BLE001 - try the next candidate
+                    continue
+        if context is None:
+            context = ssl.create_default_context()
+        _SSL_CONTEXT = context
+        return _SSL_CONTEXT
 
 
 class GatewayUnavailable(RuntimeError):

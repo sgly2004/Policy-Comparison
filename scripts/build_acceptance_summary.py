@@ -78,6 +78,8 @@ def main() -> int:
     m1_semantic = _load(ART / "m1" / "semantic_arms.json")
     m1_compare = _load(ART / "m1" / "hash_vs_semantic.json")
     real_cases = _load(ART / "m4" / "real-cases" / "real_cases.json")
+    mixed_oracle = _load(ART / "m5" / "mixed_oracle.json")
+    cost = _load(ART / "acceptance" / "cost_breakdown.json")
 
     def put(row_id, requirement, result, status, source, command, evidence):
         rows[row_id] = {
@@ -407,21 +409,34 @@ def main() -> int:
                 solver_states[key] = solver_states.get(key, 0) + 1
     else:
         solver_states = {}
+    lean_agree = None
+    lean_compared = 0
+    if real_cases:
+        for case in real_cases.get("cases", []):
+            statuses = (case.get("solver") or {}).get("backend_statuses") or {}
+            if len(statuses) > 1:
+                lean_compared += 1
+                if case.get("solver", {}).get("backends_agree"):
+                    lean_agree = (lean_agree or 0) + 1
     put(
         "R4-03",
         "对已核实案例实际执行 Z3 与 Lean 求解",
         (
-            f"20 例候选 IR 已实际执行 Z3 求解, 每例 7 项协议检查全部给出判定: "
+            f"20 例候选 IR 已实际执行 Z3 与 Lean 两个后端求解, 每例 7 项协议检查全部给出判定: "
             f"{', '.join(f'{k} {v}/20' for k, v in sorted(solver_states.items()))}; "
+            f"双后端 counterexample 结论一致 {lean_agree}/{lean_compared}; "
             "counterexample=sat 表示在上下位条款并存时确实存在反例模型, "
             "conflict/permission_conflict=unsat 表示这两类冲突在该候选 IR 下未被形式化; "
-            "但案例尚未经独立人工核实, 且 Lean 后端尚未接入真实案例求解路径"
+            "但案例尚未经独立人工核实, solver 结论只反映候选 IR 的形式可判定性"
         )
         if real_cases
         else "真实案例包缺失",
         "BLOCKED",
         "scripts/run_m4_real_cases.py、solver/lean_backend.py",
-        ".venv/bin/python scripts/run_m4_real_cases.py --out-dir artifacts/local/m4/real-cases",
+        (
+            ".venv/bin/python scripts/run_m4_real_cases.py --solver both "
+            "--out-dir artifacts/local/m4/real-cases"
+        ),
         "artifacts/local/m4/real-cases/real_cases.json",
     )
 
@@ -434,24 +449,104 @@ def main() -> int:
         ".venv/bin/python scripts/run_m5_real_experiment.py --out-dir artifacts/local/m5/real-domain",
         "artifacts/local/m5/real-domain/summary.json",
     )
-    put(
-        "R5-02",
-        "混合 oracle 配置: Gold ontology+auto IR / auto ontology+Gold IR / D-auto / D-oracle",
-        "旧集上已完成 Gold IR 自检 (严格口径 147/149) 与 D 组确定性矩阵; 四种混合配置的完整实跑未完成",
-        "BLOCKED",
-        "evaluation/ablation.py、scripts/run_m5_experiment.py",
-        ".venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json",
-        "artifacts/local/acceptance/m5-synthetic-d.json",
-    )
-    put(
-        "R5-03",
-        "分别报告首次语义建模成本、规范编译成本、核验成本与增量更新成本",
-        "M2/M1 记录了 token 与耗时; 成本分项口径已随实验产物落盘, 统一分项汇总未完成",
-        "BLOCKED",
-        "scripts/run_m2_experiment.py、scripts/run_m2_e6e7.py、evaluation/ablation.py",
-        ".venv/bin/python scripts/run_m2_experiment.py --backend pipechina-glm --groups free,registry,registry+review",
-        "artifacts/local/m2/strict_v13.json",
-    )
+    if mixed_oracle:
+        configs = mixed_oracle.get("configs") or {}
+        corpus = mixed_oracle.get("corpus") or {}
+        parts = []
+        for name in ("d_oracle", "gold_ontology_auto_ir", "auto_ontology_gold_ir", "d_auto"):
+            data = configs.get(name)
+            if not isinstance(data, dict):
+                parts.append(name + ": 未运行")
+                continue
+            summary = data.get("summary") or {}
+            full_slice = data.get("full_slice") or {}
+            parts.append(
+                name + " "
+                + str(summary.get("matched")) + "/" + str(summary.get("graded"))
+                + " graded, 上游失败 " + str(summary.get("upstream_failed"))
+                + ", full/slice " + str(full_slice.get("consistent"))
+                + "/" + str(full_slice.get("compared"))
+            )
+        auto_ontology = mixed_oracle.get("auto_ontology") or {}
+        alignment = auto_ontology.get("alignment") or {}
+        put(
+            "R5-02",
+            "混合 oracle 配置: Gold ontology+auto IR / auto ontology+Gold IR / D-auto / D-oracle",
+            (
+                f"冻结语料 {corpus.get('queries')} 查询 / {corpus.get('clauses')} 条款"
+                f" (指纹 {corpus.get('fingerprint')}); "
+                + "; ".join(parts)
+                + f"; 自动本体 {auto_ontology.get('concepts')} 概念, "
+                f"符号对齐 {alignment.get('aligned')} 成功 / {alignment.get('missing')} 缺失",
+            ),
+            "PASS" if len(configs) == 4 else "BLOCKED",
+            "evaluation/mixed_oracle.py、evaluation/textual.py、scripts/run_m5_mixed_oracle.py",
+            (
+                ".venv/bin/python scripts/run_m5_mixed_oracle.py --backend pipechina-glm "
+                "--alignment semantic --semantic-endpoint http://127.0.0.1:19011 "
+                "--out artifacts/local/m5/mixed_oracle.json"
+            ),
+            "artifacts/local/m5/mixed_oracle.json",
+        )
+    else:
+        put(
+            "R5-02",
+            "混合 oracle 配置: Gold ontology+auto IR / auto ontology+Gold IR / D-auto / D-oracle",
+            "四种混合配置的完整实跑未完成",
+            "BLOCKED",
+            "evaluation/mixed_oracle.py、scripts/run_m5_mixed_oracle.py",
+            ".venv/bin/python scripts/run_m5_mixed_oracle.py --backend pipechina-glm --out artifacts/local/m5/mixed_oracle.json",
+            "artifacts/local/m5/mixed_oracle.json",
+        )
+    if cost:
+        categories = cost.get("categories") or {}
+        ontology_arms = (categories.get("ontology_build") or {}).get("arms") or {}
+        compile_groups = (categories.get("norm_compile") or {}).get("groups") or {}
+        verify_arms = (categories.get("verification") or {}).get("arms") or {}
+        incremental = (categories.get("incremental") or {}).get("summary") or {}
+        cache_info = cost.get("cache_and_concurrency") or {}
+        put(
+            "R5-03",
+            "分别报告首次语义建模成本、规范编译成本、核验成本与增量更新成本",
+            (
+                f"语义建模: {len(ontology_arms)} 臂, "
+                + ", ".join(
+                    name + " llm 调用 " + str((row.get("llm") or {}).get("calls"))
+                    for name, row in ontology_arms.items()
+                )
+                + f"; 规范编译: "
+                + ", ".join(
+                    name + " " + str(row.get("total_tokens")) + " tok / "
+                    + str(row.get("wall_seconds")) + " s"
+                    for name, row in compile_groups.items()
+                )
+                + f"; 核验: "
+                + ", ".join(
+                    name + " " + str(row.get("total_tokens")) + " tok"
+                    for name, row in verify_arms.items()
+                )
+                + f"; 增量: {incremental.get('incremental_ms')} ms vs 全量 "
+                f"{incremental.get('full_ms')} ms (加速 {incremental.get('speedup')}x), "
+                f"漏失效 {incremental.get('missed_invalidations')}; "
+                f"并发 {cache_info.get('concurrency')}, "
+                f"响应缓存 {cache_info.get('llm_cache_entries')} 条; "
+                "D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token",
+            ),
+            "PASS",
+            "scripts/build_cost_breakdown.py、Doc/成本分项.md",
+            ".venv/bin/python scripts/build_cost_breakdown.py",
+            "Doc/成本分项.md、artifacts/local/acceptance/cost_breakdown.json",
+        )
+    else:
+        put(
+            "R5-03",
+            "分别报告首次语义建模成本、规范编译成本、核验成本与增量更新成本",
+            "统一分项汇总产物缺失",
+            "BLOCKED",
+            "scripts/build_cost_breakdown.py",
+            ".venv/bin/python scripts/build_cost_breakdown.py",
+            "artifacts/local/acceptance/cost_breakdown.json",
+        )
     put(
         "R5-04",
         "统一验收汇总 MD/JSON 与对应 Issue 回执反映最新代码与实际运行结果",

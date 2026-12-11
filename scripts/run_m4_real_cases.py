@@ -247,6 +247,14 @@ def build_norm(spec: dict, side: Side) -> Norm:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", default="artifacts/local/m4/real-cases")
+    parser.add_argument(
+        "--solver",
+        choices=("z3", "lean", "both"),
+        default="both",
+        help="真实案例用哪个求解后端; both 会两个都跑并对比结论",
+    )
+    parser.add_argument("--lean-dir", default=None)
+    parser.add_argument("--lean-timeout-s", type=int, default=900)
     args = parser.parse_args()
 
     records = _load_records()
@@ -256,7 +264,28 @@ def main() -> int:
 
     selected = select_cases(records)
     registry = build_registry()
-    backend = Z3Backend()
+    backends: list = []
+    if args.solver in ("z3", "both"):
+        backends.append(("z3", Z3Backend()))
+    lean_backend = None
+    if args.solver in ("lean", "both"):
+        from policy_comparison.solver.lean_backend import LeanBackend
+
+        lean_dir = Path(args.lean_dir) if args.lean_dir else None
+        lean_backend = LeanBackend(
+            lean_dir=lean_dir,
+            work_dir=Path(args.out_dir) / "lean",
+            timeout_s=args.lean_timeout_s,
+        )
+        code, log = lean_backend.ensure_built()
+        if code != 0:
+            print(json.dumps({
+                "error": "lean build failed",
+                "exit_code": code,
+                "log": log[-2000:],
+            }, ensure_ascii=False))
+            return 4
+        backends.append(("lean", lean_backend))
 
     rows = []
     for record in selected:
@@ -273,34 +302,49 @@ def main() -> int:
             facts=(),
             snapshot=registry,
         )
-        try:
-            specs = build_specs(query)
-            run = backend.run(query, specs)
-            checks = {
-                name: {"status": outcome.status, "reason": outcome.reason}
-                for name, outcome in run.checks.items()
+        per_backend: dict = {}
+        for name, backend in backends:
+            try:
+                specs = build_specs(query)
+                run = backend.run(query, specs)
+                checks = {
+                    key: {"status": outcome.status, "reason": outcome.reason}
+                    for key, outcome in run.checks.items()
+                }
+                counterexample = run.checks.get("counterexample")
+                per_backend[name] = {
+                    "counterexample_status": (
+                        counterexample.status if counterexample else "unknown"
+                    ),
+                    "status": (counterexample.status if counterexample else "unknown"),
+                    "reason": (counterexample.reason if counterexample else ""),
+                    "checks": checks,
+                    "timing_ms": round(run.timing_ms, 3),
+                }
+            except Exception as exc:  # noqa: BLE001
+                per_backend[name] = {
+                    "counterexample_status": "unsupported",
+                    "status": "unsupported",
+                    "reason": type(exc).__name__ + ": " + str(exc),
+                    "checks": {},
+                    "timing_ms": 0.0,
+                }
+        primary = backends[0][0] if backends else "none"
+        solver_row = dict(per_backend.get(primary, {}))
+        if len(per_backend) > 1:
+            statuses = {
+                key: value["counterexample_status"] for key, value in per_backend.items()
             }
-            solved_status = run.checks.get("counterexample").status if run.checks else "unknown"
-            solved_reason = run.checks.get("counterexample").reason if run.checks else ""
-            timing = run.timing_ms
-        except Exception as exc:  # noqa: BLE001
-            checks = {}
-            solved_status = "unsupported"
-            solved_reason = type(exc).__name__ + ": " + str(exc)
-            timing = 0.0
+            solver_row["backends"] = per_backend
+            solver_row["backends_agree"] = len(set(statuses.values())) == 1
+            solver_row["backend_statuses"] = statuses
         rows.append(
             {
                 "qid": record.get("qid"),
                 "did": record.get("did"),
                 "category": classify(record),
                 "candidate_ir": candidate,
-                "solver": {
-                    "counterexample_status": solved_status,
-                    "status": solved_status,
-                    "reason": solved_reason,
-                    "checks": checks,
-                    "timing_ms": round(timing, 3),
-                },
+                "solver": solver_row,
                 "human_review_required": True,
                 "reviewed": False,
             }

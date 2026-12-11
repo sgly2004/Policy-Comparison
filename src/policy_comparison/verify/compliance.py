@@ -280,6 +280,24 @@ def _check_target(
         "phase": "compliance",
         "all_input_rule_ids": input_rule_ids,
     }
+    open_objects = encoder.undetermined_objects([rule] + list(internal))
+    if open_objects:
+        # The referent of an object is an open question.  A coverage
+        # verdict that depends on it is not decided: it stays open
+        # instead of being decided over a situation the text does not
+        # determine.
+        return CheckResult(
+            **base,
+            status=STATUS_UNKNOWN,
+            disposition="unknown",
+            note=(
+                "the referent of the object bound by "
+                + ", ".join(name for _, name in open_objects[:5])
+                + " cannot be determined from the text, so the coverage of "
+                + "the target is not decided"
+            ),
+            limitations=limitations,
+        )
     if background_outcome.status != STATUS_SAT:
         return CheckResult(
             **base,

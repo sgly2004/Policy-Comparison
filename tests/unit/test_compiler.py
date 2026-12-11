@@ -93,7 +93,7 @@ def _payload(**overrides) -> dict:
                 "id": "r0",
                 "kind": "norm",
                 "modality": "O",
-                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
                 "activation": {
                     "op": "gt",
                     "args": [

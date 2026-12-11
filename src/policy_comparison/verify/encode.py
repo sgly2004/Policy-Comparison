@@ -44,7 +44,14 @@ from typing import Optional, Sequence
 import z3
 
 from ..core.logic import Definition, Expr, Fact, Relation, Rule, norm_projection
-from ..core.rewrite import case_key, cross_clause_actors, interchangeable_binders
+from ..core.rewrite import (
+    case_key,
+    cross_clause_actors,
+    interchangeable_binders,
+    multiple_binders,
+    referent_partition,
+    undetermined_binders,
+)
 from ..core.records import KnowledgeSnapshot
 from ..core.types import ExprTypeKind, Modality, RelationKind, RuleKind
 
@@ -242,6 +249,8 @@ class Encoder:
         self._limitations: list = []
         self._limitation_keys: set = set()
         self._cross_clause = cross_clause_actors(self.rules)
+        #: the concepts whose particular objects have to be told apart
+        self._partition = referent_partition(self.rules)
         self._case_role_overrides: dict = {}
 
     # -- public ---------------------------------------------------------
@@ -306,6 +315,32 @@ class Encoder:
                     out.add(self._case_role(name))
         return out
 
+    def undetermined_objects(self, rules: Sequence[Rule]) -> list:
+        """The objects whose identity the text does not determine.
+
+        The referent of such an object is an open question: a comparison
+        that depends on it is not decided, and the pairs (rule id,
+        binder) are reported so that the caller can say which object it
+        is.
+        """
+        out: list = []
+        for rule in rules:
+            for binder in undetermined_binders(rule):
+                out.append((rule.rule_id, binder.name))
+        return out
+
+    def denotation_counts(self, rules: Sequence[Rule]) -> dict:
+        """How the entity binders of the rules denote their objects."""
+        counts: dict = {}
+        for rule in rules:
+            for binder in rule.binders:
+                if binder.type.kind is not ExprTypeKind.ENTITY_TYPE:
+                    continue
+                counts[binder.quantification] = (
+                    counts.get(binder.quantification, 0) + 1
+                )
+        return counts
+
     def case_model_audit(self) -> str:
         """What the single case model merges, in the words of a reviewer.
 
@@ -346,6 +381,31 @@ class Encoder:
                 + " of the rule "
                 + rule.rule_id
                 + " are interchangeable, so the rule has no binding identity",
+            )
+        several = multiple_binders(rule)
+        if several:
+            # The clause speaks of more than one object of the type.  The
+            # single case model has one actor per concept and cannot
+            # carry them, so the rule is left out of the domain and the
+            # reason is recorded.  It never produces a weaker verdict.
+            raise UnsupportedFragment(
+                "the rule binds more than one object of a concept",
+                "the binders "
+                + ", ".join(binder.name for binder in several)
+                + " of the rule "
+                + rule.rule_id
+                + " speak of more than one object, which the single case "
+                + "model of the run cannot express",
+            )
+        open_objects = undetermined_binders(rule)
+        if open_objects:
+            self._limit(
+                "the referent of "
+                + ", ".join(binder.name for binder in open_objects)
+                + " of the rule "
+                + rule.rule_id
+                + " cannot be determined from the text, so the identity of "
+                + "that object stays an open question"
             )
 
     def rule_constraint(self, rule: Rule) -> Optional[z3.BoolRef]:
@@ -1086,7 +1146,7 @@ class Encoder:
                     # the same concept in the same rule are two different
                     # objects.  The binding identity tells them apart and
                     # keeps the same object shared across the rules.
-                    return case_key(rule, name)
+                    return case_key(rule, name, self._partition)
                 self._limit(
                     "the binder "
                     + name

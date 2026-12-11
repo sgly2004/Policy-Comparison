@@ -31,6 +31,7 @@ from ..core.types import (
     ExprTypeKind,
     Modality,
     ParamSpec,
+    QUANTIFICATIONS,
     RuleKind,
     Signature,
     SourceRef,
@@ -710,12 +711,76 @@ class _Compiler:
             else:
                 value_type = _value_type(binder_raw.get("type"), binder_raw.get("unit"))
             concept_id = self._binder_concept(rid, name, binder_raw, value_type, errors)
+            quantification, referent = self._binder_denotation(
+                rid, name, binder_raw, value_type, errors
+            )
             binder = Binder(
-                name=name, type=value_type, domain=domain, concept_id=concept_id
+                name=name,
+                type=value_type,
+                domain=domain,
+                concept_id=concept_id,
+                quantification=quantification,
+                referent=referent,
             )
             binders[name] = binder
             binder_list.append(binder)
         return binders, binder_list, errors
+
+    def _binder_denotation(
+        self,
+        rid: str,
+        name: str,
+        binder_raw: dict,
+        value_type: ValueType,
+        errors: list,
+    ) -> tuple:
+        """How the binder denotes its objects, as the answer states it.
+
+        The denotation is stated by the formalisation and is never
+        inferred: an entity binder that does not say how it denotes its
+        objects is a compile error, because the case model would have to
+        guess whether the object is one particular object, several
+        objects or an arbitrary participant.  A binder that does not
+        state it is not read as a universal variable.
+        """
+        quantification = str(binder_raw.get("quantification") or "").strip().lower()
+        referent = str(binder_raw.get("referent") or "").strip()
+        if quantification and quantification not in QUANTIFICATIONS:
+            errors.append(
+                "rule "
+                + rid
+                + ": the binder "
+                + name
+                + " states the quantification "
+                + repr(quantification)
+                + ", which is not one of "
+                + ", ".join(QUANTIFICATIONS)
+            )
+            quantification = ""
+        if value_type.kind is ExprTypeKind.ENTITY_TYPE and not quantification:
+            errors.append(
+                "rule "
+                + rid
+                + ": the entity binder "
+                + name
+                + " must state the quantification that says how it denotes "
+                + "its objects (one of "
+                + ", ".join(QUANTIFICATIONS)
+                + ")"
+            )
+        if quantification == "definite" and not referent:
+            errors.append(
+                "rule "
+                + rid
+                + ": the binder "
+                + name
+                + " is definite and must name the object it denotes in referent"
+            )
+            # The rule is refused by the error above, so the binder that
+            # is built here carries a denotation that does not break
+            # the record: the repair request has to fix it.
+            quantification = "arbitrary"
+        return quantification or "arbitrary", referent
 
     def _binder_concept(
         self,

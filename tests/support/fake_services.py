@@ -90,7 +90,7 @@ def formalisation_answer(prompt: str, role: str) -> dict:
                 "kind": "norm",
                 "modality": "O",
                 "name": "应当履行" + name + suffix,
-                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
                 "formula": {
                     "op": "implies",
                     "args": [

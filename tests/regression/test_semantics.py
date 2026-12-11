@@ -407,7 +407,7 @@ def test_the_unit_is_converted_into_the_same_number():
                     "kind": "norm",
                     "modality": "O",
                     "binders": [
-                        {"name": "x", "type": "entity_type", "concept": "c0"}
+                        {"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}
                     ],
                     "formula": {
                         "op": "implies",
@@ -488,7 +488,7 @@ def test_an_exception_removes_the_case_from_the_activation():
             "id": "r0",
             "kind": "norm",
             "modality": "O",
-            "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+            "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
             "activation": {
                 "op": "gt",
                 "args": [

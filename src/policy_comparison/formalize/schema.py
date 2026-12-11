@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from ..core.types import QUANTIFICATIONS
+
 #: Version of the local bundle schema.  A change here invalidates the
 #: stored formalisations and forces a new run.
 #:
@@ -22,7 +24,13 @@ from typing import Any, Optional
 #: direction), the concept an entity binder ranges over (concept) and the
 #: biconditional operator (iff).  The formula is the only semantic source,
 #: so activation, consequent and exceptions are projections of it.
-LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.2"
+#:
+#: 2.3 adds how an entity binder denotes its objects (quantification) and
+#: which particular object a definite binder names (referent).  The case
+#: model of the run reads the denotation of an object from these two
+#: fields and from nothing else: an object that the text does not pin
+#: down is not a universal variable.
+LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.3"
 
 #: The kinds of concept a clause may introduce.
 CONCEPT_KINDS = (
@@ -201,6 +209,34 @@ LOCAL_BUNDLE_SCHEMA: dict = {
                                         "typed binders: the solver groups the "
                                         "case variables by this concept and "
                                         "never by the name of the variable."
+                                    ),
+                                },
+                                "quantification": {
+                                    "type": "string",
+                                    "enum": list(QUANTIFICATIONS),
+                                    "description": (
+                                        "How this binder denotes its objects. "
+                                        "Required for entity typed binders: "
+                                        "arbitrary means the clause speaks of "
+                                        "an arbitrary participant of the type, "
+                                        "definite means it speaks of one "
+                                        "particular object, existential means "
+                                        "the existence of such an object is at "
+                                        "stake, multiple means the clause "
+                                        "speaks of more than one object of the "
+                                        "type, and undetermined means the "
+                                        "referent or the condition of "
+                                        "instantiation cannot be determined "
+                                        "from the text."
+                                    ),
+                                },
+                                "referent": {
+                                    "type": "string",
+                                    "description": (
+                                        "The particular object a definite "
+                                        "binder denotes.  Required when the "
+                                        "quantification is definite and empty "
+                                        "otherwise."
                                     ),
                                 },
                             },

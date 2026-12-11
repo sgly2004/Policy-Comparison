@@ -170,6 +170,8 @@ def alpha_normalize(rule: Rule) -> Rule:
             domain=b.domain,
             concept_id=b.concept_id,
             evidence=b.evidence,
+            quantification=b.quantification,
+            referent=b.referent,
         )
         for b in rule.binders
     )
@@ -232,6 +234,8 @@ def rewrite_rule(rule: Rule, symbol_map: dict, argument_maps: Optional[dict] = N
             domain=binder.domain,
             concept_id=substituted_symbol(binder.concept_id, symbol_map),
             evidence=binder.evidence,
+            quantification=binder.quantification,
+            referent=binder.referent,
         )
         for binder in rule.binders
     )
@@ -307,7 +311,42 @@ def rule_symbol_refs(rule: Rule) -> set:
     return out
 
 
-def case_key(rule: Rule, name: str) -> str:
+def referent_partition(rules: Sequence[Rule]) -> dict:
+    """The concepts whose particular objects have to be told apart.
+
+    A binder that denotes one particular object names it.  Two bindings
+    of one concept that name two different objects are two actors and
+    not one, and the case model has to keep them apart.  A concept whose
+    definite bindings all name the same object is not in the partition:
+    the one actor of the case speaks for all of them.
+
+    The partition is a property of the whole rule set and not of one
+    rule, so it is computed once and handed to case_key.
+    """
+    referents: dict = {}
+    for rule in rules:
+        for binder in rule.binders:
+            if binder.quantification != "definite":
+                continue
+            if not binder.concept_id:
+                continue
+            referent = _referent_key(binder.referent)
+            if not referent:
+                continue
+            referents.setdefault(binder.concept_id, set()).add(referent)
+    return {
+        concept: {referent: index for index, referent in enumerate(sorted(values))}
+        for concept, values in referents.items()
+        if len(values) > 1
+    }
+
+
+def _referent_key(referent: str) -> str:
+    """The key of a named object: the text without its blanks."""
+    return "".join(str(referent).split())
+
+
+def case_key(rule: Rule, name: str, partition: Optional[dict] = None) -> str:
     """The identity of the object a binder of a rule is bound to.
 
     The key is the concept the binder ranges over and the position of
@@ -316,15 +355,60 @@ def case_key(rule: Rule, name: str) -> str:
     two different rules is the same object.  The encoder and the
     relation probe use this one function, so the two of them can never
     bind the same object differently.
+
+    A binder that names one particular object is a separate actor when
+    the partition says that the concept has more than one named object:
+    the two objects are then told apart by the partition, and the
+    partition is empty for every concept that names one object only.
     """
     for binder in rule.binders:
         if binder.name != name:
             continue
+        if binder.concept_id and partition:
+            index = (partition.get(binder.concept_id) or {}).get(
+                _referent_key(binder.referent)
+            )
+            if index is not None and binder.quantification == "definite":
+                return (
+                    "concept:"
+                    + binder.concept_id
+                    + "#ref:"
+                    + str(index)
+                )
         if binder.concept_id:
             ordinal = binding_ordinals(rule).get(name, 0)
             return "concept:" + binder.concept_id + "#" + str(ordinal)
         return "name:" + name
     return "name:" + name
+
+
+def undetermined_binders(rule: Rule) -> list:
+    """The binders whose referent the text does not determine.
+
+    The identity of such an object is an open question: the comparison
+    that depends on it cannot be decided, and it is reported as open
+    instead of being decided by the solver.
+    """
+    return [
+        binder
+        for binder in rule.binders
+        if binder.quantification == "undetermined"
+        and binder.type.kind is ExprTypeKind.ENTITY_TYPE
+    ]
+
+
+def multiple_binders(rule: Rule) -> list:
+    """The binders that speak of more than one object of their type.
+
+    The single case model has one actor per concept and cannot carry
+    them, so the rule that binds them is not admitted.
+    """
+    return [
+        binder
+        for binder in rule.binders
+        if binder.quantification == "multiple"
+        and binder.type.kind is ExprTypeKind.ENTITY_TYPE
+    ]
 
 
 def binder_role_keys(rule: Rule) -> dict:

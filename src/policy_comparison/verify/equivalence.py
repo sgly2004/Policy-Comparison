@@ -569,6 +569,25 @@ def _compare_item(
             ),
             limitations=tuple(limitations),
         )
+    open_objects = encoder.undetermined_objects(list(rules_a) + list(rules_b))
+    if open_objects:
+        # The referent of an object is an open question: the two
+        # versions cannot be compared over an object that nobody can
+        # tell apart.  The comparison stays open instead of being
+        # decided over a situation the text does not determine.
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="not_comparable",
+            all_input_rule_ids=tuple(rule.rule_id for rule in rules_a + rules_b),
+            note=(
+                "the referent of the object bound by "
+                + ", ".join(name for _, name in open_objects[:5])
+                + " cannot be determined from the text, so the two versions "
+                + "cannot be compared"
+            ),
+            limitations=tuple(limitations),
+        )
     admission = _binding_admission(encoder, rules_a, rules_b, snapshot)
     if admission:
         return CheckResult(

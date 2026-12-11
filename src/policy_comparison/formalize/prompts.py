@@ -29,7 +29,12 @@ import json
 from .schema import LOCAL_SCHEMA_VERSION, LOCAL_BUNDLE_SCHEMA
 
 #: Version of the prompt.  Bumping it invalidates the cached answers.
-FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.2"
+#:
+#: 2.3 adds the denotation of an entity binder (rule 15): how the clause
+#: denotes the objects it binds, and which particular object a definite
+#: binder names.  The case model of the run reads the denotation of an
+#: object from the formalisation and from nothing else.
+FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.3"
 
 #: The system prompt.  It is fixed for the whole run and its hash is part
 #: of the run fingerprint.
@@ -54,6 +59,7 @@ FORMALIZER_SYSTEM = """你是企业制度条款的形式化器。你把一条已
 12. 在公式的 guard 中用 and(条件, not(例外)) 排除例外。只输出一份公式，不重复输出 activation、condition、consequent 或 exceptions。
 13. 多条义务要拆成多条 rule，不要合并成一条；条件不同就不能合并。
 14. 方向不能反：A 时必须做 B，写成 implies(A, B)；无条件的必须做，写成 implies(true, B)；A 时不得 B，写成 implies(A, not B)。只有当 A 时才可做 B，应保留 A 是 B 的必要条件。
+15. 实体 binder 必须声明 quantification，说明条款如何指称它绑定的对象：arbitrary=条款指向该类型的任意一个参与者（泛指）；definite=条款指向一个特定对象（同时用 referent 写明是哪一个，如“本项目的采购人”）；existential=条款关乎这类对象的存在；multiple=条款同时指向同一类型的多个对象；undetermined=原文的指称或实例化条件无法确定，无法判断它指向哪个对象。写 definite 必须同时写 referent。原文只说“本方”“对方”“前款当事人”却无法确定是哪一个时写 undetermined，不要用 arbitrary 代替；原文泛指某类主体时写 arbitrary。
 
 输出前自检：每条 rule 的公式里引用的概念 id 都必须在 concepts 里出现；每个 quote 都能在原文里逐字找到；没有凭空增加原文没有的主体、金额、天数或条件。"""
 
@@ -146,7 +152,7 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "O",
       "name": "100万元以上货物服务必须公开招标",
-      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
       "formula": {"op": "implies", "args": [
         {"op": "gt", "args": [
           {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
@@ -163,7 +169,7 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "P",
       "name": "100万元以下可以采用非公开方式",
-      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
       "formula": {"op": "implies", "args": [
         {"op": "lt", "args": [
           {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
@@ -180,7 +186,7 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "O",
       "name": "单一来源采购须说明理由并报批",
-      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
       "formula": {"op": "implies", "args": [
         {"op": "apply", "symbol": "c3", "args": [{"op": "var", "name": "x"}]},
         {"op": "apply", "symbol": "c4", "args": [{"op": "var", "name": "x"}]}
@@ -253,7 +259,7 @@ prohibited_actions: 擅自变更采购方式
       "kind": "norm",
       "modality": "O",
       "name": "各部门应当严格执行本制度",
-      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
       "formula": {"op": "implies", "args": [
         {"op": "lit", "value": true, "type": "bool"},
         {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]}
@@ -267,7 +273,7 @@ prohibited_actions: 擅自变更采购方式
       "kind": "norm",
       "modality": "F",
       "name": "不得擅自变更采购方式",
-      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
       "formula": {"op": "implies", "args": [
         {"op": "lit", "value": true, "type": "bool"},
         {"op": "not", "args": [{"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]}]}
@@ -305,7 +311,7 @@ original_text:
   ],
   "rules": [
     {"id": "r0", "kind": "definition", "modality": "C", "defined_symbol": "c1",
-     "direction": "equivalent", "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+     "direction": "equivalent", "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
      "formula": {"op": "iff", "args": [
        {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
        {"op": "and", "args": [

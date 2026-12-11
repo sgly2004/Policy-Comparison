@@ -62,7 +62,7 @@ def _answer(**overrides):
                 "kind": "norm",
                 "modality": "O",
                 "name": "100万元以上必须公开招标",
-                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
                 "formula": {
                     "op": "implies",
                     "args": [

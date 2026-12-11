@@ -331,6 +331,11 @@ def parse_expr(raw: Any) -> tuple:
     against the union type of the contract: the union is a subscripted
     generic and a class check against it raises a TypeError instead of
     answering the question.
+
+    The biconditional is not a node of the typed AST: it is read as the
+    two implications it stands for, the same way the formaliser reads
+    it.  A proposal that states a biconditional is therefore applied
+    and not refused because of a node that does not exist.
     """
     if raw is None:
         return None, "the operation has no expression"
@@ -340,8 +345,38 @@ def parse_expr(raw: Any) -> tuple:
         try:
             return ExprAdapter.rebuild(raw), ""
         except Exception as exc:  # noqa: BLE001
+            if str(raw.get("op") or "") == "iff":
+                return _parse_iff(raw)
             return None, "the expression could not be read: " + str(exc)[:120]
     return None, "the expression is neither a mapping nor an expression"
+
+
+def _parse_iff(raw: dict) -> tuple:
+    """Read a biconditional as the two implications it stands for."""
+    args = raw.get("args") or []
+    if len(args) != 2:
+        return None, "the biconditional needs exactly two operands"
+    left, error = parse_expr(args[0])
+    if left is None:
+        return None, error
+    right, error = parse_expr(args[1])
+    if right is None:
+        return None, error
+    try:
+        forward = ExprAdapter.rebuild(
+            {"op": "implies", "args": [left, right], "type": {"kind": "bool"}}
+        )
+        backward = ExprAdapter.rebuild(
+            {"op": "implies", "args": [right, left], "type": {"kind": "bool"}}
+        )
+        return (
+            ExprAdapter.rebuild(
+                {"op": "and", "args": [forward, backward], "type": {"kind": "bool"}}
+            ),
+            "",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return None, "the biconditional could not be read: " + str(exc)[:120]
 
 
 #: The structure of one operation, by operation.  The prompt of the
@@ -361,13 +396,53 @@ OPERATION_SCHEMA: dict = {
     "mark_unknown": "lhs=the id of the pending semantic",
 }
 
+#: The operators an expression of an operation may use.  The list
+#: is the vocabulary of the typed AST and of nothing else: the prompt of
+#: the diagnosis and the transaction of the patch read this one list, so
+#: that a proposal can never state an operator the knowledge base cannot
+#: hold.
+ALLOWED_EXPRESSION_OPS = (
+    "literal",
+    "var",
+    "apply",
+    "not",
+    "and",
+    "or",
+    "implies",
+    "eq",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "add",
+    "sub",
+    "mul_const",
+)
+
+#: The type kinds an expression of an operation may carry.
+ALLOWED_EXPRESSION_TYPE_KINDS = (
+    "bool",
+    "entity_type",
+    "int",
+    "rational",
+    "enum",
+    "time_point",
+    "duration",
+    "unknown",
+)
+
 #: The syntax of the expressions the operations carry.
 EXPRESSION_SYNTAX = (
     "formula 和 guard 是 IR 表达式，写作 JSON 对象："
-    "{\"op\": \"literal|var|apply|not|and|or|implies|eq|lt|le|gt|ge|add|sub|mul_const\", ...}；"
-    "变量写作 {\"op\":\"var\",\"name\":\"x\",\"type\":{\"kind\":\"entity_type|int|rational|bool\"}}；"
+    "{\"op\": \""
+    + "|".join(ALLOWED_EXPRESSION_OPS)
+    + "\", ...}；"
+    "变量写作 {\"op\":\"var\",\"name\":\"x\",\"type\":{\"kind\":\""
+    + "|".join(ALLOWED_EXPRESSION_TYPE_KINDS)
+    + "\"}}；"
     "谓词写作 {\"op\":\"apply\",\"symbol_id\":\"K:...\",\"args\":[...],\"type\":{\"kind\":\"bool\"}}；"
-    "and/or/not/implies 写作 {\"op\":\"...\",\"args\":[...],\"type\":{\"kind\":\"bool\"}}。"
+    "and/or/not/implies 写作 {\"op\":\"...\",\"args\":[...],\"type\":{\"kind\":\"bool\"}}；"
+    "没有 iff 算子：双向蕴含写成 and(implies(A,B), implies(B,A))。"
 )
 
 

@@ -281,6 +281,33 @@ class ScopedSymbol(BaseModel):
         return self
 
 
+#: How a binder denotes its objects.  The formalisation of the
+#: clause states it, and the case model reads it: the identity of an
+#: object, the admission of the rule and the verdict of a comparison all
+#: depend on it.  It is never inferred from the name of the variable.
+#:
+#: * arbitrary -- the clause speaks of an arbitrary participant of the
+#:   type.  Two binders of the same concept in the same business role
+#:   denote the same actor of the case.
+#: * definite -- the clause speaks of one particular object.  The object
+#:   is named by the referent, so that two particular objects of one
+#:   concept do not collapse into one actor.
+#: * existential -- the clause is about the existence of such an object.
+#: * multiple -- the clause speaks of more than one object of the type.
+#:   The single case model has one actor per concept and cannot carry
+#:   them, so the rule is not admitted.
+#: * undetermined -- the referent or the condition of instantiation
+#:   cannot be determined from the text.  The identity of the object is
+#:   an open question and the comparison that depends on it stays open.
+QUANTIFICATIONS = (
+    "arbitrary",
+    "definite",
+    "existential",
+    "multiple",
+    "undetermined",
+)
+
+
 class Binder(BaseModel):
     """A bound variable of a rule with its type and optional finite domain."""
 
@@ -291,11 +318,23 @@ class Binder(BaseModel):
     domain: Optional[tuple[str, ...]] = None
     concept_id: Optional[str] = None
     evidence: tuple[EvidenceRef, ...] = ()
+    #: How the binder denotes its objects.  Stated by the formalisation
+    #: of the clause, never guessed.
+    quantification: str = "arbitrary"
+    #: The particular object a definite binder denotes.
+    referent: str = ""
 
     @model_validator(mode="after")
     def _check(self) -> "Binder":
         if self.domain is not None and self.type.kind is not ExprTypeKind.ENUM:
             raise ValueError("binder domain only allowed for enum-typed binders")
+        if self.quantification not in QUANTIFICATIONS:
+            raise ValueError(
+                "the quantification " + repr(self.quantification) + " is not one of "
+                + ", ".join(QUANTIFICATIONS)
+            )
+        if self.quantification == "definite" and not self.referent.strip():
+            raise ValueError("a definite binder must name the object it denotes")
         return self
 
 

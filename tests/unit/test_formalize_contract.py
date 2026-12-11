@@ -127,7 +127,7 @@ def _answer(**overrides) -> dict:
                 "kind": "norm",
                 "modality": "O",
                 "name": "100万元以上必须公开招标",
-                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
                 "formula": {
                     "op": "implies",
                     "args": [
@@ -146,7 +146,7 @@ def _answer(**overrides) -> dict:
                 "kind": "definition",
                 "modality": "C",
                 "name": "重大采购项目的定义",
-                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
                 "defined_symbol": "c3",
                 "direction": "equivalent",
                 "formula": {
@@ -408,7 +408,7 @@ def test_a_prohibition_keeps_the_banned_action_as_the_consequent():
             "kind": "norm",
             "modality": "F",
             "name": "不得擅自变更采购方式",
-            "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+            "binders": [{"name": "x", "type": "entity_type", "concept": "c0", "quantification": "arbitrary"}],
             "formula": {
                 "op": "implies",
                 "args": [
@@ -526,8 +526,8 @@ def test_the_compiled_rules_agree_with_their_formula():
 
 
 def test_the_schema_version_and_the_prompt_version_were_bumped():
-    assert LOCAL_SCHEMA_VERSION == "pc-local-bundle/2.2"
-    assert FORMALIZER_PROMPT_VERSION == "pc-formalizer/2.2"
+    assert LOCAL_SCHEMA_VERSION == "pc-local-bundle/2.3"
+    assert FORMALIZER_PROMPT_VERSION == "pc-formalizer/2.3"
     assert prompt_hash() != OLD_PROMPT_HASH
 
 
@@ -537,6 +537,14 @@ def test_the_schema_declares_the_new_fields():
     assert rule_properties["direction"]["enum"] == ["equivalent", "implies", "disjoint"]
     binder_properties = rule_properties["binders"]["items"]["properties"]
     assert binder_properties["concept"]["type"] == "string"
+    assert binder_properties["quantification"]["enum"] == [
+        "arbitrary",
+        "definite",
+        "existential",
+        "multiple",
+        "undetermined",
+    ]
+    assert binder_properties["referent"]["type"] == "string"
 
 
 def test_the_prompt_demands_the_new_fields():
@@ -551,6 +559,9 @@ def test_the_prompt_demands_the_new_fields():
         for rule in json.loads(message["content"])["rules"]
     ]
     assert all(binder["concept"] for rule in rules for binder in rule["binders"])
+    assert all(
+        binder["quantification"] for rule in rules for binder in rule["binders"]
+    )
     definition = next(rule for rule in rules if rule["kind"] == "definition")
     assert definition["defined_symbol"]
     assert definition["formula"]["op"] == "iff"

@@ -1,7 +1,7 @@
 {
   "baseline_commit": "06cb21f3f8a9b4a5c60a098b44b3324eb4ba535c",
   "branch": "main",
-  "head_commit": "402cc7996cbaa12fe16c29b10841dee88518e862",
+  "head_commit": "f5f3d18c7fe7efdec57f33b03805f9beda179aaa",
   "verification": "第三轮技术验证 (Issue #1-#6 的 R0-01..R5-04 共 23 项新增验收)",
   "approval": "验收由用户最终确认, 本文件不代替关闭 Issue",
   "model_and_prompt": {
@@ -15,7 +15,7 @@
     "z3": "4.x",
     "lean": "4.36.0 (~/.elan)"
   },
-  "test": "441 tests collected in 0.46s",
+  "test": "442 tests collected in 0.45s",
   "rows": [
     {
       "id": "M0-01",
@@ -371,9 +371,7 @@
     {
       "id": "R2-02",
       "requirement": "E1-E5 全部实际运行, 逐例 error taxonomy, 判定下一步依据",
-      "result": [
-        "E3 slotF1=0.6714 行为=0.4295 基础设施失败=0; E1 有错误归因 0/0 条; 缺失臂: E1, E2L, E2, E4, E5; 真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker"
-      ],
+      "result": "E4 slotF1=0.7281 行为=0.6174 基础设施失败=0; E1 有错误归因 0/0 条; 缺失臂: E1, E2L, E2, E3, E5; 真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker",
       "status": "BLOCKED",
       "source": "scripts/run_m2_ablation.py、compiler/error_taxonomy.py",
       "command": ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm --arms E1,E2L,E2,E3,E4,E5 --max-workers 1 --resume --semantic-endpoint http://127.0.0.1:19011 --out artifacts/local/m2/ablation_e1_e5.json",
@@ -490,9 +488,7 @@
     {
       "id": "R5-03",
       "requirement": "分别报告首次语义建模成本、规范编译成本、核验成本与增量更新成本",
-      "result": [
-        "语义建模: 4 臂, llm_test_v2:A llm 调用 0, llm_test_v2:B llm 调用 0, semantic_arms:H llm 调用 0, semantic_arms:S llm 调用 0; 规范编译: free 165813 tok / 409.64 s, registry 145426 tok / 238.01 s, registry+review 688618 tok / 665.5 s; 核验: A 72437 tok, B 72791 tok, C 74155 tok, D 0 tok; 增量: 18.828 ms vs 全量 21.056 ms (加速 1.118x), 漏失效 0; 并发 4, 响应缓存 192 条; D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token"
-      ],
+      "result": "语义建模: 4 臂, llm_test_v2:A llm 调用 0, llm_test_v2:B llm 调用 0, semantic_arms:H llm 调用 0, semantic_arms:S llm 调用 0; 规范编译: free 165813 tok / 409.64 s, registry 145426 tok / 238.01 s, registry+review 688618 tok / 665.5 s; 核验: A 72437 tok, B 72791 tok, C 74155 tok, D 0 tok; 增量: 18.828 ms vs 全量 21.056 ms (加速 1.118x), 漏失效 0; 并发 4, 响应缓存 192 条; D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token",
       "status": "PASS",
       "source": "scripts/build_cost_breakdown.py、Doc/成本分项.md",
       "command": ".venv/bin/python scripts/build_cost_breakdown.py",

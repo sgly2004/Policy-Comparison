@@ -131,7 +131,7 @@ def main() -> int:
                     if missing_arms
                     else "六臂全部产出; "
                 )
-                + "真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker",
+                + "真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker"
             ),
             "PASS" if not missing_arms else "BLOCKED",
             "scripts/run_m2_ablation.py、compiler/error_taxonomy.py",
@@ -554,7 +554,7 @@ def main() -> int:
                 f"漏失效 {incremental.get('missed_invalidations')}; "
                 f"并发 {cache_info.get('concurrency')}, "
                 f"响应缓存 {cache_info.get('llm_cache_entries')} 条; "
-                "D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token",
+                "D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token"
             ),
             "PASS",
             "scripts/build_cost_breakdown.py、Doc/成本分项.md",

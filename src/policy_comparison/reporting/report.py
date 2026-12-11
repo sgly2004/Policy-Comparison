@@ -87,6 +87,116 @@ def _bundle_summary(bundles: Sequence[LocalBundle]) -> dict:
     }
 
 
+#: The wording of the limitation that names the internal rules the
+#: encoder could not read.
+_OMITTED_MARKER = "internal rules could not be encoded"
+
+
+def _unsupported_of(snapshot: Optional[KnowledgeSnapshot]) -> dict:
+    """The rules of a snapshot that do not type check.
+
+    They are kept in the knowledge base, so that the gap stays visible,
+    but they are not valid constraints of the solver: the constraint
+    they would have stated is missing from the domain of the run.
+    """
+    if snapshot is None:
+        return {}
+    out: dict = {}
+    for rule in snapshot.unsupported_norms:
+        out[rule.rule_id] = rule.unresolved[-1] if rule.unresolved else ""
+    return out
+
+
+def _omitted_internal(limitations: Sequence) -> list:
+    """The internal rules that the encoder could not read.
+
+    The limitation of a check result names them: they are the rules
+    that are not part of the domain of that result.
+    """
+    out: list = []
+    for limitation in limitations or ():
+        text = str(limitation)
+        if _OMITTED_MARKER not in text:
+            continue
+        for rule_id in text.split(": ", 1)[-1].split(", "):
+            rule_id = rule_id.strip()
+            if rule_id:
+                out.append(rule_id)
+    return out
+
+
+def _incompleteness(snapshots: dict, results: Sequence) -> dict:
+    """The internal constraints that are not part of the solver domain.
+
+    A rule that does not type check is kept in the knowledge base and it
+    is not a valid constraint of the solver.  The domain of the run is
+    therefore incomplete, and a counterexample found under a missing
+    constraint may be an artefact of the omission and not a real
+    difference.  The report says so and names the missing constraints.
+    """
+    gaps = {name: _unsupported_of(snapshot) for name, snapshot in snapshots.items()}
+    omitted: list = []
+    incomplete_results = 0
+    for result in results:
+        ids = _omitted_internal(getattr(result, "limitations", ()))
+        if ids:
+            incomplete_results += 1
+            omitted.extend(ids)
+    missing = sorted({rule_id for gap in gaps.values() for rule_id in gap})
+    complete = not missing and not omitted
+    marker = ""
+    if not complete:
+        parts: list = []
+        if missing:
+            parts.append(
+                str(len(missing))
+                + " internal constraints do not type check and are therefore not "
+                "part of the domain"
+            )
+        if omitted:
+            parts.append(
+                str(len(set(omitted)))
+                + " internal constraints could not be encoded and are therefore "
+                "not part of the domain"
+            )
+        marker = (
+            "the domain of the solver is incomplete: "
+            + "; ".join(parts)
+            + ". A counterexample found under an incomplete domain may be an "
+            "artefact of the omission and not a real difference"
+        )
+    return {
+        "complete": complete,
+        "marker": marker,
+        "unsupported_norms": gaps,
+        "omitted_internal_constraints": sorted(set(omitted)),
+        "results_with_an_incomplete_domain": incomplete_results,
+    }
+
+
+def _domain_gap(result: Any, gaps_by_hash: dict) -> str:
+    """Why the domain of one result was incomplete, or an empty string."""
+    gap = gaps_by_hash.get(getattr(result, "snapshot_hash", "") or "")
+    if gap:
+        return (
+            "the domain of this result did not contain "
+            + str(len(gap))
+            + " internal constraints that do not type check: "
+            + ", ".join(sorted(gap)[:10])
+            + "; a counterexample found under an incomplete domain may be an "
+            "artefact of the omission and not a real difference"
+        )
+    omitted = sorted(set(_omitted_internal(getattr(result, "limitations", ()))))
+    if omitted:
+        return (
+            "the domain of this result did not contain "
+            + str(len(omitted))
+            + " internal constraints that the encoder could not read: "
+            + ", ".join(omitted[:10])
+        )
+    return ""
+
+
 def build_report(
     *,
     config: Any,
@@ -187,6 +297,15 @@ def build_report(
     }
     if correspondence is not None:
         summary["correspondence"] = correspondence.get("statistics", {})
+    # The domain of the solver may be incomplete: the rules that do not
+    # type check are not part of it, and a counterexample found under a
+    # missing constraint may be an artefact of the omission.  The report
+    # says so, and it names the constraints that are missing.
+    incompleteness = _incompleteness(
+        {"K0": k0, "Kf": kf, "Kfinal": kfinal},
+        list(equivalence) + list(compliance),
+    )
+    summary["incompleteness"] = incompleteness
 
     review_packet = _review_packet(
         clauses_by_id, equivalence, compliance, issues, patches, k0, kf, kfinal
@@ -205,6 +324,7 @@ def build_report(
             "Kf": _snapshot_summary(kf),
             "Kfinal": _snapshot_summary(kfinal),
         },
+        "incompleteness": incompleteness,
         "equivalence": [r.model_dump(mode="json") for r in equivalence],
         "compliance": [r.model_dump(mode="json") for r in compliance],
         "checkpoints": {
@@ -284,8 +404,17 @@ def _review_packet(
 
     The record carries the original text, the witness and the rule ids, so
     that an external reviewer can check the finding without the pipeline.
+    A finding that was made under an incomplete domain says so: the
+    constraint that was missing may be the reason of the counterexample.
     """
     packet: list = []
+    gaps_by_hash: dict = {}
+    for snapshot in (k0, kf, kfinal):
+        if snapshot is None:
+            continue
+        gap = _unsupported_of(snapshot)
+        if gap:
+            gaps_by_hash[snapshot.hash()] = gap
     by_query: dict = {}
     for issue in issues:
         by_query.setdefault(issue.origin_query, []).append(issue)
@@ -301,6 +430,7 @@ def _review_packet(
             if result.disposition in ("gap_candidate", "conflict", "permission_restricted")
             else "unresolved_case"
         )
+        gap = _domain_gap(result, gaps_by_hash)
         packet.append(
             {
                 "kind": kind,
@@ -320,6 +450,8 @@ def _review_packet(
                 "note": result.note,
                 "diagnostics": _records(by_query.get(result.query_id, [])),
                 "limitations": list(result.limitations),
+                "domain_incomplete": bool(gap),
+                "domain_incomplete_reason": gap,
             }
         )
     for result in equivalence:
@@ -331,6 +463,7 @@ def _review_packet(
             if result.disposition == "not_equivalent"
             else "fidelity_unresolved"
         )
+        gap = _domain_gap(result, gaps_by_hash)
         packet.append(
             {
                 "kind": kind,
@@ -345,6 +478,8 @@ def _review_packet(
                 "witness": result.witness or {},
                 "note": result.note,
                 "diagnostics": _records(by_query.get(result.query_id, [])),
+                "domain_incomplete": bool(gap),
+                "domain_incomplete_reason": gap,
             }
         )
     for snapshot, name in ((k0, "K0"), (kf, "Kf"), (kfinal, "Kfinal")):

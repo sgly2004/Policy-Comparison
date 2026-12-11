@@ -521,7 +521,10 @@ class Optimizer:
     ) -> list:
         """The pending semantics that bear on an issue."""
         rules_by_id = {
-            rule.rule_id: rule for rule in list(snapshot.i_norms) + list(snapshot.e_norms)
+            rule.rule_id: rule
+            for rule in list(snapshot.i_norms)
+            + list(snapshot.e_norms)
+            + list(snapshot.unsupported_norms)
         }
         symbols: set = set(issue.symbol_ids)
         for rule_id in issue.rule_ids:
@@ -698,6 +701,12 @@ class Optimizer:
                 )
             decision.after_hash = snapshot.hash()
             return decision
+        # The rules of the items of the issue that do not type check
+        # are revision targets: they are kept in the knowledge base, and
+        # the diagnosis has to see them and be able to name them, or the
+        # gap could never be repaired.
+        issue, unsupported_targets = _with_unsupported_targets(issue, snapshot)
+        decision.detail["unsupported_targets"] = unsupported_targets
         diagnoser = Diagnoser(self.client(), store=self.store)
         outcome = diagnoser.diagnose(
             issue,
@@ -1167,6 +1176,33 @@ def _quotes_verified(outcome: Any, bundle: Any) -> bool:
     return any(any(quote in text for text in texts) for quote in quotes)
 
 
+def _with_unsupported_targets(issue: DiagnosticIssue, snapshot: Any) -> tuple:
+    """The issue, with the rules of its items that do not type check.
+
+    A rule that does not type check is not a valid rule of the library,
+    but it is kept in the knowledge base and it is still a revision
+    target: the diagnosis has to see it and be able to name it, or the
+    gap could never be repaired.
+    """
+    items = items_of(issue)
+    if not items:
+        return issue, []
+    targets = [
+        rule
+        for rule in list(getattr(snapshot, "unsupported_norms", ()) or ())
+        if set(rule.item_ids) & items
+    ]
+    if not targets:
+        return issue, []
+    ids = list(issue.rule_ids)
+    for rule in targets:
+        if rule.rule_id not in ids:
+            ids.append(rule.rule_id)
+    return issue.model_copy(update={"rule_ids": tuple(ids)}), [
+        rule.rule_id for rule in targets
+    ]
+
+
 def _operations_with_evidence(outcome: Any, bundle: Any) -> list:
     """The operations of the diagnosis, with the evidence they cite.
 
@@ -1214,7 +1250,10 @@ def _touches_the_shared_knowledge(operations: Sequence, snapshot: Any) -> bool:
     really changed.
     """
     shared_rules = {
-        rule.rule_id for rule in list(snapshot.i_norms) + list(snapshot.e_norms)
+        rule.rule_id
+        for rule in list(snapshot.i_norms)
+        + list(snapshot.e_norms)
+        + list(snapshot.unsupported_norms)
     }
     for operation in operations:
         op = str(operation.get("op") or "")

@@ -138,6 +138,10 @@ def rule_payload(rule) -> dict:
             for binder in rule.binders
         ],
         "formula": render_term(rule.formula),
+        # The reason a rule does not type check travels with it: a
+        # revision that repairs the rule has to know what is wrong
+        # with it.
+        "unresolved": list(rule.unresolved),
     }
 
 
@@ -189,9 +193,18 @@ def rules_payload(
     binders and the modality, and not only the ids.  The rule the issue
     is about therefore comes first and is never dropped by the limit: a
     truncated list without its subject is a diagnosis of nothing.
+
+    The rules that do not type check are part of the payload as well.
+    They are not valid rules of the library, but they are kept in the
+    knowledge base, and a revision may name them: a rule that can only
+    be moved out of the valid set could never be repaired.
     """
     ids = {str(x) for x in issue.rule_ids}
-    rules = list(snapshot.i_norms) + list(snapshot.e_norms)
+    rules = (
+        list(snapshot.i_norms)
+        + list(snapshot.e_norms)
+        + list(snapshot.unsupported_norms)
+    )
     out: list = []
     seen: set = set()
 
@@ -244,11 +257,18 @@ def allowed_vocabulary(
     issue, so its rules and its local symbols are part of the
     vocabulary: a local symbol of the independent version that has no
     binding yet is exactly what a rebind has to name.
+
+    The rules that do not type check are part of the vocabulary too.
+    They are kept in the knowledge base, they are named in the payload
+    of the issue and a revision may name them, so that a rule which was
+    moved out of the valid set can come back into it.
     """
     items = items_of(issue)
     rules = [
         rule
-        for rule in list(snapshot.i_norms) + list(snapshot.e_norms)
+        for rule in list(snapshot.i_norms)
+        + list(snapshot.e_norms)
+        + list(snapshot.unsupported_norms)
         if not items or (set(rule.item_ids) & items)
     ]
     rule_ids = [rule.rule_id for rule in rules]

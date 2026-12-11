@@ -50,6 +50,27 @@ external obligations are checked against it there.  Whether the internal
 scope carries the external scope over is a question of its own, and it is
 not asked here.
 
+Which clause is that declaration is decided by what the clause is about
+and not by the shape of its formula.  The applicability declaration is
+the statement in which the regulation itself is the subject: "this
+specification applies to the projects of the first class".  A clause
+about another particular object is a different thing, however
+constitutive it is and however particular its object: "the company is a
+wholly owned subsidiary of the group" is a fact about the company and
+"the general manager's office meeting is the decision body of the
+company" is a definition of that body.  Neither of them states the
+applicability of the regulation, and neither of them is treated as one.
+
+The applicability of a target is decided in the same way.  Where the
+objects of the scope and the objects of the target are one actor of the
+case model, the scope restricts the target and the restriction is
+decided with the solver.  Where they are two actors, the scope cannot
+say anything about this target: the applicability of the target with
+respect to the scope of the regulation is an open question.  It then
+stays open, and no verdict is produced that would rest on an
+applicability nobody established -- neither "not applicable" nor
+"covered" nor "a gap".
+
 The reference is the semantic based automated reasoning of Zelkova
 (FMCAD 2018): the comparison is a mathematical implication, and the
 unknown case is kept.
@@ -73,6 +94,34 @@ from .solver import (
 )
 
 
+#: The designations a regulation uses for itself in its own text.  The
+#: applicability declaration is the statement in which the regulation is
+#: the subject, and the regulation names itself when it does so.  The
+#: list is a property of the drafting convention of the source language
+#: and not of a business domain: it names no organisation, no project and
+#: no amount.  "本公司", "本单位" and "本部门" are deliberately not in
+#: it: they are objects of the regulation and not the regulation.
+REGULATION_DESIGNATIONS = (
+    "本规范",
+    "本标准",
+    "本规程",
+    "本规则",
+    "本细则",
+    "本办法",
+    "本规定",
+    "本制度",
+    "本条例",
+    "本章程",
+    "本守则",
+    "本指引",
+    "本导则",
+    "本方案",
+    "本手册",
+    "本文件",
+    "本通知",
+)
+
+
 def _mentions_variable(expr: Expr, names: set) -> bool:
     """Whether the expression speaks about one of the named objects."""
     if expr.op == "var":
@@ -80,14 +129,47 @@ def _mentions_variable(expr: Expr, names: set) -> bool:
     return any(_mentions_variable(arg, names) for arg in expr.args)
 
 
+def _regulation_subject(rule: Rule) -> Optional[str]:
+    """The binder that stands for the regulation the clause comes from.
+
+    The applicability declaration of a regulation is the statement in
+    which the regulation is the subject: "this specification applies to
+    the projects of the first class".  The subject is therefore the
+    particular object the clause is about, and the regulation is the
+    document the clause comes from.
+
+    A regulation names itself in its own text, and the designation it
+    uses for itself is the source information that says the subject is
+    the regulation.  A clause about another particular object names that
+    object and not the regulation: "the company is a wholly owned
+    subsidiary of the group" is a fact about the company, and "the
+    general manager's office meeting is the decision body of the
+    company" is a definition of that body.  Neither of them states the
+    applicability of the regulation, however constitutive it is and
+    however particular its object.
+    """
+    for binder in rule.binders:
+        if binder.quantification != "definite":
+            continue
+        referent = binder.referent.strip()
+        if not referent:
+            continue
+        if referent in REGULATION_DESIGNATIONS:
+            return binder.name
+    return None
+
+
 def _scope_statement(rule: Rule) -> bool:
     """Whether the rule states the applicability of its own regulation.
 
     A constitutive rule states what the terms of the regulation mean; it
-    imposes no duty on anybody.  A constitutive rule whose consequent
-    names the regulation itself -- an object that the text states as one
-    particular thing -- states the scope of the regulation: the classes
-    of objects the regulation applies to.
+    imposes no duty on anybody.  A constitutive rule whose subject is
+    the regulation itself states the scope of the regulation: the
+    classes of objects the regulation applies to.  The subject has to
+    be the regulation and the statement has to be about the objects the
+    regulation applies to; a constitutive statement about another
+    particular object is a fact or a definition and not an applicability
+    declaration.
 
     Such a statement is not a requirement that the internal rules have
     to entail.  The internal rules are not asked to repeat the
@@ -99,18 +181,19 @@ def _scope_statement(rule: Rule) -> bool:
         return False
     if rule.modality is not Modality.CONSTITUTIVE:
         return False
-    named = {
-        binder.name
-        for binder in rule.binders
-        if binder.quantification == "definite" and binder.referent.strip()
-    }
-    if not named:
+    subject = _regulation_subject(rule)
+    if subject is None:
         return False
     try:
         _guard, consequent = norm_projection(rule)
     except ValueError:
         return False
-    return _mentions_variable(consequent, named)
+    if not _mentions_variable(consequent, {subject}):
+        return False
+    # the declaration states which objects the regulation applies to:
+    # it relates the regulation to another object of the clause
+    others = {binder.name for binder in rule.binders} - {subject}
+    return bool(others) and _mentions_variable(consequent, others)
 
 
 def _document_of(rule: Rule) -> str:
@@ -197,12 +280,12 @@ def _scope_membership(
             continue
         try:
             guard, _consequent = norm_projection(entry)
-        except ValueError:
-            continue
-        try:
-            terms.append(encoder.rule_expr(entry, guard))
-        except UnsupportedFragment:
-            return None
+        except ValueError as exc:
+            raise UnsupportedFragment(
+                "the scope of the regulation has no implication formula",
+                str(exc),
+            )
+        terms.append(encoder.rule_expr(entry, guard))
     if not terms:
         return None
     return z3.And(*terms)
@@ -553,10 +636,46 @@ def _check_target(
     # The scope of the regulation is the condition under which this
     # target takes effect.  It is assumed as that condition and never as
     # the requirement that is being checked.
-    scope_limitations = list(limitations)
     if scope:
         try:
             scope_term = _scope_activation(encoder, scope)
+        except UnsupportedFragment as exc:
+            return CheckResult(
+                **base,
+                status=STATUS_UNSUPPORTED,
+                disposition="unsupported",
+                note=(
+                    "the scope of the regulation could not be encoded, so the "
+                    "condition under which the target takes effect is unknown: "
+                    + (exc.reason + " " + exc.detail).strip()
+                ),
+                limitations=limitations,
+            )
+        if not _object_overlap(encoder, scope, rule):
+            # The scope speaks about other actors of the case model than
+            # the target does: the objects of the scope and the objects
+            # of the target are not one actor, so the scope cannot say
+            # anything about this target.  The applicability of the
+            # target with respect to the scope of the regulation is then
+            # an open question, and it stays open here.  A verdict that
+            # rests on an applicability nobody established would be a
+            # verdict about a situation the text does not determine:
+            # neither "not applicable" nor "covered" nor "a gap" is
+            # reported for such a target.
+            return CheckResult(
+                **base,
+                status=STATUS_UNKNOWN,
+                disposition="applicability_undetermined",
+                note=(
+                    "the scope of the regulation speaks about other actors of the "
+                    "case model than the target does, so the objects of the scope "
+                    "and the objects of the target are not one actor and the "
+                    "applicability of the target is not established: the coverage "
+                    "of the target is not decided"
+                ),
+                limitations=limitations,
+            )
+        try:
             membership = _scope_membership(encoder, scope, rule)
         except UnsupportedFragment as exc:
             return CheckResult(
@@ -577,14 +696,6 @@ def _check_target(
             # one actor: the target binds the objects in the scope of
             # the regulation and not the objects outside of it.
             activation = z3.And(activation, membership)
-        elif not _object_overlap(encoder, scope, rule):
-            scope_limitations.append(
-                "the scope of the regulation speaks about other actors of the case "
-                "model than the target does, so the scope cannot restrict this "
-                "target in this model: the objects of the scope and the objects of "
-                "the target are not one actor"
-            )
-    limitations = tuple(scope_limitations)
 
     terms: dict = {}
     for label, term in internal_set.constraints:

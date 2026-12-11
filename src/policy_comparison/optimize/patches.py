@@ -807,6 +807,10 @@ class PatchValidator:
         pending = list(base.pending_semantics)
         i_norms = list(base.i_norms)
         e_norms = list(base.e_norms)
+        # the rules that do not type check: they stay in the knowledge
+        # base, they are not valid rules of the library, and a revision
+        # may bring them back into it
+        unsupported = list(base.unsupported_norms)
         # the revisions of the independent formalisation that the
         # working knowledge state already carries
         independent = list(base.independent_norms)
@@ -824,9 +828,10 @@ class PatchValidator:
                     pending,
                     i_norms,
                     e_norms,
+                    unsupported,
                     error,
                 ) = self._merge(
-                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, unsupported, operation
                 )
             elif op == "split":
                 (
@@ -838,9 +843,10 @@ class PatchValidator:
                     pending,
                     i_norms,
                     e_norms,
+                    unsupported,
                     error,
                 ) = self._split(
-                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, unsupported, operation
                 )
             elif op == "rebind":
                 (
@@ -852,9 +858,10 @@ class PatchValidator:
                     pending,
                     i_norms,
                     e_norms,
+                    unsupported,
                     error,
                 ) = self._rebind(
-                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, unsupported, operation
                 )
             elif op == "add_or_revise_definition":
                 definitions, facts, error = self._definition(definitions, facts, operation)
@@ -863,8 +870,23 @@ class PatchValidator:
                     base, relations, facts, argument_maps, operation
                 )
             elif op == "revise_norm":
-                i_norms, e_norms, independent, error = self._revise_norm(
-                    snapshot, i_norms, e_norms, independent, operation
+                (
+                    i_norms,
+                    e_norms,
+                    unsupported,
+                    definitions,
+                    facts,
+                    independent,
+                    error,
+                ) = self._revise_norm(
+                    snapshot,
+                    i_norms,
+                    e_norms,
+                    unsupported,
+                    definitions,
+                    facts,
+                    independent,
+                    operation,
                 )
             elif op == "mark_unknown":
                 pending, error = self._mark_unknown(pending, operation)
@@ -875,6 +897,15 @@ class PatchValidator:
         if argument_maps:
             i_norms = rewrite_rules(i_norms, {}, argument_maps)
             e_norms = rewrite_rules(e_norms, {}, argument_maps)
+        # The reason of a rule that came back into the valid set is
+        # not a gap of the knowledge base any more.  The other reasons
+        # stay: the revision did not repair them.
+        still_unsupported = {rule.rule_id for rule in unsupported}
+        repaired = {
+            rule.unresolved[-1]
+            for rule in base.unsupported_norms
+            if rule.rule_id not in still_unsupported and rule.unresolved
+        }
         data = {
             "canonical_symbols": tuple(symbols.values()),
             "local_to_canonical": tuple(mappings),
@@ -884,7 +915,11 @@ class PatchValidator:
             "pending_semantics": tuple(pending),
             "i_norms": tuple(i_norms),
             "e_norms": tuple(e_norms),
+            "unsupported_norms": tuple(unsupported),
             "independent_norms": tuple(independent),
+            "unresolved": tuple(
+                entry for entry in base.unresolved if entry not in repaired
+            ),
             "revision": int(snapshot.revision) + 1,
             "parent_hash": snapshot.hash(),
         }
@@ -905,11 +940,22 @@ class PatchValidator:
         pending: list,
         i_norms: list,
         e_norms: list,
+        unsupported: list,
         operation: dict,
     ) -> tuple:
         lhs = str(operation.get("lhs") or "")
         rhs = str(operation.get("rhs") or "")
-        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        unchanged = (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+        )
         if lhs not in symbols or rhs not in symbols:
             return unchanged + ("the merge names a symbol that the knowledge base does not contain",)
         # The merge is a statement about two concepts, not an
@@ -978,8 +1024,20 @@ class PatchValidator:
         ]
         i_norms = rewrite_rules(i_norms, {rhs: lhs})
         e_norms = rewrite_rules(e_norms, {rhs: lhs})
+        unsupported = rewrite_rules(unsupported, {rhs: lhs})
         pending = [_rewrite_pending(entry, rhs, lhs) for entry in pending]
-        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+        return (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+            "",
+        )
 
     def _split(
         self,
@@ -991,12 +1049,23 @@ class PatchValidator:
         pending: list,
         i_norms: list,
         e_norms: list,
+        unsupported: list,
         operation: dict,
     ) -> tuple:
         target = str(operation.get("lhs") or "")
         new_id = str(operation.get("rhs") or "")
         detail = _detail_of(operation)
-        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        unchanged = (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+        )
         if target not in symbols or not new_id:
             return unchanged + ("the split names a symbol that the knowledge base does not contain",)
         if new_id in symbols:
@@ -1053,8 +1122,20 @@ class PatchValidator:
         # rule keeps its reference.
         i_norms = _rewrite_selected(i_norms, rule_ids, {target: new_id})
         e_norms = _rewrite_selected(e_norms, rule_ids, {target: new_id})
+        unsupported = _rewrite_selected(unsupported, rule_ids, {target: new_id})
         pending = [_rewrite_pending(entry, target, new_id) for entry in pending]
-        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+        return (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+            "",
+        )
 
     def _rebind(
         self,
@@ -1066,12 +1147,23 @@ class PatchValidator:
         pending: list,
         i_norms: list,
         e_norms: list,
+        unsupported: list,
         operation: dict,
     ) -> tuple:
         local_id = str(operation.get("lhs") or "")
         target = str(operation.get("rhs") or "")
         detail = _detail_of(operation)
-        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        unchanged = (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+        )
         if target not in symbols:
             return unchanged + ("the rebind names a symbol that the knowledge base does not contain",)
         record = None
@@ -1143,6 +1235,7 @@ class PatchValidator:
         if old:
             i_norms = _rewrite_selected(i_norms, rule_ids, {old: target})
             e_norms = _rewrite_selected(e_norms, rule_ids, {old: target})
+            unsupported = _rewrite_selected(unsupported, rule_ids, {old: target})
         elif self.independent_rules:
             # the rules of the independent version now speak about the
             # canonical symbol; they are recorded, not asserted.
@@ -1158,7 +1251,18 @@ class PatchValidator:
                     for rule in self.independent_rules
                     if rule.rule_id not in {r.rule_id for r in changed}
                 ] + changed
-        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+        return (
+            symbols,
+            mappings,
+            definitions,
+            relations,
+            facts,
+            pending,
+            i_norms,
+            e_norms,
+            unsupported,
+            "",
+        )
 
     def _definition(self, definitions: list, facts: list, operation: dict) -> tuple:
         detail = _detail_of(operation)
@@ -1299,6 +1403,9 @@ class PatchValidator:
         snapshot: KnowledgeSnapshot,
         i_norms: list,
         e_norms: list,
+        unsupported: list,
+        definitions: list,
+        facts: list,
         independent: list,
         operation: dict,
     ) -> tuple:
@@ -1314,11 +1421,18 @@ class PatchValidator:
         knowledge state, so that the equivalence check reads the revised
         rule.  The artefact of the run that holds the original
         formalisation is never touched.
+
+        The rules that do not type check are revision targets as well.
+        They are kept in the knowledge base, they are not valid rules
+        of the library, and a revision of one that passes the same check
+        as the admission brings it back into the valid set: the rule
+        enters the domain of the solver again.  A revision that does not
+        pass that check leaves the rule where it was, with its reason.
         """
         rule_id = str(operation.get("lhs") or "")
         detail = _detail_of(operation)
         target = None
-        for rule in list(i_norms) + list(e_norms):
+        for rule in list(i_norms) + list(e_norms) + list(unsupported):
             if rule.rule_id == rule_id:
                 target = rule
                 break
@@ -1331,23 +1445,114 @@ class PatchValidator:
                 return (
                     i_norms,
                     e_norms,
+                    unsupported,
+                    definitions,
+                    facts,
                     independent,
                     "the revision names a rule that does not exist in the shared "
                     "knowledge base nor in the independent formalisation",
                 )
             revised, error = self._revised_independent_rule(snapshot, target, detail)
             if revised is None:
-                return i_norms, e_norms, independent, error
+                return i_norms, e_norms, unsupported, definitions, facts, independent, error
             independent = [
                 rule for rule in independent if rule.rule_id != rule_id
             ] + [revised]
-            return i_norms, e_norms, independent, ""
+            return i_norms, e_norms, unsupported, definitions, facts, independent, ""
         revised, error = self._revised_rule(snapshot, target, detail)
         if revised is None:
-            return i_norms, e_norms, independent, error
+            return i_norms, e_norms, unsupported, definitions, facts, independent, error
+        if any(rule.rule_id == rule_id for rule in unsupported):
+            # The rule was not a valid rule of the library.  It comes
+            # back only when it passes the check that kept it out, and
+            # it comes back with the background record it owns.
+            ok, why = self._rule_types_ok(snapshot, revised)
+            if not ok:
+                return (
+                    i_norms,
+                    e_norms,
+                    unsupported,
+                    definitions,
+                    facts,
+                    independent,
+                    "the revised rules do not type check: " + why,
+                )
+            unsupported = [rule for rule in unsupported if rule.rule_id != rule_id]
+            if revised.side.value == "internal":
+                i_norms = list(i_norms) + [revised]
+            else:
+                e_norms = list(e_norms) + [revised]
+            definitions, facts = self._restore_background(revised, definitions, facts)
+            return i_norms, e_norms, unsupported, definitions, facts, independent, ""
         new_i = [revised if rule.rule_id == rule_id else rule for rule in i_norms]
         new_e = [revised if rule.rule_id == rule_id else rule for rule in e_norms]
-        return new_i, new_e, independent, ""
+        return new_i, new_e, unsupported, definitions, facts, independent, ""
+
+    @staticmethod
+    def _rule_types_ok(snapshot: KnowledgeSnapshot, rule: Rule) -> tuple:
+        """Whether a revised rule passes the check of the admission.
+
+        The same validator and the same table as the admission of the
+        rules: a rule that comes back into the valid set is held to the
+        standard that kept it out.
+        """
+        from ..core.validate import RuleValidator, symbol_table
+
+        validator = RuleValidator(symbol_table(snapshot.canonical_symbols))
+        report = validator.validate_rule(rule)
+        return report.ok, "; ".join(issue.message for issue in report.issues[:5])
+
+    @staticmethod
+    def _restore_background(rule: Rule, definitions: list, facts: list) -> tuple:
+        """The background record of a rule that comes back into the valid set.
+
+        A definition or a fact that does not type check is not part of
+        the background theory either.  When its rule comes back into the
+        valid set, its record comes back with it, so that the knowledge
+        base does not know a definition as a rule and not as a
+        definition at the same time.
+        """
+        from ..canonicalize.definitions import defined_symbol_of
+
+        if rule.kind is RuleKind.DEFINITION:
+            symbol_id = defined_symbol_of(rule)
+            if symbol_id is None:
+                return definitions, facts
+            definitions = [
+                record for record in definitions if record.id != "def:" + rule.rule_id
+            ]
+            definitions.append(
+                Definition(
+                    id="def:" + rule.rule_id,
+                    symbol_id=symbol_id,
+                    formula=rule.formula,
+                    scope=rule.scope_text,
+                    source_refs=tuple(rule.source_refs),
+                    status=(
+                        "validated"
+                        if rule.side.value == "internal" and not rule.scope_text
+                        else "proposed"
+                    ),
+                    direction=rule.definition_direction or "equivalent",
+                    binders=tuple(rule.binders),
+                    item_id=rule.item_ids[0] if rule.item_ids else "",
+                )
+            )
+            return definitions, facts
+        if rule.kind is RuleKind.FACT:
+            facts = [
+                record for record in facts if record.id != "fact:" + rule.rule_id
+            ]
+            facts.append(
+                Fact(
+                    id="fact:" + rule.rule_id,
+                    expr=rule.formula,
+                    source_refs=tuple(rule.source_refs),
+                    scope=rule.scope_text,
+                    status="validated",
+                )
+            )
+        return definitions, facts
 
     def _revised_rule(
         self,

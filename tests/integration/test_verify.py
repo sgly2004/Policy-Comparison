@@ -319,12 +319,13 @@ def test_a_permission_is_not_treated_as_an_obligation():
         _snapshot(concepts=concepts, i_norms=internal, e_norms=external),
         solver=_solver(),
     )
-    # a permission is not an obligation: it is never a gap, and the
-    # internal system does not narrow what the external rule permits
-    assert results[0].disposition == "permission_respected"
-    # no internal rule speaks about the permitted action, so there is
-    # nothing that could exclude an applicable scenario
-    assert results[0].status == "unsat"
+    # a permission is not an obligation: it is never a gap
+    assert results[0].disposition not in ("gap_candidate", "conflict")
+    # no internal prohibition speaks about the permitted action, so the
+    # permission can neither be confirmed nor refuted: it stays undecided
+    # instead of claiming that the right is protected
+    assert results[0].disposition == "permission_unverified"
+    assert results[0].status == "unknown"
 
 
 def test_a_permission_that_the_internal_system_forbids_is_restricted():

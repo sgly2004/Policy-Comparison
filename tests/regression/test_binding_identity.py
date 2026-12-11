@@ -14,7 +14,9 @@ expected answer is hard coded in the implementation.
 
 from __future__ import annotations
 
+from policy_comparison.canonicalize.reconcile import signature_compatible
 from policy_comparison.core.logic import (
+    AndExpr,
     ApplyExpr,
     CmpExpr,
     ImpliesExpr,
@@ -49,6 +51,7 @@ from policy_comparison.verify.equivalence import check_equivalence
 from policy_comparison.verify.solver import Z3Solver
 
 ENTITY = ValueType(kind=ExprTypeKind.ENTITY_TYPE)
+INTEGER = ValueType(kind=ExprTypeKind.INT)
 
 
 def _var(name: str = "x") -> VarExpr:
@@ -377,8 +380,14 @@ def test_an_external_requirement_is_not_a_premise_of_the_domain():
     assert target.disposition == "gap_candidate", target.note
 
 
-def test_a_permission_is_restricted_when_the_internal_system_excludes_a_case():
-    """A permission protects a right, and one allowed case is not enough."""
+def test_a_permission_is_restricted_when_the_internal_system_forbids_it():
+    """A permission protects a right, and one allowed case is not enough.
+
+    The internal system forbids what the external rule permits, so the
+    right is not carried over: the scenario in which the permitted
+    action and the forbidden behaviour hold together is a candidate
+    finding and not a business verdict.
+    """
     concepts = (
         _concept("K:s", "供应商", kind=ConceptKind.ENTITY_TYPE),
         _concept("K:qualified", "合格", params=(("x", ENTITY),)),
@@ -390,6 +399,7 @@ def test_a_permission_is_restricted_when_the_internal_system_excludes_a_case():
         _rule(
             "i1|internal|r0",
             side=Side.INTERNAL,
+            modality=Modality.PROHIBITION,
             guard=_apply("K:participate", _var("x")),
             body=_apply("K:beijing", _var("x")),
             binders=binder,
@@ -413,8 +423,15 @@ def test_a_permission_is_restricted_when_the_internal_system_excludes_a_case():
     assert results[0].witness is not None
 
 
-def test_a_permission_the_internal_system_does_not_touch_is_respected():
-    """A permission that no internal rule speaks about is not narrowed."""
+def test_a_permission_the_internal_system_does_not_touch_stays_unverified():
+    """A permission that no internal prohibition speaks about is undecided.
+
+    The internal system may forbid the permitted action in words that the
+    shared symbol space does not link to it.  The absence of a linked
+    prohibition is therefore not a proof that the right is protected:
+    the permission stays unverified instead of being reported as
+    respected.
+    """
     concepts = (
         _concept("K:s", "供应商", kind=ConceptKind.ENTITY_TYPE),
         _concept("K:qualified", "合格", params=(("x", ENTITY),)),
@@ -445,4 +462,229 @@ def test_a_permission_the_internal_system_does_not_touch_is_respected():
         _snapshot(concepts=concepts, i_norms=internal, e_norms=external),
         solver=_solver(),
     )
-    assert results[0].disposition == "permission_respected", results[0].note
+    assert results[0].disposition == "permission_unverified", results[0].note
+    assert results[0].status == "unknown"
+
+
+# -- the binding identity is the role, not the order of the conjuncts -------
+
+
+def _conjunction_rule(
+    rule_id: str,
+    *,
+    side: Side,
+    guard_items,
+    body,
+    binders,
+) -> Rule:
+    """A rule whose guard is a conjunction of two applications."""
+    guard = AndExpr(
+        args=tuple(_apply(*item) for item in guard_items),
+        type=BOOL_TYPE,
+    )
+    return Rule(
+        rule_id=rule_id,
+        kind=RuleKind.NORM,
+        modality=Modality.OBLIGATION,
+        side=side,
+        item_ids=("i1",),
+        binders=tuple(binders),
+        formula=ImpliesExpr(args=(guard, body), type=BOOL_TYPE),
+        activation=guard,
+        consequent=body,
+    )
+
+
+def _bundle_of(role: str, rules, *, status: str = "complete") -> LocalBundle:
+    """A bundle that carries more than one rule of the same item."""
+    concept = LocalConcept(
+        local_id="i1|" + role + "|c0",
+        item_id="i1",
+        role=role,
+        name="供应商",
+        kind=ConceptKind.ENTITY_TYPE,
+        signature=Signature(params=(), returns=ENTITY),
+        source_refs=(
+            SourceRef(doc_id="d", item_id="i1", quote="原文片段", span=SourceSpan(start=0, end=4)),
+        ),
+    )
+    return LocalBundle(
+        item_id="i1",
+        side=Side.EXTERNAL,
+        role=role,
+        concepts=(concept,),
+        rules=tuple(rules),
+        status=status,
+    )
+
+
+def _role_concepts():
+    return (
+        _concept("K:s", "供应商", kind=ConceptKind.ENTITY_TYPE),
+        _concept("K:approve", "已批准", params=(("x", ENTITY),)),
+        _concept("K:review", "已复核", params=(("x", ENTITY),)),
+    )
+
+
+def test_the_order_of_the_conjuncts_does_not_change_the_equivalence():
+    """The order of the conjuncts is not a part of the meaning of a rule.
+
+    Two formalisations that state the same rule with the conjuncts in a
+    different order have to bind the same objects.  Otherwise the
+    comparison of the two versions compares two different objects and
+    reports a difference that is not there.
+    """
+    concepts = _role_concepts()
+    rule_a = _conjunction_rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard_items=(("K:approve", _var("x")), ("K:review", _var("y"))),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(name="x", type=ENTITY, concept_id="K:s"),
+            Binder(name="y", type=ENTITY, concept_id="K:s"),
+        ),
+    )
+    rule_b = _conjunction_rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard_items=(("K:review", _var("b")), ("K:approve", _var("a"))),
+        body=_apply("K:approve", _var("a")),
+        binders=(
+            Binder(name="a", type=ENTITY, concept_id="K:s"),
+            Binder(name="b", type=ENTITY, concept_id="K:s"),
+        ),
+    )
+    snapshot = _snapshot(concepts=concepts, i_norms=(rule_a,))
+    results = check_equivalence(
+        snapshot,
+        [_bundle("A", rule_a)],
+        [_bundle("B", rule_b)],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "equivalent", results[0].note
+
+
+def test_a_rule_that_is_split_over_two_rules_is_not_comparable():
+    """A rule that one side states in one piece and the other in two is
+    not comparable.
+
+    The two sides bind a different number of objects of the concept, so
+    the comparison would compare two different objects.  The honest
+    answer is that the two versions cannot be compared, and not a
+    difference that is not there.
+    """
+    concepts = _role_concepts()
+    rule_a = _conjunction_rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard_items=(("K:approve", _var("x")), ("K:review", _var("y"))),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(name="x", type=ENTITY, concept_id="K:s"),
+            Binder(name="y", type=ENTITY, concept_id="K:s"),
+        ),
+    )
+    rule_b0 = _rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("a")),
+        body=_apply("K:approve", _var("a")),
+        binders=(Binder(name="a", type=ENTITY, concept_id="K:s"),),
+    )
+    rule_b1 = _rule(
+        "i1|B|r1",
+        side=Side.EXTERNAL,
+        guard=_apply("K:review", _var("b")),
+        body=_apply("K:review", _var("b")),
+        binders=(Binder(name="b", type=ENTITY, concept_id="K:s"),),
+    )
+    snapshot = _snapshot(concepts=concepts, i_norms=(rule_a,))
+    results = check_equivalence(
+        snapshot,
+        [_bundle("A", rule_a)],
+        [_bundle_of("B", (rule_b0, rule_b1))],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "not_comparable", results[0].note
+
+
+def test_an_obligation_does_not_narrow_a_permission():
+    """The violation of an obligation is not a prohibition.
+
+    An internal obligation that the permitted action breaks does not
+    forbid the permitted action, so it does not narrow the permission
+    either.  The permission stays undecided: no internal prohibition
+    speaks about it.
+    """
+    concepts = (
+        _concept("K:s", "供应商", kind=ConceptKind.ENTITY_TYPE),
+        _concept("K:qualified", "合格", params=(("x", ENTITY),)),
+        _concept("K:participate", "参与", params=(("x", ENTITY),)),
+        _concept("K:beijing", "北京", params=(("x", ENTITY),)),
+    )
+    binder = (Binder(name="x", type=ENTITY, concept_id="K:s"),)
+    internal = (
+        _rule(
+            "i1|internal|r0",
+            side=Side.INTERNAL,
+            modality=Modality.OBLIGATION,
+            guard=_apply("K:participate", _var("x")),
+            body=_apply("K:beijing", _var("x")),
+            binders=binder,
+        ),
+    )
+    external = (
+        _rule(
+            "i1|external|r0",
+            side=Side.EXTERNAL,
+            modality=Modality.PERMISSION,
+            guard=_apply("K:qualified", _var("x")),
+            body=_apply("K:participate", _var("x")),
+            binders=binder,
+        ),
+    )
+    results = check_compliance(
+        _snapshot(concepts=concepts, i_norms=internal, e_norms=external),
+        solver=_solver(),
+    )
+    assert results[0].disposition == "permission_unverified", results[0].note
+
+
+# -- the signature of a symbol --------------------------------------------
+
+
+def test_the_return_type_of_a_symbol_has_to_agree():
+    """A symbol that returns an object and a symbol that returns a truth
+    value are not the same symbol."""
+    entity = Signature(params=(ParamSpec(name="x", type=ENTITY),), returns=ENTITY)
+    boolean = Signature(params=(ParamSpec(name="x", type=ENTITY),), returns=BOOL_TYPE)
+    assert not signature_compatible(entity, boolean)
+    assert not signature_compatible(boolean, entity)
+    assert signature_compatible(boolean, boolean)
+
+
+def test_the_argument_mapping_is_applied_only_when_it_is_complete():
+    """The parameters are compared in the mapped order, but only when the
+    mapping is a complete bijection.
+
+    A partial mapping would compare a parameter with the wrong one, and
+    a guess would change the meaning of a rule, so an incomplete mapping
+    falls back to the order of the two signatures.
+    """
+    left = Signature(
+        params=(ParamSpec(name="x", type=ENTITY), ParamSpec(name="y", type=INTEGER)),
+        returns=BOOL_TYPE,
+    )
+    right = Signature(
+        params=(ParamSpec(name="b", type=INTEGER), ParamSpec(name="a", type=ENTITY)),
+        returns=BOOL_TYPE,
+    )
+    # a complete bijection compares the parameters in the mapped order
+    assert signature_compatible(left, right, {"x": "a", "y": "b"})
+    # without the mapping the positions are compared
+    assert not signature_compatible(left, right)
+    # a partial mapping is not applied, so the positions are compared
+    assert not signature_compatible(left, right, {"x": "a"})

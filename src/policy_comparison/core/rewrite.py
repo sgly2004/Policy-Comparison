@@ -327,6 +327,43 @@ def case_key(rule: Rule, name: str) -> str:
     return "name:" + name
 
 
+def binder_role_keys(rule: Rule) -> dict:
+    """The roles every binder of a rule plays.
+
+    A role is the symbol a binder takes part in and the position it takes
+    in it: "app:Send@0" is the first argument of the symbol Send.  A role
+    does not depend on the name of the variable, on the order of the
+    conjuncts of the formula and not on the id of the rule, so two
+    independent formalisations of the same clause agree on the roles of
+    the objects they bind.
+
+    The position inside a conjunction is not a role: the order of the
+    conjuncts of a formula is not a part of its meaning.  The position
+    inside an application is a role, because it tells which argument of
+    the symbol the object is.
+    """
+    roles: dict = {}
+
+    def visit(expr: Optional[Expr], parent: str) -> None:
+        if expr is None:
+            return
+        if expr.op == "var":
+            roles.setdefault(expr.name, set()).add(parent)
+            return
+        for index, arg in enumerate(expr.args):
+            if expr.op == "apply":
+                atom = "app:" + expr.symbol_id + "@" + str(index)
+            elif expr.op in ("and", "or"):
+                atom = expr.op
+            else:
+                atom = expr.op + "@" + str(index)
+            visit(arg, atom)
+
+    for expr in rule.all_exprs():
+        visit(expr, "root")
+    return {name: tuple(sorted(atoms)) for name, atoms in roles.items()}
+
+
 def binding_ordinals(rule: Rule) -> dict:
     """The binding identity of every binder of a rule.
 
@@ -337,22 +374,33 @@ def binding_ordinals(rule: Rule) -> dict:
     unless the formula requires them to differ.
 
     The ordinal is the position of the binder among the binders of its
-    concept, in the order of the first appearance of the variable in the
-    rule.  It does not depend on the name of the variable, so an alpha
-    renaming does not change it, and it does not depend on the id of the
-    rule, so two independent formalisations of the same rule agree on
-    it.  The same concept in two different rules keeps the ordinal
-    zero, so the same object is shared across the rules.
+    concept, in the order of the roles the binders play.  The order of
+    the conjuncts is not a part of the meaning of a formula, so the
+    ordinal does not depend on it: two formalisations that state the
+    same rule with the conjuncts in a different order bind the same
+    objects to the same ordinals, and the comparison of the two versions
+    compares the same objects and not two different ones.  The ordinal
+    does not depend on the name of the variable, so an alpha renaming
+    does not change it, and it does not depend on the id of the rule, so
+    two independent formalisations of the same rule agree on it.  The
+    same concept in two different rules keeps the ordinal zero, so the
+    same object is shared across the rules.
     """
-    binders = {binder.name: binder for binder in rule.binders}
-    counts: dict = {}
+    roles = binder_role_keys(rule)
+    groups: dict = {}
+    for binder in rule.binders:
+        concept = binder.concept_id or ("name:" + binder.name)
+        groups.setdefault(concept, []).append(binder.name)
     out: dict = {}
-    for name in variable_order(rule):
-        binder = binders.get(name)
-        if binder is None:
-            continue
-        concept = binder.concept_id or ("name:" + name)
-        index = counts.get(concept, 0)
-        counts[concept] = index + 1
-        out[name] = index
+    for names in groups.values():
+        ordered = sorted(
+            names,
+            key=lambda name: (
+                0 if roles.get(name) else 1,
+                roles.get(name, ()),
+                name,
+            ),
+        )
+        for index, name in enumerate(ordered):
+            out[name] = index
     return out

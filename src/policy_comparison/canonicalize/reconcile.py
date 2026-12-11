@@ -38,6 +38,7 @@ from ..core.types import (
     RelationKind,
     Signature,
     SourceRef,
+    ValueType,
 )
 from .candidates import kind_compatible
 from .definitions import spec_of
@@ -69,21 +70,73 @@ _RELATION_KINDS = {
 
 
 def signature_compatible(
-    left: Optional[Signature], right: Optional[Signature]
+    left: Optional[Signature],
+    right: Optional[Signature],
+    argument_mapping: Optional[dict] = None,
 ) -> bool:
     """True when two symbols may be the same symbol.
 
-    The arity and the type of every parameter have to agree; a symbol
+    The arity and the type of every parameter have to agree, and so does
+    the type the symbol returns: a symbol that returns an object and a
+    symbol that returns a truth value are not the same symbol.  A symbol
     that is not declared at all never blocks a merge.
+
+    The parameters are compared in the order the judgement mapped them,
+    but only when the mapping is a complete bijection between the two
+    parameter lists.  A partial mapping would compare a parameter with
+    the wrong one and a guess would change the meaning of a rule, so an
+    incomplete mapping falls back to the order of the two signatures.
     """
     if left is None or right is None:
         return True
     if left.arity != right.arity:
         return False
-    for a, b in zip(left.params, right.params):
-        if not a.type.compatible_with(b.type):
+    order = _mapped_positions(left, right, argument_mapping)
+    for index, param in enumerate(left.params):
+        other = right.params[index if order is None else order[index]]
+        if not param.type.compatible_with(other.type):
             return False
-    return True
+    return _returns_compatible(left.returns, right.returns)
+
+
+def _mapped_positions(
+    left: Signature, right: Signature, argument_mapping: Optional[dict]
+) -> Optional[list]:
+    """The positions of the right parameters in the order of the left ones.
+
+    The mapping is applied only when it is a complete bijection between
+    the two parameter lists.  A partial mapping compares a parameter with
+    the wrong one, so the comparison falls back to the order of the two
+    signatures.
+    """
+    if not argument_mapping:
+        return None
+    left_names = [param.name for param in left.params]
+    right_names = [param.name for param in right.params]
+    if len(argument_mapping) != len(left_names):
+        return None
+    if set(argument_mapping.keys()) != set(left_names):
+        return None
+    if set(argument_mapping.values()) != set(right_names):
+        return None
+    return [right_names.index(argument_mapping[name]) for name in left_names]
+
+
+def _returns_compatible(left: ValueType, right: ValueType) -> bool:
+    """True when two symbols may return their values alike.
+
+    An entity type and an entity belong to the same family: the concept
+    kinds are compared with that rule, so the return types are compared
+    with it too.  Every other family has to agree exactly.
+    """
+    if left.kind is right.kind:
+        return left.compatible_with(right)
+    if left.kind.value in ("entity_type", "entity") and right.kind.value in (
+        "entity_type",
+        "entity",
+    ):
+        return True
+    return False
 
 
 def scope_conflict(left, right) -> bool:
@@ -433,7 +486,9 @@ class Reconciler:
             return "the equivalence is directed"
         if not kind_compatible(left.kind.value, right.kind.value):
             return "the concept kinds are not comparable"
-        if not self._signature_compatible(left.signature, right.signature):
+        if not self._signature_compatible(
+            left.signature, right.signature, judgement.argument_mapping
+        ):
             return "the signatures are not compatible"
         if self._scope_conflict(left, right):
             return "the scopes of the two symbols differ"
@@ -455,8 +510,12 @@ class Reconciler:
         return ""
 
     @staticmethod
-    def _signature_compatible(left: Optional[Signature], right: Optional[Signature]) -> bool:
-        return signature_compatible(left, right)
+    def _signature_compatible(
+        left: Optional[Signature],
+        right: Optional[Signature],
+        argument_mapping: Optional[dict] = None,
+    ) -> bool:
+        return signature_compatible(left, right, argument_mapping)
 
     @staticmethod
     def _scope_conflict(left: LocalConcept, right: LocalConcept) -> bool:

@@ -186,13 +186,19 @@ def _relevant_internal_constraints(
     internal: Sequence,
     internal_set,
 ) -> list:
-    """The internal constraints that speak about the permitted action.
+    """The internal prohibitions that speak about the permitted action.
 
-    A permission is restricted when the internal system excludes a
-    scenario that the external rule permits.  Only the internal rules
-    that talk about the permitted action can exclude it: the rules
-    about other duties do not narrow the permission.  A permission
-    contributes no constraint at all, so it never appears here.
+    A permission is restricted when the internal system forbids what the
+    external rule permits.  Only a prohibition can forbid something, and
+    only a prohibition that talks about the permitted action can forbid
+    it: the rules about other duties do not narrow the permission.  A
+    permission contributes no constraint at all, so it never appears
+    here.
+
+    The relevance is decided by the symbols the two rules share.  That is
+    a necessary but not a sufficient condition for a conflict: the solver
+    decides afterwards whether the two rules really contradict each
+    other, and the answer of the solver is the one that counts.
     """
     by_rule = {entry.rule_id: entry for entry in internal}
     body_symbols = rule_symbol_refs(rule)
@@ -202,6 +208,13 @@ def _relevant_internal_constraints(
             continue
         entry = by_rule.get(label.partition(":")[2])
         if entry is None:
+            continue
+        if entry.kind is not RuleKind.NORM:
+            continue
+        if entry.modality is not Modality.PROHIBITION:
+            # only a prohibition can forbid something.  The violation of
+            # an obligation is not a prohibition: an obligation that the
+            # permitted action breaks does not narrow the permission.
             continue
         if not (rule_symbol_refs(entry) & body_symbols):
             continue
@@ -400,22 +413,28 @@ def _check_target(
     if rule.modality is Modality.PERMISSION:
         # A permission protects a right.  One allowed scenario is not a
         # proof that the right is protected: the right is restricted
-        # when the internal system excludes a scenario that the
-        # external rule permits.  Only the internal rules that speak
-        # about the permitted action can exclude it; the rules about
-        # other duties do not narrow the permission.
+        # when the internal system forbids what the external rule
+        # permits.  Only the internal prohibitions that speak about the
+        # permitted action can forbid it; the rules about other duties
+        # do not narrow the permission.
         relevant = _relevant_internal_constraints(rule, internal, internal_set)
         if not relevant:
+            # No prohibition of the internal system speaks about the
+            # permitted action.  That is not a proof that the right is
+            # protected: the internal system may forbid it in words that
+            # the shared symbol space does not link to the permitted
+            # action.  The permission therefore stays undecided.
             return CheckResult(
                 **base,
-                status=STATUS_UNSAT,
-                disposition="permission_respected",
+                status=STATUS_UNKNOWN,
+                disposition="permission_unverified",
                 replay_status="not_attempted",
                 solver_calls=2,
                 timing_ms=timing,
                 note=(
-                    "the internal system does not speak about the permitted action, "
-                    "so it does not narrow the permission"
+                    "no internal prohibition speaks about the permitted action, so "
+                    "the internal system can neither be shown to forbid it nor to "
+                    "carry it over: the permission stays unverified"
                 ),
                 limitations=limitations,
             )
@@ -447,8 +466,9 @@ def _check_target(
                 solver_calls=3,
                 timing_ms=timing,
                 note=(
-                    "the internal system excludes a scenario that the external rule "
-                    "permits; this is a candidate finding and not a business verdict"
+                    "the permitted action and a behaviour that the internal system "
+                    "forbids hold together in one scenario; this is a candidate "
+                    "finding and not a business verdict"
                 ),
                 limitations=limitations,
             )
@@ -463,8 +483,10 @@ def _check_target(
                 solver_calls=3,
                 timing_ms=timing,
                 note=(
-                    "every scenario the external rule permits stays possible under the "
-                    "internal system"
+                    "no scenario exists in which the permitted action and a forbidden "
+                    "behaviour of the internal system hold together: every scenario "
+                    "the external rule permits stays possible under the internal "
+                    "system"
                 ),
                 limitations=limitations,
             )

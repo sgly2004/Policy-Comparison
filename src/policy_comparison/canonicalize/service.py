@@ -714,7 +714,9 @@ def _binding_problem(
         return "the equivalence is conditional on a guard"
     if judgement.direction not in ("symmetric", "na", ""):
         return "the equivalence is directed"
-    if not signature_compatible(concept.signature, canonical.signature):
+    if not signature_compatible(
+        concept.signature, canonical.signature, judgement.argument_mapping
+    ):
         return "the signatures are not compatible"
     if scope_conflict(concept, canonical):
         return "the scopes of the two symbols differ"

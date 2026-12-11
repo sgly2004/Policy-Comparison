@@ -49,7 +49,6 @@ from ..core.rewrite import (
     cross_clause_actors,
     interchangeable_binders,
     multiple_binders,
-    referent_partition,
     undetermined_binders,
 )
 from ..core.records import KnowledgeSnapshot
@@ -249,8 +248,6 @@ class Encoder:
         self._limitations: list = []
         self._limitation_keys: set = set()
         self._cross_clause = cross_clause_actors(self.rules)
-        #: the concepts whose particular objects have to be told apart
-        self._partition = referent_partition(self.rules)
         self._case_role_overrides: dict = {}
 
     # -- public ---------------------------------------------------------
@@ -1199,9 +1196,7 @@ class Encoder:
                     # the same concept in the same rule are two different
                     # objects.  The binding identity tells them apart and
                     # keeps the same object shared across the rules.
-                    return case_key(
-                        rule, name, self._partition, self._canonical_role(binder)
-                    )
+                    return case_key(rule, name, self._canonical_role(binder))
                 self._limit(
                     "the binder "
                     + name

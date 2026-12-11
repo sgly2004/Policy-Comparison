@@ -315,36 +315,6 @@ def rule_symbol_refs(rule: Rule) -> set:
     return out
 
 
-def referent_partition(rules: Sequence[Rule]) -> dict:
-    """The concepts whose particular objects have to be told apart.
-
-    A binder that denotes one particular object names it.  Two bindings
-    of one concept that name two different objects are two actors and
-    not one, and the case model has to keep them apart.  A concept whose
-    definite bindings all name the same object is not in the partition:
-    the one actor of the case speaks for all of them.
-
-    The partition is a property of the whole rule set and not of one
-    rule, so it is computed once and handed to case_key.
-    """
-    referents: dict = {}
-    for rule in rules:
-        for binder in rule.binders:
-            if binder.quantification != "definite":
-                continue
-            if not binder.concept_id:
-                continue
-            referent = _referent_key(binder.referent)
-            if not referent:
-                continue
-            referents.setdefault(binder.concept_id, set()).add(referent)
-    return {
-        concept: {referent: index for index, referent in enumerate(sorted(values))}
-        for concept, values in referents.items()
-        if len(values) > 1
-    }
-
-
 def _referent_key(referent: str) -> str:
     """The key of a named object: the text without its blanks."""
     return "".join(str(referent).split())
@@ -353,7 +323,6 @@ def _referent_key(referent: str) -> str:
 def case_key(
     rule: Rule,
     name: str,
-    partition: Optional[dict] = None,
     role: str = "",
 ) -> str:
     """The identity of the object a binder of a rule is bound to.
@@ -370,10 +339,11 @@ def case_key(
     and do not share one object.  The role is part of the identity when
     the shared library knows it.
 
-    A binder that names one particular object is a separate actor when
-    the partition says that the concept has more than one named object:
-    the two objects are then told apart by the partition, and the
-    partition is empty for every concept that names one object only.
+    A binder that names one particular object is a separate actor from
+    the representative of the same type: the text does not say that
+    the named object is the representative, so they are not forced to
+    be one.  Two bindings that name the same object are one actor, and
+    two bindings that name two different objects are two actors.
     """
     for binder in rule.binders:
         if binder.name != name:
@@ -381,14 +351,10 @@ def case_key(
         identity = role or binder.concept_id
         if not identity:
             return "name:" + name
-        if partition:
-            index = (partition.get(binder.concept_id) or {}).get(
-                _referent_key(binder.referent)
-            )
-            if index is not None and binder.quantification == "definite":
-                return "object:" + identity + "#ref:" + str(index)
+        if binder.quantification == "definite" and binder.referent.strip():
+            return "object:" + identity + "#named:" + _referent_key(binder.referent)
         ordinal = binding_ordinals(rule).get(name, 0)
-        return "object:" + identity + "#" + str(ordinal)
+        return "object:" + identity + "#rep:" + str(ordinal)
     return "name:" + name
 
 

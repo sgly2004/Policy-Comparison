@@ -579,6 +579,102 @@ def test_a_role_that_the_shared_library_does_not_know_keeps_the_object_open():
     assert "referent" in results[0].note or "identity" in results[0].note
 
 
+def test_the_representative_and_the_named_object_are_not_one_object():
+    """The text does not say that the named object is the representative.
+
+    An arbitrary participant of a type and one particular object of that
+    type are two actors of the case unless the text says they are one,
+    so they are not forced to share one object.
+    """
+    rule_a = _rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("x")),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(
+                name="x",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+            ),
+        ),
+    )
+    rule_b = _rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("y")),
+        body=_apply("K:approve", _var("y")),
+        binders=(
+            Binder(
+                name="y",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="definite",
+                referent="本项目的某一方",
+            ),
+        ),
+    )
+    results = check_equivalence(
+        _snapshot(concepts=_concepts(), i_norms=(rule_a,)),
+        [_bundle("A", rule_a)],
+        [_bundle("B", rule_b)],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "not_comparable", results[0].note
+
+
+def test_an_internal_rule_with_an_open_identity_does_not_carry_a_target():
+    """An internal rule whose object identity is open cannot be used as a
+    premise that covers an external target.
+
+    The open object sits in the internal rule and not in the external
+    target, so a check that only looked at the target would decide the
+    coverage over a premise whose object nobody can tell apart.
+    """
+    internal = (
+        _rule(
+            "i1|internal|r0",
+            side=Side.INTERNAL,
+            guard=_apply("K:approve", _var("x")),
+            body=_apply("K:approve", _var("x")),
+            binders=(
+                Binder(
+                    name="x",
+                    type=ENTITY,
+                    concept_id="K:s",
+                    quantification="arbitrary",
+                    role="K:unknown-role",
+                ),
+            ),
+        ),
+    )
+    external = (
+        _rule(
+            "i1|external|r0",
+            side=Side.EXTERNAL,
+            guard=_apply("K:approve", _var("x")),
+            body=_apply("K:approve", _var("x")),
+            binders=(
+                Binder(
+                    name="x",
+                    type=ENTITY,
+                    concept_id="K:s",
+                    quantification="arbitrary",
+                ),
+            ),
+        ),
+    )
+    results = check_compliance(
+        _snapshot(concepts=_concepts(), i_norms=internal, e_norms=external),
+        solver=_solver(),
+    )
+    assert results
+    assert results[0].disposition not in ("covered", "gap_candidate"), results[0].note
+    assert "identity" in results[0].note or "referent" in results[0].note
+
+
 # -- the formalisation has to state it --------------------------------------
 
 

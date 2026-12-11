@@ -42,7 +42,6 @@ from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
 from ..core.logic import Expr, Rule
-from ..core.rewrite import referent_partition
 from ..core.records import CanonicalConcept, KnowledgeSnapshot
 from ..core.types import ConceptKind, ExprTypeKind, Modality, RuleKind, Side
 
@@ -501,9 +500,8 @@ def _case_mismatch(left: DefinitionSpec, right: DefinitionSpec) -> str:
     """
     left_rule = _rule_of(left)
     right_rule = _rule_of(right)
-    partition = referent_partition([left_rule, right_rule])
-    left_keys = _case_keys(left_rule, partition)
-    right_keys = _case_keys(right_rule, partition)
+    left_keys = _case_keys(left_rule)
+    right_keys = _case_keys(right_rule)
     for name in sorted(set(left_keys) & set(right_keys)):
         if left_keys[name] != right_keys[name]:
             return (
@@ -518,11 +516,11 @@ def _case_mismatch(left: DefinitionSpec, right: DefinitionSpec) -> str:
     return ""
 
 
-def _case_keys(rule: Rule, partition: Optional[dict] = None) -> dict:
+def _case_keys(rule: Rule) -> dict:
     from ..core.rewrite import case_key, collect_variables
 
     keys: dict = {}
     for expr in rule.all_exprs():
         for name in collect_variables(expr, set()):
-            keys[name] = case_key(rule, name, partition)
+            keys[name] = case_key(rule, name)
     return keys

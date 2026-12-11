@@ -461,6 +461,43 @@ def test_a_relation_of_an_unknown_kind_is_refused():
     assert outcome.snapshot is None
 
 
+def test_a_relation_that_cites_the_source_with_a_quote_is_refused():
+    """A proposal that does not fit the record it asks for is refused.
+
+    The model may cite the source with a plain quote instead of a
+    source reference.  A record built from it would carry a citation
+    that points nowhere, so the revision is refused with the reason
+    instead of being written into the knowledge base.
+    """
+    snapshot = _domain()
+    patch = Patch(
+        patch_id="patch:evidence",
+        base_hash=snapshot.hash(),
+        operations=(
+            {
+                "op": "relation",
+                "lhs": "K:approve",
+                "rhs": "K:tender",
+                "detail": {
+                    "id": "rel:evidence",
+                    "kind": RelationKind.EQUIVALENT.value,
+                    "lhs": "K:approve",
+                    "rhs": "K:tender",
+                    "evidence": ["采购金额在100万元以上的项目，应当报总经理审批。"],
+                },
+                "evidence_quotes": ["应当报总经理审批"],
+            },
+        ),
+        reason="测试",
+    )
+    outcome = PatchValidator(
+        source_texts={"i1": "采购金额在100万元以上的项目，应当报总经理审批。"}
+    ).apply(snapshot, patch)
+    assert outcome.status == "rejected"
+    assert outcome.reason
+    assert outcome.snapshot is None
+
+
 def test_a_refused_revision_does_not_stop_the_phase():
     """One malformed proposal does not end the phase it belongs to.
 

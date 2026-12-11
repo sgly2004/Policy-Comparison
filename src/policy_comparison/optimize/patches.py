@@ -136,6 +136,25 @@ class PatchOutcome:
 # --------------------------------------------------------------------- helpers
 
 
+def _record_of(factory, *args, **kwargs):
+    """Build a typed record, or say why the proposal cannot make one.
+
+    A proposal that does not fit the record it asks for is refused with
+    the reason.  It stops one revision and not the phase: the shape of
+    a model answer is checked, never assumed.  A model that cites the
+    source with a plain quote instead of a source reference does not
+    take the whole stage down with it.
+    """
+    from pydantic import ValidationError
+
+    try:
+        return factory(*args, **kwargs), ""
+    except ValidationError as exc:
+        return None, (
+            "the proposal does not fit the record it asks for: " + str(exc)[:160]
+        )
+
+
 def case_variable_names(snapshot: KnowledgeSnapshot, symbol_id: str) -> list:
     """The names of the variables the rules use at the positions of a symbol.
 
@@ -807,7 +826,8 @@ class PatchValidator:
         if formula is None:
             return definitions, facts, error
         direction = str(detail.get("direction") or "equivalent")
-        record = Definition(
+        record, error = _record_of(
+            Definition,
             id=str(detail.get("id") or ("def:patch:" + symbol_id)),
             symbol_id=symbol_id,
             formula=formula,
@@ -818,6 +838,8 @@ class PatchValidator:
             binders=tuple(detail.get("binders") or ()),
             item_id=str(detail.get("item_id") or ""),
         )
+        if record is None:
+            return definitions, facts, error
         definitions = [d for d in definitions if d.id != record.id and d.symbol_id != symbol_id]
         definitions.append(record)
         # The definition has to reach the solver.  A definition that is
@@ -827,15 +849,17 @@ class PatchValidator:
         if constraint is None:
             return definitions, facts, error
         facts = [f for f in facts if f.id != "fact:def:" + record.id]
-        facts.append(
-            Fact(
-                id="fact:def:" + record.id,
-                expr=constraint,
-                source_refs=tuple(detail.get("source_refs") or ()),
-                scope=record.scope,
-                status="validated",
-            )
+        fact, error = _record_of(
+            Fact,
+            id="fact:def:" + record.id,
+            expr=constraint,
+            source_refs=tuple(detail.get("source_refs") or ()),
+            scope=record.scope,
+            status="validated",
         )
+        if fact is None:
+            return definitions, facts, error
+        facts.append(fact)
         return definitions, facts, ""
 
     def _relation(
@@ -871,7 +895,8 @@ class PatchValidator:
                 return relations, facts, argument_maps, (
                     "the argument mapping is not valid: " + str(exc)[:120]
                 )
-        record = Relation(
+        record, error = _record_of(
+            Relation,
             id=str(detail.get("id") or ("rel:patch:" + lhs + ":" + rhs)),
             kind=RelationKind(kind),
             lhs=lhs,
@@ -882,6 +907,8 @@ class PatchValidator:
             scope=str(detail.get("scope") or operation.get("scope") or ""),
             status=str(detail.get("status") or "validated"),
         )
+        if record is None:
+            return relations, facts, argument_maps, error
         relations = [r for r in relations if r.id != record.id]
         relations.append(record)
         if argument_mapping is not None:

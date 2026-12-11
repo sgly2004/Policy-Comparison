@@ -1,7 +1,7 @@
 {
   "baseline_commit": "06cb21f3f8a9b4a5c60a098b44b3324eb4ba535c",
   "branch": "main",
-  "head_commit": "4458e0c0d6a31dfe31dc6c51b7b2e863229d283a",
+  "head_commit": "402cc7996cbaa12fe16c29b10841dee88518e862",
   "verification": "第三轮技术验证 (Issue #1-#6 的 R0-01..R5-04 共 23 项新增验收)",
   "approval": "验收由用户最终确认, 本文件不代替关闭 Issue",
   "model_and_prompt": {
@@ -15,7 +15,7 @@
     "z3": "4.x",
     "lean": "4.36.0 (~/.elan)"
   },
-  "test": "430 tests collected in 0.22s",
+  "test": "441 tests collected in 0.46s",
   "rows": [
     {
       "id": "M0-01",
@@ -371,10 +371,12 @@
     {
       "id": "R2-02",
       "requirement": "E1-E5 全部实际运行, 逐例 error taxonomy, 判定下一步依据",
-      "result": "E1 slotF1=0.4354 行为=0.2685; E2=0.037/0.0067; E3( oracle )=0.0; E4( oracle )=0.0; E5( oracle )=0.0; 错误分类 54 条有归因; 真实语义 embedding 分支 BLOCKED (环境无服务)",
-      "status": "PASS",
+      "result": [
+        "E3 slotF1=0.6714 行为=0.4295 基础设施失败=0; E1 有错误归因 0/0 条; 缺失臂: E1, E2L, E2, E4, E5; 真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker"
+      ],
+      "status": "BLOCKED",
       "source": "scripts/run_m2_ablation.py、compiler/error_taxonomy.py",
-      "command": ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm --arms E1,E2,E3,E4,E5 --out artifacts/local/m2/ablation_e1_e5.json",
+      "command": ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm --arms E1,E2L,E2,E3,E4,E5 --max-workers 1 --resume --semantic-endpoint http://127.0.0.1:19011 --out artifacts/local/m2/ablation_e1_e5.json",
       "evidence": "artifacts/local/m2/ablation_e1_e5.json"
     },
     {
@@ -461,10 +463,10 @@
     {
       "id": "R4-03",
       "requirement": "对已核实案例实际执行 Z3 与 Lean 求解",
-      "result": "20 例候选 IR 已实际执行 Z3 求解, 每例 7 项协议检查全部给出判定: background=sat 20/20, conflict=unsat 20/20, counterexample=sat 20/20, internal_consistent=sat 20/20, permission_conflict=unsat 20/20, target_active=sat 20/20, target_internal_consistent=sat 20/20; counterexample=sat 表示在上下位条款并存时确实存在反例模型, conflict/permission_conflict=unsat 表示这两类冲突在该候选 IR 下未被形式化; 但案例尚未经独立人工核实, 且 Lean 后端尚未接入真实案例求解路径",
+      "result": "20 例候选 IR 已实际执行 Z3 与 Lean 两个后端求解, 每例 7 项协议检查全部给出判定: background=sat 20/20, conflict=unsat 20/20, counterexample=sat 20/20, internal_consistent=sat 20/20, permission_conflict=unsat 20/20, target_active=sat 20/20, target_internal_consistent=sat 20/20; 双后端 counterexample 结论一致 20/20; counterexample=sat 表示在上下位条款并存时确实存在反例模型, conflict/permission_conflict=unsat 表示这两类冲突在该候选 IR 下未被形式化; 但案例尚未经独立人工核实, solver 结论只反映候选 IR 的形式可判定性",
       "status": "BLOCKED",
       "source": "scripts/run_m4_real_cases.py、solver/lean_backend.py",
-      "command": ".venv/bin/python scripts/run_m4_real_cases.py --out-dir artifacts/local/m4/real-cases",
+      "command": ".venv/bin/python scripts/run_m4_real_cases.py --solver both --out-dir artifacts/local/m4/real-cases",
       "evidence": "artifacts/local/m4/real-cases/real_cases.json"
     },
     {
@@ -479,20 +481,22 @@
     {
       "id": "R5-02",
       "requirement": "混合 oracle 配置: Gold ontology+auto IR / auto ontology+Gold IR / D-auto / D-oracle",
-      "result": "旧集上已完成 Gold IR 自检 (严格口径 147/149) 与 D 组确定性矩阵; 四种混合配置的完整实跑未完成",
+      "result": "四种混合配置的完整实跑未完成",
       "status": "BLOCKED",
-      "source": "evaluation/ablation.py、scripts/run_m5_experiment.py",
-      "command": ".venv/bin/python scripts/run_m5_experiment.py --solver-only --groups D --out artifacts/local/acceptance/m5-synthetic-d.json",
-      "evidence": "artifacts/local/acceptance/m5-synthetic-d.json"
+      "source": "evaluation/mixed_oracle.py、scripts/run_m5_mixed_oracle.py",
+      "command": ".venv/bin/python scripts/run_m5_mixed_oracle.py --backend pipechina-glm --out artifacts/local/m5/mixed_oracle.json",
+      "evidence": "artifacts/local/m5/mixed_oracle.json"
     },
     {
       "id": "R5-03",
       "requirement": "分别报告首次语义建模成本、规范编译成本、核验成本与增量更新成本",
-      "result": "M2/M1 记录了 token 与耗时; 成本分项口径已随实验产物落盘, 统一分项汇总未完成",
-      "status": "BLOCKED",
-      "source": "scripts/run_m2_experiment.py、scripts/run_m2_e6e7.py、evaluation/ablation.py",
-      "command": ".venv/bin/python scripts/run_m2_experiment.py --backend pipechina-glm --groups free,registry,registry+review",
-      "evidence": "artifacts/local/m2/strict_v13.json"
+      "result": [
+        "语义建模: 4 臂, llm_test_v2:A llm 调用 0, llm_test_v2:B llm 调用 0, semantic_arms:H llm 调用 0, semantic_arms:S llm 调用 0; 规范编译: free 165813 tok / 409.64 s, registry 145426 tok / 238.01 s, registry+review 688618 tok / 665.5 s; 核验: A 72437 tok, B 72791 tok, C 74155 tok, D 0 tok; 增量: 18.828 ms vs 全量 21.056 ms (加速 1.118x), 漏失效 0; 并发 4, 响应缓存 192 条; D 臂 0 token 只覆盖核验这一步, 不是端到端 0 token"
+      ],
+      "status": "PASS",
+      "source": "scripts/build_cost_breakdown.py、Doc/成本分项.md",
+      "command": ".venv/bin/python scripts/build_cost_breakdown.py",
+      "evidence": "Doc/成本分项.md、artifacts/local/acceptance/cost_breakdown.json"
     },
     {
       "id": "R5-04",

@@ -509,6 +509,7 @@ def main() -> int:
     # 这不是"用旧结果冒充新结果": 被复用的 arm 保留原封不动的产物,
     # 续跑时会在产物里记录 reused_arms, 便于区分。
     reused_arms: list[str] = []
+    carried_arms: list[str] = []
     if args.resume:
         out_path = Path(args.out)
         if out_path.is_file():
@@ -525,6 +526,18 @@ def main() -> int:
                     continue
                 payload["arms"][arm] = prev
                 reused_arms.append(arm)
+            # 本次没有请求、但上一轮已经跑完的臂也必须**原样带回**:
+            # 否则只补跑一个臂就会把其余臂的产物覆盖掉 (实测: 补跑 E3 后
+            # E1/E2L/E2 从产物里消失)。
+            for arm, prev in prev_arms.items():
+                if arm in payload["arms"] or arm not in ARMS:
+                    continue
+                if not isinstance(prev, dict):
+                    continue
+                if prev.get("items") != len(items):
+                    continue
+                payload["arms"][arm] = prev
+                carried_arms.append(arm)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -533,6 +546,7 @@ def main() -> int:
         cache_stats = backend.stats() if hasattr(backend, "stats") else {}
         payload["llm_cache"] = cache_stats
         payload["reused_arms"] = reused_arms
+        payload["carried_arms"] = carried_arms
         out_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
         )

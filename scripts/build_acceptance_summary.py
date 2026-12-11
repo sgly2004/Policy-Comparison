@@ -104,19 +104,43 @@ def main() -> int:
         e4_f1 = e4.get("slot_f1")
         e5_f1 = e5.get("slot_f1")
         e2_f1 = e2.get("slot_f1")
+        # 逐条错误归因只在 E1 臂有 per_item 时统计; 缺臂时如实写"未产出"。
+        e1_items = e1.get("per_item") or []
+        attributed = sum(
+            1
+            for row in e1_items
+            if (row.get("error_classes") or {}) and any(row["error_classes"].values())
+        )
+        missing_arms = [name for name in ("E1", "E2L", "E2", "E3", "E4", "E5")
+                        if name not in arms]
+        arm_parts = [
+            f"{name} slotF1={arms[name].get('slot_f1')} "
+            f"行为={arms[name].get('behavior_rate')} "
+            f"基础设施失败={arms[name].get('items_with_infra_error')}"
+            for name in ("E1", "E2L", "E2", "E3", "E4", "E5")
+            if name in arms
+        ]
         put(
             "R2-02",
             "E1-E5 全部实际运行, 逐例 error taxonomy, 判定下一步依据",
             (
-                f"E1 slotF1={e1_f1} 行为={e1.get('behavior_rate')}; "
-                f"E2={e2_f1}/{e2.get('behavior_rate')}; "
-                f"E3( oracle )={e3.get('slot_f1')}; E4( oracle )={e4_f1}; E5( oracle )={e5_f1}; "
-                f"错误分类 {sum(1 for r in ablation['arms']['E1']['per_item'] if r['error_classes'] and any(r['error_classes'].values()))} 条有归因; "
-                "真实语义 embedding 分支 BLOCKED (环境无服务)"
+                "; ".join(arm_parts)
+                + f"; E1 有错误归因 {attributed}/{len(e1_items)} 条; "
+                + (
+                    "缺失臂: " + ", ".join(missing_arms) + "; "
+                    if missing_arms
+                    else "六臂全部产出; "
+                )
+                + "真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker",
             ),
-            "PASS",
+            "PASS" if not missing_arms else "BLOCKED",
             "scripts/run_m2_ablation.py、compiler/error_taxonomy.py",
-            ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm --arms E1,E2,E3,E4,E5 --out artifacts/local/m2/ablation_e1_e5.json",
+            (
+                ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm "
+                "--arms E1,E2L,E2,E3,E4,E5 --max-workers 1 --resume "
+                "--semantic-endpoint http://127.0.0.1:19011 "
+                "--out artifacts/local/m2/ablation_e1_e5.json"
+            ),
             "artifacts/local/m2/ablation_e1_e5.json",
         )
         put(

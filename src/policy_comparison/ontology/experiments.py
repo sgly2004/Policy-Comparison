@@ -221,16 +221,19 @@ def load_gold(path: Path, split: str = "") -> tuple[list[Item], GoldData]:
     return items, gold
 
 
-def _make_judge(spec: ArmSpec):
+def _make_judge(spec: ArmSpec, *, cache_dir: str = ""):
     """The judge of an arm; the LLM judge needs the sanctioned gateway.
 
     Returns (judge, client); the client is None for the deterministic judge
     and carries the token accounting of the run.
+
+    ``cache_dir`` 让 LLM 判定臂的响应落盘可回放: 判定臂的网关调用量在千级,
+    中途被回收就会丢掉整轮结果, 因此必须可续跑。
     """
     if spec.judge == "llm":
         from .llm import GatewayClient
 
-        client = GatewayClient(provider=spec.provider)
+        client = GatewayClient(provider=spec.provider, cache_dir=cache_dir)
         if not client.available:
             raise RuntimeError(
                 "the LLM judge was requested but no gateway key is present in the "
@@ -347,15 +350,18 @@ def run_arm(
     judge_k: Optional[int] = None,
     preserve_order: bool = False,
     semantic_encoder: Optional[object] = None,
+    cache_dir: str = "",
+    judge_workers: int = 1,
 ) -> ArmResult:
     """Run one arm and compute every metric of the acceptance list."""
-    judge, client = _make_judge(spec)
+    judge, client = _make_judge(spec, cache_dir=cache_dir)
     builder = OntologyBuilder(
         judge=judge,
         channels=list(spec.channels),
         k=k,
         judge_k=judge_k,
         merge_mode=spec.merge_mode,
+        judge_workers=judge_workers,
         semantic_encoder=semantic_encoder,
     )
     started = time.perf_counter()
@@ -510,13 +516,16 @@ def run_all_arms(
     k: int = 20,
     judge_k: Optional[int] = None,
     semantic_encoder: Optional[object] = None,
+    cache_dir: str = "",
+    judge_workers: int = 1,
 ) -> dict:
     """Run every arm and return the machine readable report."""
     out: dict = {"arms": {}}
     for name in arms:
         spec = ARM_SPECS[name]
         arm = run_arm(
-            spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder
+            spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder,
+            cache_dir=cache_dir, judge_workers=judge_workers,
         )
         out["arms"][name] = arm.to_dict()
     return out
@@ -532,10 +541,13 @@ def compare_incremental_vs_batch(
     seeds: Sequence[int] = (11, 23, 37),
     baseline: Optional[ArmResult] = None,
     semantic_encoder: Optional[object] = None,
+    cache_dir: str = "",
+    judge_workers: int = 1,
 ) -> dict:
     """Compare three actual incrementally applied batches in each input order."""
     batch = baseline or run_arm(
-        spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder
+        spec, items, gold, k=k, judge_k=judge_k, semantic_encoder=semantic_encoder,
+        cache_dir=cache_dir, judge_workers=judge_workers,
     )
 
     def bindings(snapshot: RegistrySnapshot) -> dict[str, str]:
@@ -550,10 +562,10 @@ def compare_incremental_vs_batch(
     for seed in seeds:
         order = list(items)
         random.Random(seed).shuffle(order)
-        judge, client = _make_judge(spec)
+        judge, client = _make_judge(spec, cache_dir=cache_dir)
         builder = OntologyBuilder(
             judge=judge, channels=list(spec.channels), k=k, judge_k=judge_k,
-            merge_mode=spec.merge_mode,
+            merge_mode=spec.merge_mode, judge_workers=judge_workers,
         )
         batches = [order[len(order) * j // 3:len(order) * (j + 1) // 3] for j in range(3)]
         stages = []
@@ -612,6 +624,8 @@ def order_sensitivity(
     k: int = 20,
     judge_k: Optional[int] = None,
     semantic_encoder: Optional[object] = None,
+    cache_dir: str = "",
+    judge_workers: int = 1,
 ) -> dict:
     """Run the same batch in three seeded orders and compare the outcome.
 
@@ -625,7 +639,8 @@ def order_sensitivity(
         random.Random(seed).shuffle(order)
         arm = run_arm(
             spec, order, gold, k=k, judge_k=judge_k, preserve_order=True,
-            semantic_encoder=semantic_encoder,
+            semantic_encoder=semantic_encoder, cache_dir=cache_dir,
+            judge_workers=judge_workers,
         )
         runs.append(
             {
@@ -677,6 +692,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--provider", choices=["glm", "deepseek"], default="glm")
     parser.add_argument("--seeds", nargs=3, type=int, default=[11, 23, 37])
     parser.add_argument("--incremental", action="store_true")
+    parser.add_argument(
+        "--judge-workers",
+        type=int,
+        default=1,
+        help=(
+            "关系判定的并发度。真实 LLM 判定单次约 20s, 串行跑完一臂的"
+            "上千次判定需要数十小时; 并行只改吞吐不改结果 (判定输入与"
+            "返回顺序均不变)。"
+        ),
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default="",
+        help=(
+            "LLM 判定臂的响应缓存目录; 为空表示不缓存。"
+            "判定臂的网关调用量在千级, 必须可续跑。"
+        ),
+    )
     args = parser.parse_args(argv)
 
     items, gold = load_gold(Path(args.gold), "" if args.split == "all" else args.split)
@@ -753,18 +786,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             failed = True
             continue
         try:
-            arm = run_arm(spec, items, gold, k=args.k, semantic_encoder=semantic_encoder)
+            arm = run_arm(
+                spec, items, gold, k=args.k, semantic_encoder=semantic_encoder,
+                cache_dir=args.cache_dir, judge_workers=args.judge_workers,
+            )
             report["arms"][name] = arm.to_dict()
             if args.raw_out:
                 raw_report["arms"][name] = arm.to_dict(raw=True)
             report["arms"][name]["order_sensitivity"] = order_sensitivity(
                 spec, items, gold, seeds=args.seeds, k=args.k,
-                semantic_encoder=semantic_encoder,
+                semantic_encoder=semantic_encoder, cache_dir=args.cache_dir,
+                judge_workers=args.judge_workers,
             )
             if args.incremental:
                 report["arms"][name]["incremental_vs_batch"] = compare_incremental_vs_batch(
                     spec, items, gold, k=args.k, seeds=args.seeds, baseline=arm,
-                    semantic_encoder=semantic_encoder,
+                    semantic_encoder=semantic_encoder, cache_dir=args.cache_dir,
+                    judge_workers=args.judge_workers,
                 )
         except GatewayUnavailable as exc:
             report["interrupted"] = {"arm": name, "error": str(exc), "planned_arms": args.arms}

@@ -15,6 +15,7 @@ back to a different judge.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -104,10 +105,21 @@ class LLMUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     seconds: float = 0.0
+    #: 回放的缓存响应数 (本轮未真正发请求)
+    cache_hits: int = 0
+    #: 缓存未命中、真实发出的请求数
+    cache_misses: int = 0
+    #: 回放掉的 prompt/completion token (这批 token 是**先前**真实调用花掉的)
+    cached_prompt_tokens: int = 0
+    cached_completion_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
         return self.prompt_tokens + self.completion_tokens
+
+    @property
+    def cached_total_tokens(self) -> int:
+        return self.cached_prompt_tokens + self.cached_completion_tokens
 
     def to_dict(self) -> dict:
         return {
@@ -117,6 +129,11 @@ class LLMUsage:
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.total_tokens,
             "seconds": round(self.seconds, 3),
+            "cache_hits": self.cache_hits,
+            "cache_misses": self.cache_misses,
+            "cached_prompt_tokens": self.cached_prompt_tokens,
+            "cached_completion_tokens": self.cached_completion_tokens,
+            "cached_total_tokens": self.cached_total_tokens,
         }
 
 
@@ -177,6 +194,9 @@ class GatewayClient:
     _key: Optional[str] = None
     #: the CA bundle that was actually loaded (for the run report)
     ca_bundle: str = ""
+    #: 响应缓存目录; 为空表示不缓存。
+    cache_dir: str = ""
+    _cache_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
         if self.provider not in PROFILES:
@@ -189,11 +209,24 @@ class GatewayClient:
             self.ca_bundle = certifi.where()
         except Exception:  # noqa: BLE001 - certifi is optional
             self.ca_bundle = ""
+        if self.cache_dir:
+            Path(self.cache_dir).mkdir(parents=True, exist_ok=True)
 
     @property
     def available(self) -> bool:
         """True when a key is present; it says nothing about reachability."""
         return bool(self._key)
+
+    def _cache_key(self, messages: list[dict], temperature: float) -> str:
+        payload = {
+            "provider": self.provider,
+            "model": PROFILES[self.provider]["model"],
+            "messages": messages,
+            "temperature": temperature,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
 
     def _post(self, messages: list[dict], temperature: float = 0.0) -> str:
         if not self._key:
@@ -214,6 +247,27 @@ class GatewayClient:
             "Authorization": "Bearer " + self._key,
             "Content-Type": "application/json",
         }
+        # 缓存只回放**真实后端**的响应; 回放时保留原 usage, 但单独计入
+        # cached_* 字段, 使成本核算与"本轮真正发出的请求数"可以分开看。
+        cache_path = None
+        if self.cache_dir:
+            cache_path = Path(self.cache_dir) / (self._cache_key(messages, temperature) + ".json")
+            if cache_path.is_file():
+                try:
+                    record = json.loads(cache_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    record = None
+                if isinstance(record, dict) and "text" in record:
+                    usage = record.get("usage") or {}
+                    with self._cache_lock:
+                        self.usage.cache_hits += 1
+                        self.usage.cached_prompt_tokens += int(
+                            usage.get("prompt_tokens") or 0
+                        )
+                        self.usage.cached_completion_tokens += int(
+                            usage.get("completion_tokens") or 0
+                        )
+                    return str(record["text"])
         started = time.perf_counter()
         try:
             raw = post_gateway_json(spec["url"], body, headers, self.timeout, attempts=3)
@@ -237,7 +291,27 @@ class GatewayClient:
         choices = payload.get("choices") or []
         if not choices:
             raise GatewayUnavailable("gateway answer has no choices")
-        return str((choices[0].get("message") or {}).get("content") or "")
+        text = str((choices[0].get("message") or {}).get("content") or "")
+        if cache_path is not None:
+            record = {
+                "text": text,
+                "usage": {
+                    "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                    "completion_tokens": int(usage.get("completion_tokens") or 0),
+                    "total_tokens": int(usage.get("total_tokens") or 0),
+                },
+                "model": spec["model"],
+                "created_at": time.time(),
+            }
+            tmp = cache_path.with_suffix(".tmp")
+            try:
+                tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(cache_path)
+            except OSError:
+                pass
+            with self._cache_lock:
+                self.usage.cache_misses += 1
+        return text
 
     # -- high level ------------------------------------------------------
     def extract_mentions(

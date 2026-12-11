@@ -245,6 +245,7 @@ class OntologyBuilder:
         merge_mode: str = "checked",
         extractor: Optional[Extractor] = None,
         semantic_encoder: Optional[object] = None,
+        judge_workers: int = 1,
     ) -> None:
         if merge_mode not in ("checked", "pairwise"):
             raise ValueError("merge_mode must be 'checked' or 'pairwise'")
@@ -257,6 +258,10 @@ class OntologyBuilder:
         #: 真实语义编码器 (服务器上的 Qwen3-Embedding-4B 服务)。
         #: 为 None 时语义通道不参与召回, 词法基线照常工作。
         self.semantic_encoder = semantic_encoder
+        #: 关系判定的并发度。真实 LLM 判定单次约 20s, 串行跑完
+        #: 一臂上千次判定会耗时数十小时; 并行只改吞吐不改结果
+        #: (判定输入与顺序保持不变)。
+        self.judge_workers = max(1, int(judge_workers))
 
     def _judge(
         self,
@@ -267,6 +272,48 @@ class OntologyBuilder:
     ) -> RelationProposal:
         ctx = JudgementContext(mention=mention, candidate=candidate)
         return self.judge.judge(lhs, rhs, ctx)
+
+    def _judge_pairs(
+        self,
+        pairs: Sequence[tuple[Candidate, Concept, Concept, MentionProposal]],
+    ) -> list[tuple[tuple[Candidate, Concept, Concept, MentionProposal], RelationProposal]]:
+        """并发执行候选对的**关系判定**, 返回顺序与输入顺序完全一致.
+
+        真实 LLM 判定单次约 20s, 一个臂的上千次判定串行需要数十小时。
+        并行只改变吞吐, 不改变结果: 判定输入完全相同, 且结果按原顺序取回,
+        因此等价边的选择与合并结果与串行一致。并发度默认 1 (串行),
+        只有显式提高时才启用线程池。
+
+        任何一个判定失败 (例如网关不可达) 都会让整臂失败, 不能把失败的
+        判定当成 unknown 静默吞掉。
+        """
+        if not pairs:
+            return []
+        if self.judge_workers <= 1 or len(pairs) == 1:
+            return [
+                (
+                    pair,
+                    self._judge(
+                        pair[1], pair[2], mention=pair[3], candidate=pair[0]
+                    ),
+                )
+                for pair in pairs
+            ]
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=self.judge_workers) as pool:
+            futures = [
+                pool.submit(
+                    self._judge,
+                    lhs,
+                    rhs,
+                    mention=mention,
+                    candidate=candidate,
+                )
+                for candidate, lhs, rhs, mention in pairs
+            ]
+            verdicts = [future.result() for future in futures]
+        return list(zip(pairs, verdicts))
 
     def _semantic_hits(
         self,
@@ -385,18 +432,15 @@ class OntologyBuilder:
 
             premerge_bindings[proposal.id] = proposal_concept.id
             best_equivalent: Optional[tuple[Candidate, RelationProposal]] = None
+            pairs: list[tuple[Candidate, Concept, Concept, MentionProposal]] = []
             for candidate in candidates[: self.judge_k]:
                 other = concepts.get(candidate.concept_id)
                 if other is None:
                     continue
                 if proposal_concept is not None and other.id == proposal_concept.id:
                     continue
-                verdict = self._judge(
-                    proposal_concept or other,
-                    other,
-                    mention=proposal,
-                    candidate=candidate,
-                )
+                pairs.append((candidate, proposal_concept or other, other, proposal))
+            for (candidate, lhs, rhs, mention), verdict in self._judge_pairs(pairs):
                 _record(relation_proposals, verdict)
                 decisions.append(
                     Decision(
@@ -694,18 +738,15 @@ class OntologyBuilder:
             concepts[proposal_concept.id] = proposal_concept
             premerge_bindings[proposal.id] = proposal_concept.id
             best_equivalent: Optional[tuple[Candidate, RelationProposal]] = None
+            pairs: list[tuple[Candidate, Concept, Concept, MentionProposal]] = []
             for candidate in candidates[: self.judge_k]:
                 other = concepts.get(candidate.concept_id)
                 if other is None:
                     continue
                 if proposal_concept is not None and other.id == proposal_concept.id:
                     continue
-                verdict = self._judge(
-                    proposal_concept or other,
-                    other,
-                    mention=proposal,
-                    candidate=candidate,
-                )
+                pairs.append((candidate, proposal_concept or other, other, proposal))
+            for (candidate, lhs, rhs, mention), verdict in self._judge_pairs(pairs):
                 _record(relation_proposals, verdict)
                 decisions.append(
                     Decision(

@@ -325,7 +325,7 @@ def test_the_sensitivity_outcome_decides_the_queue_order_and_the_calls():
         kind="unresolved",
         phase="compliance",
         snapshot_hash=snapshot.hash(),
-        origin_query="eq:i1:missing",
+        origin_query=gaps[0].query_id,
         rule_ids=("i1|external|r2",),
         detail="a symbol of the second version is not bound",
     )
@@ -377,6 +377,53 @@ def test_the_sensitivity_outcome_decides_the_queue_order_and_the_calls():
     sensitive_decision = [d for d in decisions if d.issue_id == "issue:sensitive"][0]
     assert sensitive_decision.queue_position == 0
     assert sensitive_decision.model_calls == 1
+
+
+def test_an_issue_whose_query_was_not_decided_is_not_deferred():
+    """The absence of a calculation is not the evidence that nothing changes.
+
+    An issue whose query carries no result at all waits for no
+    sensitivity record: it is investigated, because the sensitivity
+    analysis of the pending semantics does not answer it.
+    """
+    verifier = Verifier(solver_timeout_ms=10000)
+    snapshot = _domain()
+    results = verifier.check_compliance(snapshot)
+    irrelevant = _pending("pend:irrelevant", ("K:high",), [_equivalent("K:high", "K:tender")])
+    analyzer = SensitivityAnalyzer(solver_timeout_ms=10000, budget=20)
+    outcomes = analyzer.analyse(snapshot, [irrelevant], results, verifier=verifier)
+    issue = DiagnosticIssue(
+        id="issue:undecided",
+        kind="unresolved",
+        phase="compliance",
+        snapshot_hash=snapshot.hash(),
+        origin_query="eq:i1:missing",
+        rule_ids=("i1|external|r2",),
+        detail="the query of this issue was never decided",
+    )
+    optimizer = _optimizer(
+        {
+            "default": {
+                "classification": "insufficient_evidence",
+                "reason": "证据不足",
+                "evidence_quotes": ["应当报总经理审批"],
+                "operations": [],
+            }
+        }
+    )
+    _snapshot_after, decisions, _rounds = optimizer.run_round(
+        snapshot,
+        [issue],
+        phase="compliance",
+        clauses=[_clause()],
+        verifier=verifier,
+        sensitivity=outcomes,
+        previous_results=results,
+    )
+    deferred = [d for d in decisions if d.issue_id == "issue:undecided"]
+    assert deferred
+    assert deferred[0].action != "deferred", deferred[0].reason
+    assert optimizer._client.calls == ["issue:undecided"]
 
 
 def test_a_direct_logic_error_is_not_swallowed_by_the_sensitivity_analysis():
@@ -1110,9 +1157,16 @@ def test_one_evidenced_revision_repairs_several_false_counterexamples():
     assert all(target["explained"] for target in disappeared)
 
 
-def test_a_confirmed_real_counterexample_is_not_hidden():
-    """A difference that was confirmed to be real may never be hidden by a
-    later revision."""
+def test_a_model_difference_is_a_candidate_and_not_a_confirmed_one():
+    """The explanation of the model is an evidence-backed candidate.
+
+    A citation that the source really contains says that the model read
+    the source; it does not say that its business explanation is right.
+    The difference is therefore kept as a candidate and not as a
+    confirmed difference, and the protection that remains is the one
+    that holds for every counterexample: a revision that removes a
+    counterexample it does not address hides it and is rolled back.
+    """
     verifier = Verifier(solver_timeout_ms=10000)
     snapshot = _two_gap_domain()
     results = verifier.check_compliance(snapshot)
@@ -1176,10 +1230,12 @@ def test_a_confirmed_real_counterexample_is_not_hidden():
     )
     kept = [d for d in decisions if d.issue_id == real_issue.id]
     assert kept and kept[0].action == "kept"
+    # the difference of the model is a candidate, not a confirmed one
+    assert kept[0].detail["confirmation"] == "model_candidate"
     rejected = [d for d in decisions if d.issue_id == other_issue.id]
     assert rejected
     assert rejected[0].action == "patch_rejected"
-    assert "confirmed real difference" in rejected[0].reason
+    assert "hides a counterexample it does not address" in rejected[0].reason
     assert snapshot_after.hash() == snapshot.hash()
 
 

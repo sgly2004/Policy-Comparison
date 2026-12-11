@@ -242,6 +242,7 @@ class Encoder:
         self._limitations: list = []
         self._limitation_keys: set = set()
         self._cross_clause = cross_clause_actors(self.rules)
+        self._case_role_overrides: dict = {}
 
     # -- public ---------------------------------------------------------
 
@@ -710,8 +711,48 @@ class Encoder:
         if relation.guard is not None:
             # a relation that only holds under a guard is not an
             # unconditional fact
-            return z3.Implies(self.encode(relation.guard), axiom)
+            return z3.Implies(self._relation_guard(relation), axiom)
         return axiom
+
+    def _relation_guard(self, relation) -> z3.ExprRef:
+        """The guard of a relation, on the objects of the relation.
+
+        The variables of the guard have to be the objects of the
+        relation: a guard that speaks about another object is a
+        different statement.
+        """
+        overrides = self._case_role_overrides
+        self._case_role_overrides = self._relation_guard_roles(relation)
+        try:
+            return self.encode(relation.guard)
+        finally:
+            self._case_role_overrides = overrides
+
+    def _relation_guard_roles(self, relation) -> dict:
+        """The identity of every object the guard of a relation mentions."""
+        names: set = set()
+        for expr in relation.guard.all_exprs():
+            self._collect_entity_variables(expr, names)
+        out: dict = {}
+        for name in sorted(names):
+            roles: set = set()
+            for rule in self.rules:
+                for expr in rule.all_exprs():
+                    used: set = set()
+                    self._collect_entity_variables(expr, used)
+                    if name in used:
+                        roles.add(self._case_role_in(rule, name))
+            if len(roles) != 1:
+                raise UnsupportedFragment(
+                    "the object of the guard of the relation is undetermined",
+                    "the rules do not agree on one identity for the variable "
+                    + name
+                    + " that the guard of the relation "
+                    + relation.id
+                    + " mentions",
+                )
+            out[name] = next(iter(roles))
+        return out
 
     def _relation_constraint(self, relation) -> z3.ExprRef:
         """The axiom of one relation (kept for the callers of the module)."""
@@ -742,24 +783,32 @@ class Encoder:
                     + relation.lhs
                     + " is not supported"
                 )
-            name = self._relation_variable(relation.lhs, index)
-            if name is None:
-                name = self._relation_variable(relation.rhs, index)
-            if name is None and index == 0:
-                # Neither side of the relation is mentioned by the
-                # rules.  The relation is then about the object the
-                # rules talk about, so that a chain of relations stays
-                # a chain and a contradiction between them is really a
-                # contradiction.
-                name = self._only_rule_variable()
-            if name is None:
-                key = "relation-case:" + str(getattr(relation, "id", "")) + ":" + str(index)
-                term = self.query.entity_constants.get(key)
-                if term is None:
-                    term = z3.Int(_safe_name("C", key))
-                    self.query.entity_constants[key] = term
-            else:
-                term = self._case_variable(name, None)
+            role = self._relation_case_role(relation.lhs, index)
+            if role is None:
+                role = self._relation_case_role(relation.rhs, index)
+            if role is None:
+                # Neither side of the relation is mentioned by the rules.
+                # The relation is then about the object the rules talk
+                # about, so that a chain of relations stays a chain and
+                # a contradiction between them is really a contradiction.
+                role = self._only_rule_role()
+            if role is None:
+                # The object of the relation cannot be decided.  The
+                # relation is then left out of the theory with the
+                # reason, instead of being bound to an object that the
+                # rules never talk about: a relation that constrains an
+                # unrelated constant changes nothing and says nothing.
+                raise UnsupportedFragment(
+                    "the object of the relation at position " + str(index) + " is undetermined",
+                    "the rules do not bind one object at that position of the relation "
+                    + relation.id
+                    + ", so the relation cannot be bound to the objects of the case",
+                )
+            key = "case:" + role
+            term = self.query.entity_constants.get(key)
+            if term is None:
+                term = z3.Int(_safe_name("C", key))
+                self.query.entity_constants[key] = term
             args.append(term)
         lhs_args = list(args)
         rhs_args = self._reorder_arguments(relation, lhs_args)
@@ -832,6 +881,56 @@ class Encoder:
                 self._collect_variable_at(expr, symbol_id, index, names)
         if len(names) == 1:
             return next(iter(names))
+        return None
+
+    def _case_role_in(self, rule: Rule, name: str) -> str:
+        """The identity of an object of a rule, the way the rule uses it.
+
+        The identity is read in the context of the rule that owns the
+        binder, so that it is the same identity the rule itself is
+        encoded with.
+        """
+        with self._as_rule(rule):
+            return self._case_role(name)
+
+    def _only_rule_role(self) -> Optional[str]:
+        """The identity of the only object the rules talk about.
+
+        A chain of relations mentions symbols that no rule mentions.
+        The link of the chain is then the object the rules do talk
+        about, and it is undetermined when the rules talk about more
+        than one object.
+        """
+        roles: set = set()
+        for rule in self.rules:
+            for expr in rule.all_exprs():
+                names: set = set()
+                self._collect_entity_variables(expr, names)
+                for name in names:
+                    roles.add(self._case_role_in(rule, name))
+        if len(roles) == 1:
+            return next(iter(roles))
+        return None
+
+    def _relation_case_role(self, symbol_id: str, index: int) -> Optional[str]:
+        """The object of a position of a symbol, as the rules use it.
+
+        A relation has to speak about the objects that the rules speak
+        about, otherwise it constrains a constant that nothing else
+        mentions and the mathematical consequence of the relation is
+        empty.  The object is therefore the identity that the rules
+        give to the binder at that position, and it is undetermined
+        when the rules do not agree on one identity there.
+        """
+        roles: set = set()
+        for rule in self.rules:
+            for expr in rule.all_exprs():
+                names: set = set()
+                self._collect_variable_at(expr, symbol_id, index, names)
+                for name in names:
+                    roles.add(self._case_role_in(rule, name))
+        if len(roles) == 1:
+            return next(iter(roles))
         return None
 
     def _collect_variable_at(self, expr, symbol_id: str, index: int, out: set) -> None:
@@ -974,6 +1073,9 @@ class Encoder:
 
     def _case_role(self, name: str) -> str:
         """The role of a binder: its concept when it declares one."""
+        override = self._case_role_overrides.get(name)
+        if override is not None:
+            return override
         rule = self._current_rule
         if rule is not None:
             for binder in rule.binders:

@@ -516,11 +516,21 @@ class Optimizer:
         a pending semantic: it is investigated, because the binding and
         the modelling are what the issue is about.  A direct difference of
         the formalisation is investigated whatever the analysis says.
+
+        An issue whose query was not decided is investigated as well: the
+        absence of a calculation is not the evidence that nothing
+        changes, and a binding that is missing is exactly the kind of
+        question that the analysis of the pending semantics does not
+        answer.
         """
         disposition = dispositions.get(issue.origin_query, "")
-        if disposition == "not_aligned":
+        if disposition in ("not_aligned", "not_comparable"):
             return False
-        return issue.kind == "unresolved" and disposition == ""
+        if issue.kind in ("not_aligned", "not_comparable"):
+            return False
+        if not disposition:
+            return False
+        return issue.kind == "unresolved"
 
     def _formalisations(
         self, issue: DiagnosticIssue, snapshot: KnowledgeSnapshot, verifier: Any
@@ -622,8 +632,20 @@ class Optimizer:
                 "kept" if decision.classification == "real_difference" else "unresolved"
             )
             if decision.classification == "real_difference":
-                # a confirmed real difference may never be hidden later
-                self._confirmed_real.add(issue.origin_query)
+                # The model may explain a difference wrongly.  Its
+                # explanation is kept as an evidence-backed candidate and
+                # not as a confirmed difference: only an independent
+                # confirmation has the standing that a later revision may
+                # not remove.  Otherwise an early misjudgement of the
+                # model would block the later and correct completion of
+                # the shared knowledge.
+                decision.detail["confirmation"] = "model_candidate"
+                decision.detail["diagnosis"]["confirmation"] = "model_candidate"
+                decision.reason = (
+                    decision.reason
+                    + " | the difference is an evidence-backed candidate of the "
+                    + "model and not an independently confirmed one"
+                )
             decision.after_hash = snapshot.hash()
             return decision
         if not outcome.operations:

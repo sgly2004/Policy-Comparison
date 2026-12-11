@@ -60,10 +60,11 @@ CONCEPTS = (
     concept("C_GM_SIGNOFF", "总经理签批", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_APPROVED_BY_FINANCE", "经财务负责人审核", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_DEPT_APPROVED", "经部门负责人批准", ConceptKind.ACTION, (("p", ENTITY),)),
-    concept("C_BOARD_APPROVED", "经董事会批准", ConceptKind.ACTION, (("p", ENTITY),)),
-    # T11-1 与 T30 的 priority_refs 引用的是这个 id; 此前矩阵里用了它却没在
-    # 概念表注册, 导致 "gold ontology" 缺一个概念 —— 混合 oracle 的 ontology
-    # 臂会因此拿不到完整的 gold 概念集 (Issue #6 / R5-02)。
+    # "经董事会批准" 只有一个业务概念, 因此只保留一个 id。
+    # 此前同一个概念同时挂在 C_BOARD_APPROVED 与 C_APPROVED_BY_BOARD 两个 id
+    # 上 (同名同义同签名), 后果是: 文本渲染后两条规则字面完全一样、无法区分,
+    # 符号对齐时两个 gold id 还会塌缩到同一个自动概念。
+    # T02-2 / T26-1 / T26-2 原先用 C_BOARD_APPROVED, 现统一改用本 id。
     concept("C_APPROVED_BY_BOARD", "经董事会批准", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_TENDERED", "采用公开招标", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_OPEN_TENDER", "公开招标方式", ConceptKind.ACTION, (("p", ENTITY),)),
@@ -248,7 +249,7 @@ MATRIX += [
          notes="无同义公理, 不得默认近似即等价"),
     spec("T02-2", "T02", "近义非等价: 财务审核 vs 董事会批准",
          target=norm("T02-2-E", OBL, A("C_APPROVED_BY_FINANCE", V("p")), side=E),
-         internals=[norm("T02-2-I", OBL, A("C_BOARD_APPROVED", V("p")))],
+         internals=[norm("T02-2-I", OBL, A("C_APPROVED_BY_BOARD", V("p")))],
          expected_disposition="model_gap", expected_status="sat"),
 
     # T03 同名多义
@@ -581,14 +582,14 @@ MATRIX += [
     spec("T26-1", "T26", "外规是析取, 内规只覆盖一个分支",
          target=norm("T26-1-E", OBL,
                      or_(A("C_APPROVED_BY_GM", V("p")),
-                         A("C_BOARD_APPROVED", V("p"))), side=E),
+                         A("C_APPROVED_BY_BOARD", V("p"))), side=E),
          internals=[norm("T26-1-I", OBL, A("C_APPROVED_BY_GM", V("p")))],
          expected_disposition="covered_in_model", expected_status="unsat",
          notes="析取作为**一个**命题: 内规蕴含其中一个析取项即可覆盖, 但编译时不得拆成两条义务"),
     spec("T26-2", "T26", "外规是析取, 内规两个分支都没覆盖",
          target=norm("T26-2-E", OBL,
                      or_(A("C_APPROVED_BY_GM", V("p")),
-                         A("C_BOARD_APPROVED", V("p"))), side=E),
+                         A("C_APPROVED_BY_BOARD", V("p"))), side=E),
          internals=[norm("T26-2-I", OBL, A("C_DEPT_APPROVED", V("p")))],
          expected_disposition="model_gap", expected_status="sat",
          notes="内规部门负责人批准与两个析取项都不同, 不得据此判覆盖"),

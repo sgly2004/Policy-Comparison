@@ -677,5 +677,8 @@ def _limitations(internal_set, external_set, encoder: Encoder) -> list:
             + " external rules could not be encoded: "
             + ", ".join(rule_id for rule_id, _ in external_set.omitted[:10])
         )
+    audit = encoder.case_model_audit()
+    if audit:
+        out.append(audit)
     out.extend(encoder.limitations)
     return out

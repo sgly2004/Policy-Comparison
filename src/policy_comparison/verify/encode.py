@@ -44,9 +44,23 @@ from typing import Optional, Sequence
 import z3
 
 from ..core.logic import Definition, Expr, Fact, Relation, Rule, norm_projection
-from ..core.rewrite import case_key
+from ..core.rewrite import case_key, cross_clause_actors, interchangeable_binders
 from ..core.records import KnowledgeSnapshot
 from ..core.types import ExprTypeKind, Modality, RelationKind, RuleKind
+
+
+#: The case model of the run, in the words a reviewer can check.  Every
+#: object of the case is the concept its binder ranges over; the rules
+#: of the domain that bind the same concept speak about the same
+#: object.  A conclusion that is made in this model is a statement about
+#: that case and not about every actor of the regulation, and every
+#: result that uses it says so.
+CASE_MODEL_LIMITATION = (
+    "the decision is made in the single case model of this run: every canonical "
+    "concept denotes one actor of the case, and every rule that binds that "
+    "concept speaks about that actor; the conclusion is a statement about this "
+    "case and not about every actor of the regulation"
+)
 
 
 class UnsupportedFragment(Exception):
@@ -227,6 +241,7 @@ class Encoder:
         self._current_rule: Optional[Rule] = None
         self._limitations: list = []
         self._limitation_keys: set = set()
+        self._cross_clause = cross_clause_actors(self.rules)
 
     # -- public ---------------------------------------------------------
 
@@ -259,6 +274,78 @@ class Encoder:
     def limitations(self) -> tuple:
         """The limitations of the encoding, in the order they appeared."""
         return tuple(self._limitations)
+
+    @property
+    def cross_clause_actors(self) -> dict:
+        """The concepts that more than one clause of the query binds.
+
+        The case model has one actor per concept, so a concept that two
+        clauses bind is an actor whose identity the model cannot decide.
+        """
+        return dict(self._cross_clause)
+
+    def bound_objects(self, rules: Sequence[Rule]) -> set:
+        """The objects the rules bind, the way the encoder resolves them.
+
+        The identity of an object is the concept its binder ranges over
+        together with the position of the binder among the binders of
+        that concept.  A binder that declares no concept is named by
+        the position heuristic, and that name depends on the name of
+        the variable: two sides that bind their objects under different
+        names bind different objects, and the comparison of such two
+        sides would be a comparison of two different situations.
+        """
+        out: set = set()
+        for rule in rules:
+            names: set = set()
+            for expr in rule.all_exprs():
+                self._collect_entity_variables(expr, names)
+            with self._as_rule(rule):
+                for name in sorted(names):
+                    out.add(self._case_role(name))
+        return out
+
+    def case_model_audit(self) -> str:
+        """What the single case model merges, in the words of a reviewer.
+
+        A concept that more than one clause binds denotes one actor of
+        the case in every clause that binds it.  The model says so and
+        every conclusion that uses it is scoped to the case; the audit
+        makes the merge visible instead of leaving it to be found.
+        """
+        if not self._cross_clause:
+            return ""
+        clauses = sorted({c for values in self._cross_clause.values() for c in values})
+        return (
+            str(len(self._cross_clause))
+            + " of the objects of the case are bound by more than one clause ("
+            + ", ".join(clauses[:10])
+            + "): under the single case model they denote one actor of this case"
+        )
+
+    def _admit_rule(self, rule: Rule) -> None:
+        """Whether the case model may carry this rule.
+
+        One situation makes the identity of an object undecidable, and
+        it is reported instead of being decided by the solver: two
+        binders of the same concept that play the same role.  The
+        formula does not say which of them is the first one, so the
+        order of the names would decide it, and an alpha renaming would
+        change the meaning of the rule.
+
+        A rule that is not admitted is left out of the domain and the
+        reason is recorded; it never produces a weaker verdict.
+        """
+        ambiguous = interchangeable_binders(rule)
+        if ambiguous:
+            raise UnsupportedFragment(
+                "the rule binds an object that the roles cannot tell apart",
+                "the binders "
+                + ", ".join(ambiguous)
+                + " of the rule "
+                + rule.rule_id
+                + " are interchangeable, so the rule has no binding identity",
+            )
 
     def rule_constraint(self, rule: Rule) -> Optional[z3.BoolRef]:
         """The state constraint of one rule.
@@ -392,6 +479,7 @@ class Encoder:
         return out
 
     def _encode_rule(self, rule: Rule, out: EncodedRuleSet) -> None:
+        self._admit_rule(rule)
         if rule.kind is RuleKind.NORM:
             if rule.modality is Modality.PERMISSION:
                 guard, consequent = self._projection(rule)
@@ -879,6 +967,7 @@ class Encoder:
         key = "case:" + role
         term = self.query.entity_constants.get(key)
         if term is None:
+            self._limit(CASE_MODEL_LIMITATION)
             term = z3.Int(_safe_name("C", key))
             self.query.entity_constants[key] = term
         return term

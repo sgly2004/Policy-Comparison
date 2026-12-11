@@ -39,7 +39,7 @@ from ..core.rewrite import (
     rewrite_rules,
     rule_symbol_refs,
 )
-from ..core.types import RuleKind
+from ..core.types import ExprTypeKind, RuleKind
 from .encode import Encoder, UnsupportedFragment
 from .solver import STATUS_SAT, STATUS_UNSAT, STATUS_UNSUPPORTED, Z3Solver
 
@@ -274,6 +274,62 @@ def _binding_identities(rules: Sequence[Rule]) -> dict:
                 continue
             out.setdefault(concept, set()).add(ordinals.get(binder.name, 0))
     return out
+
+
+def _binding_admission(
+    encoder, rules_a: Sequence[Rule], rules_b: Sequence[Rule], snapshot: KnowledgeSnapshot
+) -> str:
+    """Whether the two sides of the comparison bind the same objects.
+
+    The comparison is decided in the single case model: an object is the
+    concept its binder ranges over together with the position of the
+    binder among the binders of that concept.  Two sides that bind
+    different objects are not two versions of one clause, and a verdict
+    computed over them would be a verdict about two different
+    situations.  Such a comparison is not comparable, and it says so
+    instead of reporting a difference that it did not really measure.
+
+    The objects are the ones the encoder resolves, so that a side which
+    binds its objects by the position heuristic and a side which binds
+    them by the concept are recognised as two different objects: an
+    alpha renaming that changes one side only is caught here instead of
+    being decided by the solver.
+
+    A binder whose concept the shared library does not contain is
+    refused for the same reason: the two sides cannot be linked to the
+    same object, because one of them is not in the shared space at all.
+    """
+    left = encoder.bound_objects(rules_a)
+    right = encoder.bound_objects(rules_b)
+    only_left = sorted(left - right)
+    only_right = sorted(right - left)
+    if only_left or only_right:
+        return (
+            "the two versions bind different objects ("
+            + ", ".join(only_left[:4])
+            + " against "
+            + ", ".join(only_right[:4])
+            + "), so they do not talk about the same objects"
+        )
+    for label, rules in (("the current", rules_a), ("the independent", rules_b)):
+        for rule in rules:
+            for binder in rule.binders:
+                if not binder.concept_id:
+                    continue
+                if binder.type.kind is not ExprTypeKind.ENTITY_TYPE:
+                    continue
+                if snapshot.concept(binder.concept_id) is None:
+                    return (
+                        "the "
+                        + label
+                        + " version binds the variable "
+                        + binder.name
+                        + " to the concept "
+                        + binder.concept_id
+                        + ", which the shared concept library does not contain, "
+                        + "so the two versions cannot be compared on the same object"
+                    )
+    return ""
 
 
 def _binding_identity_mismatch(rules_a: Sequence[Rule], rules_b: Sequence[Rule]) -> str:
@@ -511,6 +567,16 @@ def _compare_item(
                 "the fragment of the following rules is not supported: "
                 + "; ".join(rule_id + ": " + why for rule_id, why in omitted[:5])
             ),
+            limitations=tuple(limitations),
+        )
+    admission = _binding_admission(encoder, rules_a, rules_b, snapshot)
+    if admission:
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="not_comparable",
+            all_input_rule_ids=tuple(rule.rule_id for rule in rules_a + rules_b),
+            note=admission,
             limitations=tuple(limitations),
         )
 

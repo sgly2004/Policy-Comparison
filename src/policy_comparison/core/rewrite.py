@@ -14,7 +14,7 @@ from typing import Callable, Iterable, Optional, Sequence
 from pydantic import BaseModel
 
 from .logic import Expr, Rule
-from .types import Binder, EvidenceRef, ValueType
+from .types import Binder, EvidenceRef, ExprTypeKind, ValueType
 
 
 def render_term(expr: Expr) -> str:
@@ -404,3 +404,92 @@ def binding_ordinals(rule: Rule) -> dict:
         for index, name in enumerate(ordered):
             out[name] = index
     return out
+
+
+def clause_ids(rule: Rule) -> frozenset:
+    """The clauses a rule was formalised from.
+
+    A rule comes from one or more clauses of the source documents.  The
+    clause is the unit in which an object is meaningful: the supplier
+    of one clause is the supplier of that clause.
+    """
+    return frozenset(rule.item_ids or ("",))
+
+
+def entity_identities(rules: Sequence[Rule]) -> dict:
+    """The objects the rules bind, by identity.
+
+    The identity of an object is the concept its binder ranges over
+    together with the position of the binder among the binders of that
+    concept.  Only the entity typed binders are objects of the case: a
+    binder over a number or over a point in time is a value, and a value
+    is not an object that two rules can share or not share.
+    """
+    out: dict = {}
+    for rule in rules:
+        ordinals = binding_ordinals(rule)
+        for binder in rule.binders:
+            if binder.type.kind is not ExprTypeKind.ENTITY_TYPE:
+                continue
+            if not binder.concept_id:
+                continue
+            key = (binder.concept_id, ordinals.get(binder.name, 0))
+            out.setdefault(key, set()).add(rule.rule_id)
+    return out
+
+
+def cross_clause_actors(rules: Sequence[Rule]) -> dict:
+    """The concepts that more than one clause binds.
+
+    The single case model of the run has one object per concept, and
+    two clauses that bind the same concept therefore speak about the
+    same object.  The clauses themselves do not say that: the supplier
+    of one clause and the supplier of another clause are not
+    necessarily the same supplier.  A concept that more than one clause
+    binds is an actor whose identity the model cannot decide, and a
+    rule that binds it may not be used as a premise of a general
+    conclusion.
+    """
+    clauses: dict = {}
+    for rule in rules:
+        for binder in rule.binders:
+            if binder.type.kind is not ExprTypeKind.ENTITY_TYPE:
+                continue
+            if not binder.concept_id:
+                continue
+            clauses.setdefault(binder.concept_id, set()).update(clause_ids(rule))
+    return {
+        concept: sorted(values)
+        for concept, values in clauses.items()
+        if len(values) > 1
+    }
+
+
+def interchangeable_binders(rule: Rule) -> list:
+    """The binders of a rule that the roles cannot tell apart.
+
+    Two binders of the same concept that play the same role are
+    interchangeable: the formula does not say which of them is the
+    first one.  Only the order of the names would decide it, and a name
+    is not part of the meaning of a rule: an alpha renaming would
+    change the object that a binder stands for.  Such a rule has no
+    binding identity and may not be compared with another version of
+    the same clause.
+    """
+    roles = binder_role_keys(rule)
+    groups: dict = {}
+    for binder in rule.binders:
+        if not binder.concept_id:
+            continue
+        groups.setdefault(binder.concept_id, []).append(binder.name)
+    out: list = []
+    for names in groups.values():
+        if len(names) < 2:
+            continue
+        by_role: dict = {}
+        for name in names:
+            by_role.setdefault(roles.get(name, ()), []).append(name)
+        for same in by_role.values():
+            if len(same) > 1:
+                out.extend(same)
+    return sorted(out)

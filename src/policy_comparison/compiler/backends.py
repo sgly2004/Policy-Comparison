@@ -232,6 +232,106 @@ class HttpChatBackend:
         )
 
 
+import hashlib
+
+class CachedChatBackend:
+    """磁盘缓存包装器: 同一请求体只真正打一次网关 (Issue #3 / R2-02).
+
+    消融实验每个 arm 都会对同一批条款发同样的请求 (E1-E5 各 64 item, 盲测集
+    再加五组), 没有缓存时每次重跑都要把全部 token 再烧一遍, 既慢又让
+    "重跑" 与 "首次运行" 无法区分。本包装器把响应按
+    (backend, model, system, user, schema, 采样参数) 的 SHA-256 落盘, 命中时
+    **原样回放**文本与 usage。
+
+    纪律:
+
+    * 缓存只回放**真实后端**的响应; real=False 的桩不缓存也不回放。
+    * 回放时 **usage 保持原值**, 因此成本核算仍是真实发生的 token;
+      同时在 raw 中标记 ``cached=True``, 实验产物必须单独报告命中数,
+      不得把回放当作一次新的模型调用。
+    * prompt 版本/温度/模型名任一变化都会换 key, 不会串味。
+    """
+
+    def __init__(self, inner, cache_dir: str | Path) -> None:
+        self.inner = inner
+        self.name = inner.name
+        self.model = inner.model
+        self.real = getattr(inner, "real", False)
+        self.cache_dir = Path(cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.hits = 0
+        self.misses = 0
+        self._lock = threading.Lock()
+
+    def _key(self, request: LLMRequest) -> str:
+        payload = {
+            "backend": self.name,
+            "model": self.model,
+            "system": request.system,
+            "user": request.user,
+            "json_schema": request.json_schema,
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "top_p": request.top_p,
+            "seed": request.seed,
+            "tag": request.tag,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+    def chat(self, request: LLMRequest) -> LLMResponse:
+        if not self.real:
+            return self.inner.chat(request)
+        key = self._key(request)
+        path = self.cache_dir / f"{key}.json"
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = None
+            if isinstance(data, dict) and "text" in data:
+                with self._lock:
+                    self.hits += 1
+                raw = dict(data.get("raw") or {})
+                raw["cached"] = True
+                return LLMResponse(
+                    text=str(data["text"]),
+                    model=str(data.get("model") or self.model),
+                    usage=LLMUsage(
+                        prompt_tokens=int((data.get("usage") or {}).get("prompt_tokens") or 0),
+                        completion_tokens=int((data.get("usage") or {}).get("completion_tokens") or 0),
+                        total_tokens=int((data.get("usage") or {}).get("total_tokens") or 0),
+                    ),
+                    latency_ms=float(data.get("latency_ms") or 0.0),
+                    raw=raw,
+                )
+        response = self.inner.chat(request)
+        with self._lock:
+            self.misses += 1
+        record = {
+            "text": response.text,
+            "model": response.model,
+            "usage": {
+                "prompt_tokens": response.usage.prompt_tokens,
+                "completion_tokens": response.usage.completion_tokens,
+                "total_tokens": response.usage.total_tokens,
+            },
+            "latency_ms": response.latency_ms,
+            "raw": response.raw or {},
+            "created_at": time.time(),
+        }
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
+        return response
+
+    def stats(self) -> dict:
+        return {"cache_hits": self.hits, "cache_misses": self.misses, "cache_dir": str(self.cache_dir)}
+
 class ScriptedBackend:
     """单元测试用的确定性后端。real=False，不得用于实验。"""
 

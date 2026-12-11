@@ -29,6 +29,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -264,6 +265,26 @@ def _run_item(arm: str, gold_item, backend, cases, resolver, semantic_encoder=No
     }
 
 
+def _is_infra_error(errors: Sequence[str]) -> bool:
+    """True when every compile error is an infrastructure failure.
+
+    网关断连/DNS 不可解析/模型调用失败都不是"模型质量"问题。若把它们算成
+    slot_f1=0.0, 就会把一次基础设施故障伪装成一条研究结论 (Issue #3 的
+    R2-02 要求逐例区分根因)。这类 arm 必须标 BLOCKED, 不得当作质量为 0。
+    """
+    if not errors:
+        return False
+    markers = (
+        "模型调用失败",
+        "evaluation crashed",
+        "urlopen error",
+        "SSLError",
+        "Name or service not known",
+        "Temporary failure in name resolution",
+    )
+    return all(any(marker in str(err) for marker in markers) for err in errors)
+
+
 def run_arm(arm: str, backend, items, cases_by_item, resolver, semantic_encoder=None) -> dict:
     started = time.perf_counter()
     rows: list[dict] = []
@@ -300,19 +321,39 @@ def run_arm(arm: str, backend, items, cases_by_item, resolver, semantic_encoder=
     entail_rows = [r["entailment"] for r in rows]
     equivalent = sum(1 for e in entail_rows if e["equivalent"])
 
+    # 基础设施失败与"模型质量差"必须分开: 全部 item 都因模型调用失败时,
+    # 本臂没有任何质量结论, 只能标 BLOCKED。
+    infra_items = sum(1 for r in rows if _is_infra_error(r["compile_errors"]))
+    blocked = bool(rows) and infra_items == len(rows)
+    reason = ""
+    if blocked:
+        sample = next(
+            (str(e) for r in rows for e in r["compile_errors"]), ""
+        )
+        reason = (
+            f"{infra_items}/{len(rows)} 个 item 因基础设施失败 (模型调用/网络) 未产生任何编译结果; "
+            f"本臂没有质量结论, 例如: {sample[:200]}"
+        )
+
     return {
         "arm": arm,
         "oracle_upper_bound": arm in ORACLE_ARMS,
+        "status": "BLOCKED" if blocked else "PASS",
+        "reason": reason,
         "items": len(rows),
+        "items_with_infra_error": infra_items,
         "slot_matched": slot_matched,
         "slot_predicted": slot_predicted,
         "slot_gold": slot_gold,
-        "slot_precision": round(precision, 4),
-        "slot_recall": round(recall, 4),
-        "slot_f1": round(f1, 4),
+        "slot_precision": None if blocked else round(precision, 4),
+        "slot_recall": None if blocked else round(recall, 4),
+        "slot_f1": None if blocked else round(f1, 4),
         "behavior_matched": behavior_matched,
         "behavior_total": behavior_total,
-        "behavior_rate": round(behavior_matched / behavior_total, 4) if behavior_total else 0.0,
+        "behavior_rate": (
+            None if blocked
+            else (round(behavior_matched / behavior_total, 4) if behavior_total else 0.0)
+        ),
         "behavior_legacy_matched": legacy_matched,
         "behavior_legacy_rate": (
             round(legacy_matched / behavior_total, 4) if behavior_total else 0.0
@@ -324,7 +365,8 @@ def run_arm(arm: str, backend, items, cases_by_item, resolver, semantic_encoder=
         "entailment_equivalent": equivalent,
         "entailment_items": len(entail_rows),
         "entailment_equivalent_rate": (
-            round(equivalent / len(entail_rows), 4) if entail_rows else 0.0
+            None if blocked
+            else (round(equivalent / len(entail_rows), 4) if entail_rows else 0.0)
         ),
         "error_class_counts": error_counts,
         "items_with_error": sum(1 for r in rows if r["error_classes"] and any(r["error_classes"].values())),
@@ -367,6 +409,21 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--out", default="artifacts/local/m2/ablation_e1_e5.json")
     parser.add_argument(
+        "--cache-dir",
+        default="artifacts/local/m2/llm_cache",
+        help="模型响应磁盘缓存目录 (同一请求只打一次网关; 命中数会写入产物)",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="禁用响应缓存 (强制每次都真调网关)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="断点续跑: 复用 --out 里已完成的 arm, 只补跑缺失的 arm",
+    )
+    parser.add_argument(
         "--semantic-endpoint",
         default=None,
         help="真实语义 Embedding 服务端点 (默认取 RETRIEVER_ENDPOINT)",
@@ -384,6 +441,10 @@ def main() -> int:
     if backend is None or not backend.real:
         print(json.dumps({"error": "backend unavailable or not real", "requested": args.backend}))
         return 3
+    if not args.no_cache:
+        from policy_comparison.compiler.backends import CachedChatBackend
+
+        backend = CachedChatBackend(backend, args.cache_dir)
 
     items = GOLD_ITEMS[: args.limit] if args.limit else GOLD_ITEMS
     cases_by_item = _cases_by_item()
@@ -430,7 +491,30 @@ def main() -> int:
         "arms": {},
     }
 
+    # 断点续跑: 复用上一次已经跑完的 arm, 只补跑缺失的 arm。
+    # 这不是"用旧结果冒充新结果": 被复用的 arm 保留原封不动的产物,
+    # 续跑时会在产物里记录 reused_arms, 便于区分。
+    reused_arms: list[str] = []
+    if args.resume:
+        out_path = Path(args.out)
+        if out_path.is_file():
+            try:
+                previous = json.loads(out_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                previous = {}
+            prev_arms = previous.get("arms") or {}
+            for arm in arms:
+                prev = prev_arms.get(arm)
+                if not isinstance(prev, dict):
+                    continue
+                if prev.get("items") != len(items):
+                    continue
+                payload["arms"][arm] = prev
+                reused_arms.append(arm)
+
     for arm in arms:
+        if arm in payload["arms"]:
+            continue
         if arm in SEMANTIC_ARMS and semantic_encoder is None:
             payload["blocked"].append({
                 "arm": arm,
@@ -449,21 +533,28 @@ def main() -> int:
         )
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    cache_stats = backend.stats() if hasattr(backend, "stats") else {}
+    payload["llm_cache"] = cache_stats
+    payload["reused_arms"] = reused_arms
     Path(args.out).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
     )
     summary = {
         arm: {
-            "slot_f1": data["slot_f1"],
-            "behavior_rate": data["behavior_rate"],
-            "behavior_legacy_rate": data["behavior_legacy_rate"],
-            "entailment_equivalent_rate": data["entailment_equivalent_rate"],
-            "error_class_counts": data["error_class_counts"],
-            "items_with_error": data["items_with_error"],
+            "status": data.get("status", "PASS"),
+            "reason": data.get("reason", ""),
+            "slot_f1": data.get("slot_f1"),
+            "behavior_rate": data.get("behavior_rate"),
+            "behavior_legacy_rate": data.get("behavior_legacy_rate"),
+            "entailment_equivalent_rate": data.get("entailment_equivalent_rate"),
+            "error_class_counts": data.get("error_class_counts", {}),
+            "items_with_error": data.get("items_with_error"),
+            "items_with_infra_error": data.get("items_with_infra_error"),
         }
         for arm, data in payload["arms"].items()
     }
-    print(json.dumps({"gold_sanity": payload["gold_sanity"], "arms": summary}, ensure_ascii=False))
+    print(json.dumps({"gold_sanity": payload["gold_sanity"], "arms": summary,
+                      "llm_cache": payload["llm_cache"], "reused_arms": reused_arms}, ensure_ascii=False))
     return 0
 
 

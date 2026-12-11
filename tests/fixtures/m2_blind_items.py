@@ -603,6 +603,50 @@ BLIND_IR: dict = {
 }
 
 
+def gold_draft(item_id: str):
+    """The human gold IR of one blind clause, as a compilable draft.
+
+    Shared by the blind-set self-check and the blind-set model re-verification
+    script, so that both use exactly the same gold IR and the same conversion.
+    """
+    from policy_comparison.compiler.draft import CompileDraft, DraftNorm
+
+    norms = []
+    for spec in BLIND_IR[item_id]:
+        data = dict(spec)
+        data["exceptions"] = [
+            {
+                "id": exc["id"],
+                "condition": exc["condition"],
+                "covers": tuple(exc["covers"]),
+                "evidence": exc["evidence"],
+            }
+            for exc in spec["exceptions"]
+        ]
+        data["priority_refs"] = tuple(spec["priority_refs"])
+        data["unresolved"] = tuple(spec["unresolved"])
+        data["carrier_concept"] = data.pop("carrier", None)
+        data["carrier_evidence"] = data.pop("carrier_evidence", "")
+        norms.append(DraftNorm.model_validate(data))
+    return CompileDraft(norms=tuple(norms))
+
+
+def blind_item_to_item(blind):
+    """One blind clause as an IR Item (same shape as the old gold set)."""
+    from policy_comparison.schemas import Item, Side, SourceSpan
+
+    return Item(
+        id=blind.id,
+        side=Side.EXTERNAL,
+        doc_id=blind.doc,
+        doc_version="v1",
+        article_path=blind.path,
+        text=blind.text,
+        source_span=SourceSpan(start=0, end=len(blind.text)),
+        content_hash=blind.id,
+    )
+
+
 def blind_fingerprint() -> str:
     """盲测集冻结指纹 (sha256)。指纹变化 = 换了测试集。"""
     payload = json.dumps(

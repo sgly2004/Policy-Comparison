@@ -105,6 +105,24 @@ def align_symbols(
             )
             continue
         mapping[gold.id] = auto.id
+
+    # 同样是单射约束: 两个不同的 gold 概念不能映射到同一个自动概念。
+    # gold 侧本来就可能有同名概念 (例如 "经董事会批准" 挂在两个 id 上),
+    # 塌缩会把它们变成同一个符号, 求解器就会把两件不同的事当成同一件 ——
+    # 这是静默补齐, 不是对齐。
+    by_auto: Dict[str, List[str]] = {}
+    for gold_id, auto_id in mapping.items():
+        by_auto.setdefault(auto_id, []).append(gold_id)
+    for auto_id, gold_ids in by_auto.items():
+        if len(gold_ids) < 2:
+            continue
+        for loser in gold_ids[1:]:
+            missing[loser] = (
+                "自动概念 " + auto_id + " 同时被 "
+                + " 与 ".join(gold_ids)
+                + " 命中; 对齐塌缩会让两个不同概念变成同一个符号, 按失败计"
+            )
+            mapping.pop(loser, None)
     return SymbolAlignment(mapping=mapping, missing=missing)
 
 

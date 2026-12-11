@@ -125,6 +125,18 @@ def test_semantic_alignment_needs_score_and_margin():
     assert good.missing == {}
 
 
+def test_exact_alignment_is_injective():
+    """两个同名 gold 概念不能映射到同一个自动概念 (塌缩按失败计)。"""
+    gold = [
+        _concept("C_A", "经董事会批准", ConceptKind.ACTION),
+        _concept("C_B", "经董事会批准", ConceptKind.ACTION),
+    ]
+    auto = [_concept("C-hash-1", "经董事会批准", ConceptKind.ACTION)]
+    result = align_symbols(gold, auto)
+    assert len(result.mapping) == 1
+    assert "对齐塌缩" in list(result.missing.values())[0]
+
+
 def test_semantic_alignment_is_injective():
     """两个不同的 gold 概念不能映射到同一个自动概念。
 

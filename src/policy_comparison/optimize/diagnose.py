@@ -29,9 +29,11 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
 from ..core.records import DiagnosticIssue, KnowledgeSnapshot
+from ..core.rewrite import render_term
 from ..io.clients import LLMClient
+from .patches import operation_schema_text
 
-DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.1"
+DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.2"
 
 DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到一条数学反例、两版互相竞争的语义解释、相关原文证据和当前共享知识。
 
@@ -59,13 +61,17 @@ DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到�
       "op": "merge|split|rebind|add_or_revise_definition|relation|revise_norm|mark_unknown",
       "lhs": "",
       "rhs": "",
-      "detail": "",
-      "reason": ""
+      "detail": {},
+      "reason": "",
+      "evidence_quotes": [],
+      "scope": ""
     }
   ],
   "confidence": "high|medium|low",
   "needs_user_confirmation": true
-}"""
+}
+
+""" + operation_schema_text()
 
 
 @dataclass
@@ -100,6 +106,77 @@ class DiagnosticDecision:
         }
 
 
+def rule_payload(rule) -> dict:
+    """One rule, as the diagnosis reads it.
+
+    The rendering is the structural one of the intermediate
+    representation: it says what the rule states, not what it was called.
+    """
+    return {
+        "rule_id": rule.rule_id,
+        "kind": rule.kind.value,
+        "modality": rule.modality.value,
+        "side": rule.side.value,
+        "item_ids": list(rule.item_ids),
+        "binders": [
+            {
+                "name": binder.name,
+                "concept_id": binder.concept_id,
+                "type": binder.type.kind.value,
+            }
+            for binder in rule.binders
+        ],
+        "formula": render_term(rule.formula),
+    }
+
+
+def items_of(issue: DiagnosticIssue) -> set:
+    """The clauses the issue is about.
+
+    A rule id carries the item it comes from: the rule of an item is
+    named "<item>|<role>|<n>".
+    """
+    out: set = set()
+    for rule_id in issue.rule_ids:
+        item = str(rule_id).partition("|")[0]
+        if item:
+            out.add(item)
+    query = str(issue.origin_query or "")
+    for prefix in ("cov:", "eq:"):
+        if query.startswith(prefix):
+            item = query[len(prefix):].partition("|")[0]
+            if item:
+                out.add(item)
+    return out
+
+
+def rules_payload(
+    issue: DiagnosticIssue, snapshot: KnowledgeSnapshot, limit: int = 12
+) -> list:
+    """The rules of the issue, in the intermediate representation.
+
+    The diagnosis has to see the rule it is about: the formula, the
+    binders and the modality, and not only the ids.
+    """
+    ids = {str(x) for x in issue.rule_ids}
+    rules = list(snapshot.i_norms) + list(snapshot.e_norms)
+    out: list = []
+    for rule in rules:
+        if ids and rule.rule_id not in ids:
+            continue
+        out.append(rule_payload(rule))
+        if len(out) >= limit:
+            return out
+    items = items_of(issue)
+    for rule in rules:
+        if items and not (set(rule.item_ids) & items):
+            continue
+        out.append(rule_payload(rule))
+        if len(out) >= limit:
+            break
+    return out
+
+
 class Diagnoser:
     """The LLM diagnosis of the diagnostic issues."""
 
@@ -114,6 +191,7 @@ class Diagnoser:
         evidence_text: str,
         snapshot: KnowledgeSnapshot,
         extra: Sequence[str] = (),
+        formalisations: Optional[dict] = None,
     ) -> DiagnosticDecision:
         payload = {
             "issue": {
@@ -127,6 +205,10 @@ class Diagnoser:
                 "witness": issue.witness.model_dump(mode="json") if issue.witness else {},
             },
             "evidence": evidence_text,
+            # The rule the issue is about, and the two readings of it.
+            # The ids alone do not tell the model what the rule says.
+            "rules": rules_payload(issue, snapshot),
+            "formalisations": dict(formalisations or {}),
             "known_symbols": [
                 {
                     "id": concept.id,

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from ..core.records import DiagnosticIssue, KnowledgeSnapshot
+from ..core.rewrite import render_term
 from ..core.source import AtomicClause
 from ..core.types import SourceRef
 
@@ -101,6 +102,33 @@ class EvidenceProvider:
 
     def gather(self, issue: DiagnosticIssue) -> EvidenceBundle:
         bundle = EvidenceBundle(issue_id=issue.id)
+        # The original text of the clauses that carry the disputed rules is
+        # the evidence of the issue.  It is read from the frozen domain
+        # directly: an id is not a text, and a text that is only found by
+        # a search is not the evidence of the rule that is revised.
+        for clause in self._source_clauses(issue):
+            bundle.items.append(
+                EvidenceItem(
+                    query="source:" + clause.item_id,
+                    snippet=clause.text[:1200],
+                    source_item_id=clause.item_id,
+                    doc_id=clause.doc_id,
+                    doc_title=clause.doc_title,
+                    kind="original_text",
+                    origin=clause.item_id,
+                    version=clause.doc_version,
+                )
+            )
+        for definition in self._definitions(issue):
+            bundle.items.append(
+                EvidenceItem(
+                    query="definition:" + definition.symbol_id,
+                    snippet=render_term(definition.formula),
+                    source_item_id=definition.item_id or definition.symbol_id,
+                    kind="definition",
+                    origin=definition.symbol_id,
+                )
+            )
         queries = self._queries(issue)
         bundle.queries = list(queries)
         for query in queries:
@@ -127,12 +155,7 @@ class EvidenceProvider:
     def _queries(self, issue: DiagnosticIssue) -> list:
         out: list = []
         for rule_id in issue.rule_ids:
-            clause = self.by_id.get(rule_id)
-            if clause is None:
-                for item_id in self.by_id:
-                    if rule_id.startswith(item_id):
-                        clause = self.by_id[item_id]
-                        break
+            clause = self._clause_of(rule_id)
             if clause is None:
                 continue
             out.append(clause.item_id)
@@ -141,7 +164,50 @@ class EvidenceProvider:
                     out.append(term)
         for symbol_id in issue.symbol_ids:
             out.append(symbol_id)
+            concept = self.snapshot.concept(symbol_id) if self.snapshot else None
+            if concept is not None and concept.name:
+                # the name of the concept is what the text carries, not its
+                # internal id
+                out.append(concept.name)
         return list(dict.fromkeys(out))
+
+    def _clause_of(self, rule_id: str):
+        """The clause a rule comes from.
+
+        The rule of an item is named "<item>|<role>|<n>", so the rule id
+        carries the item it belongs to.
+        """
+        clause = self.by_id.get(rule_id)
+        if clause is not None:
+            return clause
+        for item_id in self.by_id:
+            if rule_id.startswith(item_id):
+                return self.by_id[item_id]
+        return None
+
+    def _source_clauses(self, issue: DiagnosticIssue) -> list:
+        """The clauses that carry the rules of the issue, without repeats."""
+        out: list = []
+        seen: set = set()
+        for rule_id in issue.rule_ids:
+            clause = self._clause_of(rule_id)
+            if clause is None or clause.item_id in seen:
+                continue
+            seen.add(clause.item_id)
+            out.append(clause)
+        return out
+
+    def _definitions(self, issue: DiagnosticIssue) -> list:
+        """The definitions of the knowledge base that concern the issue."""
+        if self.snapshot is None:
+            return []
+        symbols = {str(x) for x in issue.symbol_ids}
+        out: list = []
+        for definition in self.snapshot.definitions:
+            if symbols and definition.symbol_id not in symbols:
+                continue
+            out.append(definition)
+        return out[:6]
 
     def _search(self, query: str) -> list:
         """The clauses that mention the query, with their original text."""

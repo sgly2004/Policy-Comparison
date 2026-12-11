@@ -309,6 +309,44 @@ def parse_expr(raw: Any) -> tuple:
     return None, "the expression is neither a mapping nor an expression"
 
 
+#: The structure of one operation, by operation.  The prompt of the
+#: diagnosis and the transaction of the patch read this one definition, so
+#: that a proposal is stated in the structure it is applied in.  A detail
+#: that is a sentence instead of a structure cannot be applied, and the
+#: transaction refuses it with a reason.
+OPERATION_SCHEMA: dict = {
+    "merge": "lhs=the canonical symbol that survives, rhs=the canonical symbol that is merged into it",
+    "split": "lhs=the symbol that is split, rhs=the id of the new symbol, detail={local_ids:[], rule_ids:[], name, definition}",
+    "rebind": "lhs=the local id that is bound elsewhere, rhs=the canonical symbol it is bound to, detail={rule_ids:[]}",
+    "add_or_revise_definition": "detail={symbol_id, formula, direction, id, scope, source_refs:[], status, binders:[], item_id}",
+    "relation": "lhs and rhs=the two canonical symbols, detail={kind, guard, argument_mapping, id, evidence:[], scope, status}",
+    "revise_norm": "lhs=the id of the rule, detail={formula, modality}",
+    "mark_unknown": "lhs=the id of the pending semantic",
+}
+
+#: The syntax of the expressions the operations carry.
+EXPRESSION_SYNTAX = (
+    "formula 和 guard 是 IR 表达式，写作 JSON 对象："
+    "{\"op\": \"literal|var|apply|not|and|or|implies|eq|lt|le|gt|ge|add|sub|mul_const\", ...}；"
+    "变量写作 {\"op\":\"var\",\"name\":\"x\",\"type\":{\"kind\":\"entity_type|int|rational|bool\"}}；"
+    "谓词写作 {\"op\":\"apply\",\"symbol_id\":\"K:...\",\"args\":[...],\"type\":{\"kind\":\"bool\"}}；"
+    "and/or/not/implies 写作 {\"op\":\"...\",\"args\":[...],\"type\":{\"kind\":\"bool\"}}。"
+)
+
+
+def operation_schema_text() -> str:
+    """The structure of the operations, as the prompt states it."""
+    lines = ["每个操作的结构如下（提示词与补丁事务共用这一份定义，detail 必须是对象而不是句子）："]
+    for op in sorted(OPERATION_SCHEMA):
+        lines.append("- " + op + ": " + OPERATION_SCHEMA[op])
+    lines.append(
+        "每个操作都必须带 reason（为什么这样改）、evidence_quotes（逐字出现在证据里的原文片段）、"
+        "scope（修订适用的范围）；没有证据的操作会被拒绝。"
+    )
+    lines.append(EXPRESSION_SYNTAX)
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------- the gate
 
 

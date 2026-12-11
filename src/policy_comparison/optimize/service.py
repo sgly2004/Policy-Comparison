@@ -51,7 +51,7 @@ from ..core.records import (
 )
 from ..core.rewrite import collect_symbols
 from ..core.types import SourceRef
-from .diagnose import Diagnoser
+from .diagnose import Diagnoser, items_of, rule_payload
 from .evidence import EvidenceProvider
 from .patches import PatchValidator
 from .sensitivity import (
@@ -512,14 +512,43 @@ class Optimizer:
     def _deferrable(issue: DiagnosticIssue, dispositions: dict) -> bool:
         """Can this issue wait for the pending semantics around it?
 
-        A missing binding is a question about a pending semantic and
-        may be deferred.  A direct difference of the formalisation is
-        not: it is investigated whatever the analysis says.
+        A missing binding is a question about the modelling and not about
+        a pending semantic: it is investigated, because the binding and
+        the modelling are what the issue is about.  A direct difference of
+        the formalisation is investigated whatever the analysis says.
         """
         disposition = dispositions.get(issue.origin_query, "")
         if disposition == "not_aligned":
-            return True
-        return issue.kind == "unresolved" and disposition in ("not_aligned", "")
+            return False
+        return issue.kind == "unresolved" and disposition == ""
+
+    def _formalisations(
+        self, issue: DiagnosticIssue, snapshot: KnowledgeSnapshot, verifier: Any
+    ) -> dict:
+        """The two readings of the clause of the issue.
+
+        The diagnosis compares the two versions of the clause: the
+        current knowledge base and the independent formalisation.  Without
+        them the model has the ids of the rules and nothing else.
+        """
+        items = items_of(issue)
+        current: list = []
+        for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+            if items and not (set(rule.item_ids) & items):
+                continue
+            current.append(rule_payload(rule))
+            if len(current) >= 12:
+                break
+        independent: list = []
+        if verifier is not None:
+            for bundle in list(getattr(verifier, "bundles_b", []) or []):
+                if items and bundle.item_id not in items:
+                    continue
+                for rule in bundle.rules:
+                    independent.append(rule_payload(rule))
+                if len(independent) >= 12:
+                    break
+        return {"current": current, "independent": independent[:12]}
 
     # -- one issue --------------------------------------------------------
 
@@ -545,13 +574,17 @@ class Optimizer:
         decision.evidence = [item.to_dict() for item in bundle.items]
         if not bundle.items:
             if issue.kind == "cross_policy_counterexample":
-                # a business counterexample without evidence stays a finding
-                decision.classification = "real_difference"
+                # A business counterexample without evidence is not a
+                # confirmed difference: it stays an undecided candidate.
+                # The knowledge base is not revised and the difference is
+                # not reported as a finding of the two systems.
+                decision.classification = "insufficient_evidence"
                 decision.action = "kept"
-                decision.status = "kept"
+                decision.status = "unresolved"
                 decision.reason = (
                     "no evidence was found in the frozen domain; "
-                    "the difference is kept as a finding"
+                    "the counterexample stays an undecided candidate and is not "
+                    "reported as a confirmed difference"
                 )
             else:
                 decision.action = "stopped"
@@ -564,18 +597,31 @@ class Optimizer:
             return decision
         diagnoser = Diagnoser(self.client(), store=self.store)
         outcome = diagnoser.diagnose(
-            issue, evidence_text=bundle.text(), snapshot=snapshot
+            issue,
+            evidence_text=bundle.text(),
+            snapshot=snapshot,
+            formalisations=self._formalisations(issue, snapshot, verifier),
         )
         decision.model_calls = 1
         decision.classification = outcome.classification
         decision.reason = outcome.reason
         decision.detail["diagnosis"] = outcome.to_dict()
-        if outcome.classification in ("real_difference", "unresolved", "insufficient_evidence"):
+        if outcome.classification == "real_difference" and not _quotes_verified(outcome, bundle):
+            # A difference that cites no quote of the source text is not a
+            # confirmed difference: it is an undecided candidate.
+            decision.classification = "insufficient_evidence"
+            decision.reason = (
+                outcome.reason
+                + " | the difference cites no verified evidence of the frozen "
+                "domain, so it stays an undecided candidate"
+            )
+            decision.detail["diagnosis"]["classification"] = "insufficient_evidence"
+        if decision.classification in ("real_difference", "unresolved", "insufficient_evidence"):
             decision.action = "kept"
             decision.status = (
-                "kept" if outcome.classification == "real_difference" else "unresolved"
+                "kept" if decision.classification == "real_difference" else "unresolved"
             )
-            if outcome.classification == "real_difference":
+            if decision.classification == "real_difference":
                 # a confirmed real difference may never be hidden later
                 self._confirmed_real.add(issue.origin_query)
             decision.after_hash = snapshot.hash()
@@ -963,6 +1009,24 @@ def _sensitivity_records(sensitivity: Any) -> list:
             continue
         out.append(dict(item))
     return out
+
+
+def _quotes_verified(outcome: Any, bundle: Any) -> bool:
+    """Whether the diagnosis cites evidence of the frozen domain.
+
+    A difference that cites no quote of the source text is not a
+    confirmed difference: it stays an undecided candidate.  The quotes
+    have to appear verbatim in the evidence that was given to the model.
+    """
+    quotes = [
+        str(quote)
+        for quote in (getattr(outcome, "evidence_quotes", []) or [])
+        if str(quote).strip()
+    ]
+    if not quotes:
+        return False
+    texts = [item.snippet for item in (getattr(bundle, "items", []) or [])]
+    return any(any(quote in text for text in texts) for quote in quotes)
 
 
 def _operations_with_evidence(outcome: Any, bundle: Any) -> list:

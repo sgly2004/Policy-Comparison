@@ -1,71 +1,96 @@
-# Policy-Comparison：外规内化语义编译与验证（PoC）
+# Policy-Comparison 文档索引（V2）
 
-## 1. 背景与目标
+本文件是 V2 的文档入口。V1 的文档已随 V1 实现归档到
+[`Archive/v1/Doc/`](../Archive/v1/Doc)，归档说明见
+[`Archive/v1/MIGRATION.md`](../Archive/v1/MIGRATION.md)。
 
-上一版路线：制度解析 → Item List（原子条款、原文定位、章节路径）→ 向量召回 → 重排 → LLM 初审 → Agent 复核。实际业务复核表明，部分输出缺少可用性，典型原因包括业务领域/主体/组织结构错配、内规在其他制度中已经承接、条件义务被误作许可、内规加严误作冲突，以及把未规定直接理解为允许。问题不是单纯提高相似文本的召回率。
+## 1. 执行合同
 
-新路线：将内外规编译到共享业务语义空间，按目标外规的语义依赖收集完整约束，再进行确定性推理。保留原文及证据链；以可核实的反例、覆盖证明、未知项替代笼统差异描述。一次建模，多次复用，支持制度变更增量计算。
+| 文件 | 作用 |
+|---|---|
+| [`V2-Architecture.md`](V2-Architecture.md) | V2 的架构、数学边界、阶段顺序与证据要求（本轮合同） |
+| [`../AGENTS.md`](../AGENTS.md) | 工程执行规范：执行—独立验收—修复循环、可靠性硬门、验收回执格式 |
+| [`../README.md`](../README.md) | 仓库入口：安装、CLI、阶段顺序、证据约定、数据边界 |
 
-这是技术验证方案，不是已经实现或验证的能力。第一轮选一个采购/审批类业务领域；不做通用法律平台、不做 UI、不全量迁移、不依赖 LLM 每次现场找定理。
+GitHub Issue 是逐项验收合同：
+[#8 总任务](https://github.com/sgly2004/Policy-Comparison/issues/8)、
+[#9 M1 形式化](https://github.com/sgly2004/Policy-Comparison/issues/9)、
+[#10 M2 归一](https://github.com/sgly2004/Policy-Comparison/issues/10)、
+[#11 M3 核验](https://github.com/sgly2004/Policy-Comparison/issues/11)、
+[#12 M4 优化](https://github.com/sgly2004/Policy-Comparison/issues/12)。
 
-## 2. 总体架构
+## 2. 一句话的问题定义
 
-```mermaid
-flowchart TD
-  A[外规与内规 Item List] --> C[候选概念抽取]
-  C --> D[共享概念注册表与逻辑关系]
-  D --> F[规范 IR 编译]
-  A --> F
-  F --> G[类型与语义忠实性校验]
-  G -->|缺失概念或语义| D
-  G --> H[版本化规范库与依赖索引]
-  D --> H
-  B[企业事实与适用性证据] --> H
-  H --> I[按外规原子义务取依赖闭包]
-  I --> J[确定性求解器]
-  J --> K[反例或证明证据及未知项]
-  K --> L[原文回链与业务复核]
+对每一条外规原子义务：**内规体系是否承接了它；若未承接，差异在哪、什么情形
+下差、证据是什么。** 输出是可复核的模型反例与未决项，不是结论。
+
+## 3. 模块与接口
+
+```
+formalize/   M1  一次调用联合输出 Concepts + Rules，条件/义务/行为/例外直接编码进公式
+canonicalize/ M2  候选召回 + 关系判断 + 安全归一 → KnowledgeSnapshot K0
+verify/      M3  类型化 AST → Z3；等价核验（M3.1）与合规核验（M3.2）
+optimize/    M4  证据检索 → 诊断 → 补丁事务 → 真实重检；敏感性分析
 ```
 
-编译阶段允许使用 LLM、向量检索及独立语义审阅；核验阶段默认不调用 LLM 判定逻辑。业务概念库不是把每条规则再存一次，而是统一谓词、类型、实体、属性、事件与可证实的关系。相关性由适用范围和符号依赖决定，而非只靠 Top-K 条款。Lean 不承担从文本自动发现定理；首轮以 Z3 搜索反例、Lean 验证可判定子集/关键命题，二者从同一个 IR 导出。
+共享记录（`core/records.py`）：
 
-## 3. 数学核心及边界
-
-设 B 为背景事实与业务结构约束，I 为内规有效强制性约束合取，E 为外规目标强制性约束合取。核验 B ∩ I ⊆ E，即对每个 E_i 求 SAT(B ∧ I ∧ ¬E_i)。SAT 只说明在模型内存在未被 I 排除的违反 E_i 的情形，不自动等于明确许可、真实冲突或确认遗漏。UNSAT 须先检查 B ∧ I 可满足、目标适用性及建模完整性，否则可能是空真。许可、权利、构成性规则、例外、指定承接载体需要独立语义。内规之间可能矛盾，不能因矛盾而宣称合规。
-
-例：上位要求 A∧B，下位要求 A∧C，结果是 A 已覆盖、B 未被推出、C 不自动冲突。不同内规可联合推出上位义务。有关但不等价的概念不得强行合并；未知事实不得默认 false。详见 [规范与求解契约](02-formal-contract.md)。
-
-## 4. 模块划分与执行顺序
-
-- M0：统一 Item 输入、规范 IR、版本和来源契约（可独立建立合成测试数据）。
-- M1：业务概念库批量构建、去重、对齐和增量更新；对比候选匹配策略。
-- M2：LLM 自动形式化与忠实性验证；与 M1 联合迭代。
-- M3：规则索引、适用性、依赖切片及增量失效传播。
-- M4：Z3/Lean 核验后端（可先用人工 gold IR 与 M1/M2 并行）。
-- M5：端到端评估与消融，区分语义错误、检索错误、求解错误。
-
-M0 → M1/M4（并行）；M1 → M2；M0/M1/M2 → M3；M2/M3/M4 → M5。M4 不必等自动抽取完成。每项 Issue 必须交付可执行代码、测试、数据/日志、可复现命令、失败案例，而不仅是调研或报告。结果不理想也如实记录，不强行通过。
-
-## 5. 文档导航
-
-- [01 业务概念库设计](01-ontology.md)
-- [02 规范 IR 与求解契约](02-formal-contract.md)
-- [03 工程与验证计划](03-validation.md)
-- [04 开源项目参考](04-references.md)
-
-## 6. 数据边界
-
-仓库为公开仓库；仅提交合成、脱敏示例和公开许可数据，不上传企业原始制度、复核表、真实组织事实、历史输出、密钥或供应商凭据。真实语料由具备授权的执行环境本地导入；所有公开结果采用匿名 ID 和汇总指标。未取得完整制度时只能评估局部样例，不能声称完成全局覆盖或总体召回率。初始设计选择 Python、Pydantic、SQLite、Z3 及独立 Lean 4 子项目，均为 PoC 可替换实现。
-
-## 7. 实现任务（GitHub Issues）
-
-| 模块 | Issue | 前置依赖 |
+| 记录 | 方向 | 说明 |
 |---|---|---|
-| M0 | [#1](https://github.com/sgly2004/Policy-Comparison/issues/1) | 无 |
-| M1 | [#2](https://github.com/sgly2004/Policy-Comparison/issues/2) | #1 |
-| M2 | [#3](https://github.com/sgly2004/Policy-Comparison/issues/3) | #1、#2 |
-| M3 | [#4](https://github.com/sgly2004/Policy-Comparison/issues/4) | #1、#2、#3（可用 gold IR 先行） |
-| M4 | [#5](https://github.com/sgly2004/Policy-Comparison/issues/5) | #1（与 #2、#3 并行） |
-| M5 | [#6](https://github.com/sgly2004/Policy-Comparison/issues/6) | #1–#5 |
+| `LocalBundle` | M1 → M2/M3 | 一次形式化的结果：概念与规则 |
+| `KnowledgeSnapshot` | M2/M4 → M3/M4 | 共享知识库的不可变版本视图（K0/Kf/Kfinal） |
+| `CheckResult` | M3 → M4/report | 一次核验查询的结果（sat/unsat/unknown/unsupported） |
+| `DiagnosticIssue` / `Patch` | M3 → M4 | 诊断问题与可复用共享知识修订 |
 
-执行建议：先做 #1，随后 #2 与 #5 并行；#4 可用 gold IR 先行；#3 验证真实自然语言编译；最后 #6 集成和评估。模块交付完成不代表技术路线已证实，结果达标与否以实验记录为准。
+## 4. 数学边界（不可协商）
+
+- SAT(B ∧ I ∧ A_E ∧ ¬R) 只是在**给定模型**中存在一个违反 R 的情形，
+  是**候选缺口**，不是「公司违规」。
+- UNSAT(B ∧ I ∧ A_E ∧ ¬R) 只是**给定模型**下的蕴含，不是「业务合规」。
+- 冲突（内规禁止外规要求）与缺口是两种不同的 disposition，先判冲突再判缺口。
+- 外规要求**不得**被当作求解假设；否则会产生空真与假覆盖。
+- 许可、禁止、构成性规则、例外、不可适用目标各有独立语义。
+- 反例消失**不是**接受修订的理由；修订必须有独立证据（原文可核对的引文）。
+
+## 5. 阶段顺序（合同）
+
+```
+freeze → formalize A → canonicalize (K0) → formalize B (registry hint)
+      → verify equivalence (F0) → fidelity loop (Kf)
+      → verify equivalence final (Ff) → verify compliance (C0, 在 Kf 上)
+      → business loop (Kfinal) → verify compliance final (Cfinal) → report
+```
+
+V2-G08：**忠实性优化先于首次合规检查**。role B 携带 `hint=registry K0`
+（只有名称、类别、定义、类型），**看不到** role A 的规则与结论。
+
+## 6. 运行产物与证据
+
+一次运行 = 一个不可变 `run_id` + 一个独占目录：
+
+```
+artifacts/local/runs/<run_id>/
+  store.sqlite      事件、步骤、产物索引、writer 租约
+  events.jsonl      append-only 事件流
+  artifacts/        阶段产物（K0/Kf/Kfinal、核验结果、诊断、补丁、报告）
+  requests/         每次真实请求/响应的独立记录
+  solver/           SMT-LIB
+  reports/          report.json、review_packet.jsonl、correspondence.json
+```
+
+约定：单一 writer（租约被接管后旧进程写盘被拒）、产物不覆盖（重跑写新版本
+并记 supersede）、失败/unknown/unsupported 全保留、业务标签只在输出冻结后
+用于对照且一律 `pending`。
+
+## 7. 当前状态（2026-12-11）
+
+- V2 骨架、四模块、唯一 CLI 入口、证据落盘与运行隔离：**已实现**，91 项
+  单元/集成/回归测试全绿（真实 Z3 后端，无需密钥与网络）。
+- 开发预检（冻结采购域之外的 18 条真实条款，四模块 + 两轮优化）：
+  **冻结与阶段顺序已跑通**，模型调用阶段被**外部网络阻塞**——模型网关
+  `maas.pipechina.com.cn` 在本机 TLS 握手后被重置（Clash 规则为 DIRECT，
+  对端证书为 `api-edge.icloud.com`），18 条角色 A 形式化全部记录为
+  `llm.error` 并失败，未降级、未伪造结果。网络恢复后重跑即可。
+- 正式冻结域全量运行（1878 条，两轮）、验收回执表、审查包：**待用户审核后**
+  执行；业务正确性由用户与外部验收者判定，本仓库不自报 precision/recall。
+

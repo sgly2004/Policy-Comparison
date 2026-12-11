@@ -1,0 +1,188 @@
+"""V2 M4: the semantic diagnosis of a counterexample.
+
+The diagnosis asks the model one question: does the concrete situation of
+the counterexample fit the real definition and the real business
+condition, which of the two semantic readings is right, and what is
+missing from the knowledge base.
+
+The rules of the diagnosis:
+
+* the model sees the original text, the two candidates, the mathematical
+  counterexample with the concrete facts, the current knowledge base and
+  the retrieved evidence -- never a historical label;
+* a real difference between the two systems is a finding, not a defect.
+  It is not revised away;
+* "it does not look right" is not a reason to add an axiom.  A proposal
+  without independent evidence is refused;
+* when both readings are plausible the issue stays unresolved.  An
+  unresolved issue is a legitimate end state.
+
+The reference is CEGAR (Clarke et al., CAV 2000): the counterexample
+guides the revision and the result is checked again.  The difference is
+that the evidence here is natural language, so the method cannot claim
+mathematical completeness; the report says so.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any, Optional, Sequence
+
+from ..core.records import DiagnosticIssue, KnowledgeSnapshot
+from ..io.clients import LLMClient
+
+DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.1"
+
+DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到一条数学反例、两版互相竞争的语义解释、相关原文证据和当前共享知识。
+
+绝对规则：
+1. 只输出 JSON，不要输出解释或 Markdown 代码块。
+2. 先判断这条反例属于哪一类：
+   - real_difference：内外规确实存在真实制度差异，两版语义都对。不要修订，把它保留下来。
+   - formalization_error：其中一版的形式化不忠实于原文（方向反了、模态错、阈值错、漏了义务、例外写错、AND/OR 写错）。指出要改哪一版、改什么。
+   - missing_relation：两版之间缺少一个明确的关系或绑定（概念没有归一、参数绑定错了、定义缺失）。给出要补的关系。
+   - insufficient_evidence：证据不足，无法判定。保持未决。
+   - unresolved：两种解释都合理，保持未决。
+3. 修订必须有独立证据。仅仅因为“消除了反例”不构成修订理由；没有原文依据就不要提修订。
+4. 不得把待证明的外规要求本身当作背景来证明它被满足。
+5. 每一个引用的原文片段必须逐字出现在给出的证据里。
+
+输出格式：
+{
+  "classification": "real_difference|formalization_error|missing_relation|insufficient_evidence|unresolved",
+  "reason": "中文说明为什么",
+  "evidence_quotes": ["原文片段"],
+  "affected_rule_ids": ["规则id"],
+  "affected_symbol_ids": ["概念id"],
+  "operations": [
+    {
+      "op": "merge|split|rebind|add_or_revise_definition|relation|revise_norm|mark_unknown",
+      "lhs": "",
+      "rhs": "",
+      "detail": "",
+      "reason": ""
+    }
+  ],
+  "confidence": "high|medium|low",
+  "needs_user_confirmation": true
+}"""
+
+
+@dataclass
+class DiagnosticDecision:
+    """The outcome of one diagnosis."""
+
+    issue_id: str
+    classification: str = "unresolved"
+    reason: str = ""
+    evidence_quotes: list = field(default_factory=list)
+    affected_rule_ids: list = field(default_factory=list)
+    affected_symbol_ids: list = field(default_factory=list)
+    operations: list = field(default_factory=list)
+    confidence: str = ""
+    needs_user_confirmation: bool = False
+    error: str = ""
+    elapsed_ms: float = 0.0
+
+    def to_dict(self) -> dict:
+        return {
+            "issue_id": self.issue_id,
+            "classification": self.classification,
+            "reason": self.reason,
+            "evidence_quotes": list(self.evidence_quotes),
+            "affected_rule_ids": list(self.affected_rule_ids),
+            "affected_symbol_ids": list(self.affected_symbol_ids),
+            "operations": list(self.operations),
+            "confidence": self.confidence,
+            "needs_user_confirmation": self.needs_user_confirmation,
+            "error": self.error,
+            "elapsed_ms": round(self.elapsed_ms, 2),
+        }
+
+
+class Diagnoser:
+    """The LLM diagnosis of the diagnostic issues."""
+
+    def __init__(self, client: LLMClient, *, store: Any = None) -> None:
+        self.client = client
+        self.store = store
+
+    def diagnose(
+        self,
+        issue: DiagnosticIssue,
+        *,
+        evidence_text: str,
+        snapshot: KnowledgeSnapshot,
+        extra: Sequence[str] = (),
+    ) -> DiagnosticDecision:
+        payload = {
+            "issue": {
+                "id": issue.id,
+                "kind": issue.kind,
+                "phase": issue.phase,
+                "origin_query": issue.origin_query,
+                "rule_ids": list(issue.rule_ids),
+                "symbol_ids": list(issue.symbol_ids),
+                "detail": issue.detail,
+                "witness": issue.witness.model_dump(mode="json") if issue.witness else {},
+            },
+            "evidence": evidence_text,
+            "known_symbols": [
+                {
+                    "id": concept.id,
+                    "name": concept.name,
+                    "kind": concept.kind.value,
+                    "definition": concept.definition,
+                    "scope": concept.scope,
+                }
+                for concept in snapshot.canonical_symbols
+                if not issue.symbol_ids or concept.id in issue.symbol_ids
+            ][:40],
+            "extra": list(extra),
+        }
+        messages = [
+            {"role": "system", "content": DIAGNOSE_SYSTEM},
+            {
+                "role": "user",
+                "content": "诊断下列反例：\n" + json.dumps(payload, ensure_ascii=False),
+            },
+        ]
+        result = self.client.chat(
+            messages,
+            temperature=0.0,
+            schema=DIAGNOSE_PROMPT_VERSION,
+            subject="diagnose." + issue.id,
+        )
+        parsed = result.get("parsed") or {}
+        decision = DiagnosticDecision(issue_id=issue.id)
+        if not isinstance(parsed, dict) or not parsed.get("classification"):
+            decision.error = "the diagnosis answer could not be parsed"
+            if self.store is not None:
+                self.store.write_artifact(
+                    "optimize", "diagnose." + issue.id + ".json", decision.to_dict()
+                )
+            return decision
+        classification = str(parsed.get("classification") or "unresolved")
+        if classification not in (
+            "real_difference",
+            "formalization_error",
+            "missing_relation",
+            "insufficient_evidence",
+            "unresolved",
+        ):
+            classification = "unresolved"
+        decision.classification = classification
+        decision.reason = str(parsed.get("reason") or "")
+        decision.evidence_quotes = [str(x) for x in (parsed.get("evidence_quotes") or [])]
+        decision.affected_rule_ids = [str(x) for x in (parsed.get("affected_rule_ids") or [])]
+        decision.affected_symbol_ids = [str(x) for x in (parsed.get("affected_symbol_ids") or [])]
+        decision.operations = [
+            op for op in (parsed.get("operations") or []) if isinstance(op, dict)
+        ]
+        decision.confidence = str(parsed.get("confidence") or "")
+        decision.needs_user_confirmation = bool(parsed.get("needs_user_confirmation"))
+        if self.store is not None:
+            self.store.write_artifact(
+                "optimize", "diagnose." + issue.id + ".json", decision.to_dict()
+            )
+        return decision

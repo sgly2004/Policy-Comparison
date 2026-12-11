@@ -1,0 +1,273 @@
+"""V2 AST rewriting: traversal, alpha-normalisation, symbol substitution.
+
+Doc/V2-Architecture.md section 2 puts the global rewrite in core, so that M2
+can replace every symbol reference in every rule without asking a language
+model to rewrite the rule base.  The rewrite is purely deterministic: the
+same mapping always produces the same rules, and the difference between the
+old and the new rule base is recorded as a hash.
+"""
+from __future__ import annotations
+
+import hashlib
+from typing import Callable, Iterable, Optional, Sequence
+
+from pydantic import BaseModel
+
+from .logic import Expr, Rule
+from .types import Binder, EvidenceRef, ValueType
+
+
+def render_term(expr: Expr) -> str:
+    """A deterministic structural rendering of an expression.
+
+    The rendering is the identity of a propositional or numeric slot and
+    is computed from the IR alone, so two independent encodings of the same
+    query use the same symbol names.
+    """
+    op = expr.op
+    if op == "literal":
+        unit = expr.unit or ""
+        return "lit:" + unit + ":" + repr(expr.value)
+    if op == "var":
+        return "var:" + expr.name
+    if op == "apply":
+        inner = ",".join(render_term(a) for a in expr.args)
+        return "app:" + expr.symbol_id + "(" + inner + ")"
+    return op + "(" + ",".join(render_term(a) for a in expr.args) + ")"
+
+
+def expr_hash(expr: Expr) -> str:
+    """SHA-256 of the structural rendering of an expression."""
+    return hashlib.sha256(render_term(expr).encode("utf-8")).hexdigest()
+
+
+def rule_hash(rule: Rule) -> str:
+    """SHA-256 of the structural rendering of a rule."""
+    parts = [rule.rule_id, rule.kind.value, rule.modality.value, rule.side.value]
+    parts.append(render_term(rule.formula))
+    for binder in rule.binders:
+        parts.append("bind:" + binder.name + ":" + binder.type.kind.value)
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def walk(expr: Expr, visit: Callable[[Expr], None]) -> None:
+    """Pre-order traversal of an expression tree."""
+    visit(expr)
+    for arg in expr.args:
+        walk(arg, visit)
+
+
+def _rebuild(expr: Expr, transform: Callable[[Expr], Expr]) -> Expr:
+    """Rebuild an expression bottom-up, applying transform at every node."""
+    if not expr.args:
+        return transform(expr)
+    new_args = tuple(_rebuild(arg, transform) for arg in expr.args)
+    if new_args == expr.args:
+        return transform(expr)
+    data = expr.model_dump(mode="python")
+    data["args"] = new_args
+    return type(expr).model_validate(data)
+
+
+def substitute_symbols(expr: Expr, mapping: dict) -> Expr:
+    """Replace every symbol reference according to the mapping.
+
+    A mapping value of None means "keep the local symbol"; that is used
+    for symbols whose canonical counterpart does not exist yet.
+    """
+
+    def transform(node: Expr) -> Expr:
+        if node.op != "apply":
+            return node
+        if node.symbol_id not in mapping:
+            return node
+        target = mapping[node.symbol_id]
+        if target is None:
+            # the symbol keeps its own identity
+            return node
+        data = node.model_dump(mode="python")
+        data["symbol_id"] = target
+        return type(node).model_validate(data)
+
+    return _rebuild(expr, transform)
+
+
+def rename_variables(expr: Expr, renaming: dict) -> Expr:
+    """Rename bound variables according to the mapping."""
+
+    def transform(node: Expr) -> Expr:
+        if node.op != "var":
+            return node
+        target = renaming.get(node.name)
+        if target is None or target == node.name:
+            return node
+        data = node.model_dump(mode="python")
+        data["name"] = target
+        return type(node).model_validate(data)
+
+    return _rebuild(expr, transform)
+
+
+def _variables_in_order(rule: Rule) -> list:
+    """Every variable of a rule, in the order of its first appearance.
+
+    The order is the order of the formula first and then of the other
+    expressions, so that it is a pure function of the rule and not of a
+    dictionary iteration order.  A declared binder that never occurs is
+    appended at the end, so that two rules with the same binder names
+    stay comparable.
+    """
+    out: list = []
+    seen: set = set()
+
+    def visit(expr: Optional[Expr]) -> None:
+        if expr is None:
+            return
+        if expr.op == "var" and expr.name not in seen:
+            seen.add(expr.name)
+            out.append(expr.name)
+        for arg in expr.args:
+            visit(arg)
+
+    visit(rule.formula)
+    for expr in (rule.activation, rule.scope, rule.condition, rule.consequent):
+        visit(expr)
+    for expr in rule.exceptions:
+        visit(expr)
+    for binder in rule.binders:
+        if binder.name not in seen:
+            seen.add(binder.name)
+            out.append(binder.name)
+    return out
+
+
+def alpha_normalize(rule: Rule) -> Rule:
+    """Rename the binders of a rule to canonical names.
+
+    Two rules that differ only in the names of their binders denote the
+    same thing; alpha normalisation makes that visible in the hash so that
+    the equivalence check does not report a spurious difference.
+    """
+    # The variables are renamed by their first appearance in the rule,
+    # so that two rules that differ only in the names of their variables
+    # become comparable.  A variable that occurs in the formula without
+    # being a declared binder still takes part in the identity of the
+    # rule.
+    renaming = {}
+    for name in _variables_in_order(rule):
+        renaming[name] = "v" + str(len(renaming))
+    data = rule.model_dump(mode="python")
+    data["formula"] = rename_variables(rule.formula, renaming)
+    for field in ("activation", "scope", "condition", "consequent"):
+        value = getattr(rule, field)
+        if value is not None:
+            data[field] = rename_variables(value, renaming)
+    data["exceptions"] = tuple(rename_variables(e, renaming) for e in rule.exceptions)
+    data["binders"] = tuple(
+        Binder(
+            name=renaming.get(b.name, b.name),
+            type=b.type,
+            domain=b.domain,
+            concept_id=b.concept_id,
+            evidence=b.evidence,
+        )
+        for b in rule.binders
+    )
+    return Rule.model_validate(data)
+
+
+def apply_argument_mapping(expr: Expr, mapping: dict) -> Expr:
+    """Reorder the arguments of an application according to a mapping.
+
+    mapping maps the argument position of the *source* symbol to the
+    argument position of the *target* symbol.  It is used when two symbols
+    are equivalent but their parameters are declared in a different order.
+    """
+    if not mapping:
+        return expr
+
+    def transform(node: Expr) -> Expr:
+        if node.op != "apply":
+            return node
+        if len(node.args) != len(mapping):
+            return node
+        new_args = [None] * len(node.args)
+        for source_index, target_index in mapping.items():
+            new_args[target_index] = node.args[source_index]
+        if any(a is None for a in new_args):
+            return node
+        data = node.model_dump(mode="python")
+        data["args"] = tuple(new_args)
+        return type(node).model_validate(data)
+
+    return _rebuild(expr, transform)
+
+
+def rewrite_rule(rule: Rule, symbol_map: dict, argument_maps: Optional[dict] = None) -> Rule:
+    """Rewrite one rule into the canonical symbol space.
+
+    symbol_map maps a local symbol id to a canonical symbol id (or to None
+    when the symbol stays local).  argument_maps maps a local symbol id to
+    an argument permutation.
+    """
+    argument_maps = argument_maps or {}
+    # The argument permutations are declared on the local symbols, but
+    # they are applied to the canonical ones: the key is translated
+    # before the rewrite, otherwise the permutation is silently lost.
+    canonical_argument_maps: dict = {}
+    for local_id, permutation in argument_maps.items():
+        canonical = symbol_map.get(local_id, local_id)
+        canonical_argument_maps[canonical] = permutation
+    data = rule.model_dump(mode="python")
+    data["formula"] = substitute_symbols(rule.formula, symbol_map)
+    for field in ("activation", "scope", "condition", "consequent"):
+        value = getattr(rule, field)
+        if value is not None:
+            data[field] = substitute_symbols(value, symbol_map)
+    data["exceptions"] = tuple(substitute_symbols(e, symbol_map) for e in rule.exceptions)
+    rewritten = Rule.model_validate(data)
+    if canonical_argument_maps:
+        data = rewritten.model_dump(mode="python")
+        data["formula"] = _apply_maps(rewritten.formula, canonical_argument_maps)
+        for field in ("activation", "scope", "condition", "consequent"):
+            value = getattr(rewritten, field)
+            if value is not None:
+                data[field] = _apply_maps(value, canonical_argument_maps)
+        data["exceptions"] = tuple(
+            _apply_maps(e, canonical_argument_maps) for e in rewritten.exceptions
+        )
+        rewritten = Rule.model_validate(data)
+    return rewritten
+
+
+def _apply_maps(expr: Expr, argument_maps: dict) -> Expr:
+    def transform(node: Expr) -> Expr:
+        if node.op != "apply":
+            return node
+        mapping = argument_maps.get(node.symbol_id)
+        if not mapping:
+            return node
+        return apply_argument_mapping(node, mapping)
+
+    return _rebuild(expr, transform)
+
+
+def rewrite_rules(rules: Iterable[Rule], symbol_map: dict, argument_maps: Optional[dict] = None) -> list:
+    """Rewrite a whole rule base."""
+    return [rewrite_rule(rule, symbol_map, argument_maps) for rule in rules]
+
+
+def collect_symbols(expr: Expr, out: Optional[set] = None) -> set:
+    """Every symbol id referenced by an expression."""
+    if out is None:
+        out = set()
+    walk(expr, lambda node: out.add(node.symbol_id) if node.op == "apply" else None)
+    return out
+
+
+def collect_variables(expr: Expr, out: Optional[set] = None) -> set:
+    """Every variable name used by an expression."""
+    if out is None:
+        out = set()
+    walk(expr, lambda node: out.add(node.name) if node.op == "var" else None)
+    return out

@@ -1,0 +1,76 @@
+name: v2-ci
+
+# The V2 pipeline is verified by its own tests.  The suite needs no API
+# key and no network access: the model backed paths are exercised by the
+# development preflight on an authorised machine, not by the public
+# runner.
+
+on:
+  push:
+    branches: [main, feat/v2-pipeline]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tests:
+    name: unit, integration and regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the locked dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install -e .
+
+      - name: Run the test suite
+        env:
+          PYTHONPATH: src
+        run: python -m pytest tests/ -q --tb=short
+
+      - name: The fault injection tests of the run store
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m pytest tests/unit/test_run_store.py \
+            tests/unit/test_run_store_faults.py -q --tb=short
+
+      - name: Compile every module
+        run: python -m compileall -q src/policy_comparison
+
+  contract:
+    name: the CLI and the configuration are loadable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the locked dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install -e .
+
+      - name: Load the configurations
+        env:
+          PYTHONPATH: src
+        run: |
+          python -c "from pathlib import Path; from policy_comparison.config import RunConfig; [RunConfig.from_yaml(Path(p)) for p in sorted(Path('configs').glob('*.yaml'))]; print('configurations ok')"
+
+      - name: The CLI answers
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m policy_comparison.cli --help > /dev/null
+          python -m policy_comparison.cli freeze --config configs/v2-procurement.yaml \
+            --out artifacts/local/ci-freeze.json || echo "the frozen corpus is not part of the public repository"

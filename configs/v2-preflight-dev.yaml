@@ -1,0 +1,123 @@
+# V2 development preflight: sixteen real clauses of the development set.
+#
+# The preflight is a development check of the whole pipeline, not a
+# business result.  Its clauses come from documents that are NOT part of
+# the frozen business domain, so that the formal full run is never
+# influenced by the preflight and the preflight never sees the frozen
+# items.  The selection is explicit: every document and every clause
+# carries a reason, and no clause is chosen by a keyword filter at run
+# time.
+#
+# The sample covers the shapes the contract names: a condition, a
+# threshold, an obligation, a permission, a prohibition, a definition, a
+# time limit, an exception, and a clause that refers to a rule of the
+# other side (the expert review fee rule refers to the travel expense
+# rule of the group).
+
+name: v2-preflight-dev
+data_root: data/第二轮-智网/解析与抽取结果
+run_root: artifacts/local/runs
+notes: >
+  The development preflight of the V2 pipeline: sixteen real clauses of
+  six documents that are outside the frozen procurement domain, used to
+  check that the four modules and the two optimisation loops run on real
+  data.  It is a development result, not a business result.
+
+role_a:
+  provider: glm
+  model_name: glm-pro
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+role_b:
+  provider: deepseek
+  model_name: deepseek
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+judge:
+  provider: deepseek
+  model_name: deepseek
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+
+encoder:
+  endpoint: ""
+  max_pool: 4000
+  max_queries: 64
+  top_k: 16
+  cluster_size: 128
+  timeout: 240.0
+
+solver:
+  timeout_ms: 10000
+  keep_smt2: true
+
+optimizer:
+  max_rounds_per_phase: 3
+  max_issue_batches: 200
+  batch_size: 12
+  max_candidates_per_pending: 3
+  max_joint_combinations: 2
+  sensitivity_budget: 60
+  evidence_snippets: 12
+
+concurrency: 8
+preflight_items: 16
+
+domain:
+  title: V2 开发预检域（冻结采购域之外）
+  include_doc_ids:
+    - "4440744800ed1281"
+    - "5619421428082699"
+    - "11b049e1416d0ef2"
+    - "27af7dea54225b1e"
+    - "2f23554e50fdf2b5"
+    - "92aab4efafaede8a"
+  context_doc_ids: []
+  reasons:
+    "4440744800ed1281": "内规（开发）：北京智网数科技术有限公司总经理工作规则，含职权、权限与办公会议审议事项。"
+    "5619421428082699": "内规（开发）：北京智网数科技术有限公司外部专家评审费用管理规定，含费用阈值标准，并引用集团差旅费管理细则。"
+    "11b049e1416d0ef2": "内规（开发）：公司“三重一大”决策制度实施细则，含决策权限、程序条件与禁止性要求。"
+    "27af7dea54225b1e": "外规（开发）：国家管网集团工程建设项目工期管理暂行规范，含适用范围、术语定义、管理职责与工期阈值时限。"
+    "2f23554e50fdf2b5": "外规（开发）：国家管网集团差旅费管理细则，含住宿费例外、各项费用阈值标准与报销时限。"
+    "92aab4efafaede8a": "外规（开发）：国家管网集团合规审查管理规定，含定义、禁止性要求与部门职责。"
+  include_item_ids:
+    - "4440744800ed1281:pro0001:entry0003:atom0001"
+    - "4440744800ed1281:pro0002:entry0003:atom0000"
+    - "4440744800ed1281:pro0003:entry0001:atom0000"
+    - "5619421428082699:pro0002:entry0001:atom0000"
+    - "5619421428082699:pro0004:entry0000:atom0000"
+    - "11b049e1416d0ef2:pro0002:entry0002:atom0000"
+    - "11b049e1416d0ef2:pro0004:entry0006:atom0003"
+    - "27af7dea54225b1e:pro0002:entry0000:atom0000"
+    - "27af7dea54225b1e:pro0004:entry0001:atom0000"
+    - "27af7dea54225b1e:pro0005:entry0001:atom0000"
+    - "27af7dea54225b1e:pro0007:entry0003:atom0000"
+    - "2f23554e50fdf2b5:pro0001:entry0003:atom0000"
+    - "2f23554e50fdf2b5:pro0003:entry0004:atom0000"
+    - "2f23554e50fdf2b5:pro0005:entry0002:atom0002"
+    - "2f23554e50fdf2b5:pro0006:entry0004:atom0001"
+    - "2f23554e50fdf2b5:pro0007:entry0003:atom0002"
+    - "92aab4efafaede8a:pro0001:entry0004:atom0001"
+    - "92aab4efafaede8a:pro0002:entry0001:atom0000"
+  item_reasons:
+    "4440744800ed1281:pro0001:entry0003:atom0001": "内规职权条款：权限与义务同时出现，检验权限不是义务。"
+    "4440744800ed1281:pro0002:entry0003:atom0000": "内规禁止性条款：条件与禁止同时出现，检验否定语义。"
+    "4440744800ed1281:pro0003:entry0001:atom0000": "内规审议事项条款：授权事项与审议义务，检验权限与义务的区分。"
+    "5619421428082699:pro0002:entry0001:atom0000": "内规责任部门条款：单一义务，检验跨条款的引用关系。"
+    "5619421428082699:pro0004:entry0000:atom0000": "内规费用阈值条款：金额区间阈值与条件，检验单位与阈值比较。"
+    "11b049e1416d0ef2:pro0002:entry0002:atom0000": "内规事项范围条款：定义式内容，检验定义与范围。"
+    "11b049e1416d0ef2:pro0004:entry0006:atom0003": "内规决策程序条款：条件、禁止与例外同时出现，检验例外是否真正生效。"
+    "27af7dea54225b1e:pro0002:entry0000:atom0000": "外规适用范围条款：适用条件与跨文档引用。"
+    "27af7dea54225b1e:pro0004:entry0001:atom0000": "外规术语定义条款：定义与项目类别，检验定义性内容。"
+    "27af7dea54225b1e:pro0005:entry0001:atom0000": "外规管理职责条款：审批与审核职责，检验角色与权限。"
+    "27af7dea54225b1e:pro0007:entry0003:atom0000": "外规工期调整条款：工期阈值与时限义务，检验时间与阈值。"
+    "2f23554e50fdf2b5:pro0001:entry0003:atom0000": "外规差旅费总则：定义、标准与选择权，检验定义与许可。"
+    "2f23554e50fdf2b5:pro0003:entry0004:atom0000": "外规住宿费条款：例外与条件，检验例外是否从激活条件中扣除。"
+    "2f23554e50fdf2b5:pro0005:entry0002:atom0002": "外规市内交通费条款：阈值、定义与条件。"
+    "2f23554e50fdf2b5:pro0006:entry0001:atom0005": "外规其他情况报销条款：多条件、多禁止与许可并存。"
+    "2f23554e50fdf2b5:pro0007:entry0003:atom0002": "外规报销管理条款：时限义务与凭证要求，检验时间阈值。"
+    "92aab4efafaede8a:pro0001:entry0004:atom0001": "外规合规审查定义与禁止条款：定义、禁止与条件。"
+    "92aab4efafaede8a:pro0002:entry0001:atom0000": "外规合规审查职责条款：部门责任与审查义务。"

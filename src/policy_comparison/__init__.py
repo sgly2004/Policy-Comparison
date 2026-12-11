@@ -1,20 +1,9 @@
-"""Policy-Comparison: external-regulation internalisation compiler and verifier.
+"""Policy-Comparison V2: the four module pipeline.
 
-Modules:
-
-* ``schemas``  - the shared typed contract (Item / Concept / Mention / Relation /
-  Fact / Expr / Norm / CheckResult).
-* ``validation`` - static type / signature / unit / provenance checking.
-* ``storage`` - SQLite store and JSONL exchange format.
-* ``ingestion`` - adapters for existing Item Lists and the atoms-glm artefacts.
-* ``ontology`` - concept registry, candidate recall, relation classification,
-  reconciliation and incremental maintenance (M1).
-* ``compiler`` - LLM driven compilation to typed norms with an independent
-  fidelity reviewer (M2).
-* ``indexing`` - dependency closure, applicability and incremental invalidation
-  (M3).
-* ``solver`` - Z3 and Lean backends and the check protocol (M4).
-* ``evaluation`` - runners, metrics and artefacts (M5).
+The public surface of the package is deliberately small: the contract is
+the data, not the API.  pipeline.Pipeline is the only orchestrator and
+cli is the only entry point.
 """
+from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "2.1.0"

@@ -1,0 +1,94 @@
+# V2 main line: the procurement and supplier management domain.
+#
+# The domain is selected by document, never by a keyword filter at run
+# time, and every inclusion and exclusion carries a reason.  The frozen
+# manifest records the exact item ids and their content hashes.
+
+name: v2-procurement
+data_root: data/第二轮-智网/解析与抽取结果
+run_root: artifacts/local/runs
+notes: >
+  The complete procurement and supplier management domain of the two
+  rounds: the group level procurement, tendering, supplier, contractor,
+  expert evaluation and material regulations on the external side, and
+  the company level implementing rules and the contractor and service
+  provider rules on the internal side.
+
+role_a:
+  provider: glm
+  model_name: glm-pro
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+role_b:
+  provider: deepseek
+  model_name: deepseek
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+judge:
+  provider: deepseek
+  model_name: deepseek
+  temperature: 0.0
+  timeout: 240.0
+  attempts: 4
+
+encoder:
+  endpoint: ""
+  max_pool: 4000
+  max_queries: 64
+  top_k: 16
+  cluster_size: 128
+  timeout: 240.0
+
+solver:
+  timeout_ms: 10000
+  keep_smt2: true
+
+optimizer:
+  max_rounds_per_phase: 3
+  max_issue_batches: 200
+  batch_size: 12
+  max_candidates_per_pending: 3
+  max_joint_combinations: 2
+  sensitivity_budget: 60
+  evidence_snippets: 12
+
+concurrency: 16
+preflight_items: 16
+
+domain:
+  title: 采购与供应商管理完整业务域
+  include_doc_ids:
+    - 99f91c37aedc8d47
+    - 97979d8eeae0ebb0
+    - 6df87a493cfb140b
+    - f38a667e1e720652
+    - 5275cce59cc6fc57
+    - 765a8a5779006ba2
+    - 83ac7d3ec2732b13
+    - fa6a88dd83606e5e
+    - ddb4de6d36475f33
+    - 5d894627668f86a9
+    - 0b475e135859f58f
+    - 64d1d7817a996024
+    - b8d593ebe74a6c54
+    - 5166847c0e026c6d
+    - c6b02c912d651fba
+  context_doc_ids: []
+  reasons:
+    99f91c37aedc8d47: 外规：集团招标管理办法，是采购域的上位规则，定义招标、招标人、投标人、招标方式。
+    97979d8eeae0ebb0: 外规：投标人失信行为管理规定，供应商评价与处罚的承接依据。
+    6df87a493cfb140b: 外规：油气储运设施承包商管理规定，油气场站承包商准入与评价规则。
+    f38a667e1e720652: 外规：非招标采购管理办法，非招标方式的上位规则。
+    5275cce59cc6fc57: 外规：评标专家和评标专家库管理规定，评审主体规则。
+    765a8a5779006ba2: 外规：物资采购管理办法，物资采购的主干上位规则。
+    83ac7d3ec2732b13: 外规：承包商管理办法，供应商/承包商准入评价的主干上位规则。
+    fa6a88dd83606e5e: 外规：物资供应商管理规定，供应商准入与评价规则。
+    ddb4de6d36475f33: 外规：电商采购管理规范，采购方式与流程的上位规则。
+    5d894627668f86a9: 外规：闲置和废旧物资管理规范，物资处置的专项规则。
+    0b475e135859f58f: 内规：公司招标管理细则，承接集团招标管理办法的下位规则。
+    64d1d7817a996024: 内规：公司非招标采购管理细则，承接集团非招标采购管理办法的下位规则。
+    b8d593ebe74a6c54: 内规：承揽项目经营管理办法，对承包商的下位管理规则。
+    5166847c0e026c6d: 内规：服务商管理办法，对服务商的下位管理规则。
+    c6b02c912d651fba: 内规：劳动保护用品管理办法，物资采购的下位专项规则。

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "policy-comparison"
-version = "0.1.0"
-description = "External-regulation internalisation: semantic compiler and formal verification"
+version = "2.1.0"
+description = "Policy-Comparison V2: joint formalisation, global normalisation, mathematical verification and counterexample driven optimisation"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -14,6 +14,7 @@ dependencies = [
   "numpy==2.2.1",
   "httpx==0.28.1",
   "typer==0.15.1",
+  "pyyaml==6.0.2",
 ]
 
 [project.optional-dependencies]

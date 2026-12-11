@@ -44,6 +44,7 @@ from typing import Optional, Sequence
 import z3
 
 from ..core.logic import Definition, Expr, Fact, Relation, Rule, norm_projection
+from ..core.rewrite import case_key
 from ..core.records import KnowledgeSnapshot
 from ..core.types import ExprTypeKind, Modality, RelationKind, RuleKind
 
@@ -890,7 +891,11 @@ class Encoder:
                 if binder.name != name:
                     continue
                 if binder.concept_id:
-                    return "concept:" + binder.concept_id
+                    # The concept alone is not an identity: two binders of
+                    # the same concept in the same rule are two different
+                    # objects.  The binding identity tells them apart and
+                    # keeps the same object shared across the rules.
+                    return case_key(rule, name)
                 self._limit(
                     "the binder "
                     + name

@@ -17,6 +17,11 @@
 name: v2-preflight-dev
 data_root: data/第二轮-智网/解析与抽取结果
 run_root: artifacts/local/runs
+
+# The shared model cache of the preflight.  The original responses of
+# the first preflight are reused, so the A side issues no new request
+# and the judgement of M2 is a replay of the recorded answers.
+cache_root: /tmp/policy-v21-preflight-recovery-lag4eot9/cache
 notes: >
   The development preflight of the V2 pipeline: eighteen real clauses of
   six documents that are outside the frozen procurement domain, used to

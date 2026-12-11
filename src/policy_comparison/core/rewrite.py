@@ -108,7 +108,7 @@ def rename_variables(expr: Expr, renaming: dict) -> Expr:
     return _rebuild(expr, transform)
 
 
-def _variables_in_order(rule: Rule) -> list:
+def variable_order(rule: Rule) -> list:
     """Every variable of a rule, in the order of its first appearance.
 
     The order is the order of the formula first and then of the other
@@ -154,7 +154,7 @@ def alpha_normalize(rule: Rule) -> Rule:
     # being a declared binder still takes part in the identity of the
     # rule.
     renaming = {}
-    for name in _variables_in_order(rule):
+    for name in variable_order(rule):
         renaming[name] = "v" + str(len(renaming))
     data = rule.model_dump(mode="python")
     data["formula"] = rename_variables(rule.formula, renaming)
@@ -282,4 +282,77 @@ def collect_variables(expr: Expr, out: Optional[set] = None) -> set:
     if out is None:
         out = set()
     walk(expr, lambda node: out.add(node.name) if node.op == "var" else None)
+    return out
+
+
+def rule_symbol_refs(rule: Rule) -> set:
+    """Every symbol id a rule refers to.
+
+    The symbols of the expressions are not the only references of a
+    rule: a binder names the concept it ranges over, and a definition
+    names the symbol it defines.  All of them are symbol references, and
+    the rewrite has to follow every one of them.  A rule whose binder
+    keeps a local concept id would talk about a concept that the shared
+    library does not contain, and the two sides of a comparison would
+    then talk about different objects.
+    """
+    out: set = set()
+    for expr in rule.all_exprs():
+        collect_symbols(expr, out)
+    for binder in rule.binders:
+        if binder.concept_id:
+            out.add(binder.concept_id)
+    if rule.defined_symbol:
+        out.add(rule.defined_symbol)
+    return out
+
+
+def case_key(rule: Rule, name: str) -> str:
+    """The identity of the object a binder of a rule is bound to.
+
+    The key is the concept the binder ranges over and the position of
+    the binder among the binders of that concept.  Two binders of the
+    same concept in the same rule are two objects; the same concept in
+    two different rules is the same object.  The encoder and the
+    relation probe use this one function, so the two of them can never
+    bind the same object differently.
+    """
+    for binder in rule.binders:
+        if binder.name != name:
+            continue
+        if binder.concept_id:
+            ordinal = binding_ordinals(rule).get(name, 0)
+            return "concept:" + binder.concept_id + "#" + str(ordinal)
+        return "name:" + name
+    return "name:" + name
+
+
+def binding_ordinals(rule: Rule) -> dict:
+    """The binding identity of every binder of a rule.
+
+    A binder that ranges over a concept is bound to an object of that
+    concept.  Two binders of the same concept in the same rule are two
+    mentions and therefore two referents: they need two different
+    objects, and the solver must stay free to give them the same value
+    unless the formula requires them to differ.
+
+    The ordinal is the position of the binder among the binders of its
+    concept, in the order of the first appearance of the variable in the
+    rule.  It does not depend on the name of the variable, so an alpha
+    renaming does not change it, and it does not depend on the id of the
+    rule, so two independent formalisations of the same rule agree on
+    it.  The same concept in two different rules keeps the ordinal
+    zero, so the same object is shared across the rules.
+    """
+    binders = {binder.name: binder for binder in rule.binders}
+    counts: dict = {}
+    out: dict = {}
+    for name in variable_order(rule):
+        binder = binders.get(name)
+        if binder is None:
+            continue
+        concept = binder.concept_id or ("name:" + name)
+        index = counts.get(concept, 0)
+        counts[concept] = index + 1
+        out[name] = index
     return out

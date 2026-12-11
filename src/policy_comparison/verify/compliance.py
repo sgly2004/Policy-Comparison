@@ -45,6 +45,7 @@ from typing import Optional, Sequence
 import z3
 
 from ..core.logic import Rule, norm_projection
+from ..core.rewrite import rule_symbol_refs
 from ..core.records import CheckResult, KnowledgeSnapshot, Witness
 from ..core.types import Modality, RuleKind
 from .encode import Encoder, UnsupportedFragment
@@ -103,16 +104,28 @@ def check_compliance(
                 + "of the domain of this target: "
                 + ", ".join(entry[0] for entry in unsupported_background[:10])
             )
+        # The external axioms are the requirements that are being
+        # checked.  They are not part of the domain: a requirement may
+        # never be the premise that proves it.  Only the shared
+        # background and the internal rules form the domain.
         external_axioms = [
             (label, term)
             for label, term in external_set.constraints
             if not label.startswith("rule:")
         ]
+        if external_axioms:
+            item_limitations.append(
+                str(len(external_axioms))
+                + " external facts, definitions or relations were not used as a "
+                + "premise of the domain, because they belong to the requirement "
+                + "that is being checked and not to the shared background: "
+                + ", ".join(label for label, _ in external_axioms[:10])
+            )
         background_session = solver.session(
             background, name="compliance-background:" + str(item_id)
         )
         domain_session = solver.session(
-            list(background) + list(internal_set.constraints) + list(external_axioms),
+            list(background) + list(internal_set.constraints),
             name="compliance:" + str(item_id),
         )
         background_outcome = background_session.check(
@@ -129,6 +142,8 @@ def check_compliance(
                     encoder=encoder,
                     background_session=background_session,
                     domain_session=domain_session,
+                    background=list(background),
+                    internal=internal,
                     internal_set=internal_set,
                     background_outcome=background_outcome,
                     internal_outcome=internal_outcome,
@@ -166,6 +181,34 @@ def check_compliance(
     return results
 
 
+def _relevant_internal_constraints(
+    rule: Rule,
+    internal: Sequence,
+    internal_set,
+) -> list:
+    """The internal constraints that speak about the permitted action.
+
+    A permission is restricted when the internal system excludes a
+    scenario that the external rule permits.  Only the internal rules
+    that talk about the permitted action can exclude it: the rules
+    about other duties do not narrow the permission.  A permission
+    contributes no constraint at all, so it never appears here.
+    """
+    by_rule = {entry.rule_id: entry for entry in internal}
+    body_symbols = rule_symbol_refs(rule)
+    out: list = []
+    for label, term in internal_set.constraints:
+        if not label.startswith("rule:"):
+            continue
+        entry = by_rule.get(label.partition(":")[2])
+        if entry is None:
+            continue
+        if not (rule_symbol_refs(entry) & body_symbols):
+            continue
+        out.append((label, term))
+    return out
+
+
 def _check_target(
     rule: Rule,
     *,
@@ -173,6 +216,8 @@ def _check_target(
     encoder: Encoder,
     background_session,
     domain_session,
+    background: Sequence = (),
+    internal: Sequence = (),
     internal_set,
     background_outcome,
     internal_outcome,
@@ -353,56 +398,84 @@ def _check_target(
 
     # -- a permission is not a requirement ------------------------------
     if rule.modality is Modality.PERMISSION:
-        permitted = domain_session.check(
-            query_id + ":permitted",
-            extra=extra,
-            goal=body,
-            terms=terms,
-        )
-        timing += permitted.timing_ms
-        if permitted.status == STATUS_SAT:
-            return CheckResult(
-                **base,
-                status=STATUS_SAT,
-                disposition="permission_respected",
-                witness=Witness(
-                    assignments=dict(permitted.witness),
-                    described_facts=(
-                        "the permitted action can still hold in a model of the internal "
-                        "system",
-                    ),
-                ).model_dump(mode="json"),
-                replay_status="replayed" if permitted.replayed else "failed",
-                smt2_path=permitted.smt2_path,
-                solver_calls=3,
-                timing_ms=timing,
-                note="the internal system does not forbid what the external rule permits",
-                limitations=limitations,
-            )
-        if permitted.status == STATUS_UNSAT:
+        # A permission protects a right.  One allowed scenario is not a
+        # proof that the right is protected: the right is restricted
+        # when the internal system excludes a scenario that the
+        # external rule permits.  Only the internal rules that speak
+        # about the permitted action can exclude it; the rules about
+        # other duties do not narrow the permission.
+        relevant = _relevant_internal_constraints(rule, internal, internal_set)
+        if not relevant:
             return CheckResult(
                 **base,
                 status=STATUS_UNSAT,
+                disposition="permission_respected",
+                replay_status="not_attempted",
+                solver_calls=2,
+                timing_ms=timing,
+                note=(
+                    "the internal system does not speak about the permitted action, "
+                    "so it does not narrow the permission"
+                ),
+                limitations=limitations,
+            )
+        conjunction = z3.And(*[term for _, term in relevant])
+        permission_session = solver.session(
+            list(background), name="compliance-permission:" + query_id
+        )
+        excluded = permission_session.check(
+            query_id + ":permission-excluded",
+            extra=extra + [("permission:body", body)],
+            goal=z3.Not(conjunction),
+            terms=terms,
+        )
+        timing += excluded.timing_ms
+        if excluded.status == STATUS_SAT:
+            return CheckResult(
+                **base,
+                status=STATUS_SAT,
                 disposition="permission_restricted",
-                unsat_core=tuple(permitted.core),
-                replay_status="replayed" if permitted.replayed else "failed",
-                smt2_path=permitted.smt2_path,
+                witness=Witness(
+                    assignments=dict(excluded.witness),
+                    described_facts=(
+                        "the permitted action can still hold in a scenario that the "
+                        "internal rules exclude",
+                    ),
+                ).model_dump(mode="json"),
+                replay_status="replayed" if excluded.replayed else "failed",
+                smt2_path=excluded.smt2_path,
                 solver_calls=3,
                 timing_ms=timing,
                 note=(
-                    "the internal system forbids what the external rule permits; this is "
-                    "a difference of its own kind and not an obligation gap"
+                    "the internal system excludes a scenario that the external rule "
+                    "permits; this is a candidate finding and not a business verdict"
+                ),
+                limitations=limitations,
+            )
+        if excluded.status == STATUS_UNSAT:
+            return CheckResult(
+                **base,
+                status=STATUS_UNSAT,
+                disposition="permission_respected",
+                unsat_core=tuple(excluded.core),
+                replay_status="replayed" if excluded.replayed else "failed",
+                smt2_path=excluded.smt2_path,
+                solver_calls=3,
+                timing_ms=timing,
+                note=(
+                    "every scenario the external rule permits stays possible under the "
+                    "internal system"
                 ),
                 limitations=limitations,
             )
         return CheckResult(
             **base,
-            status=permitted.status,
-            smt2_path=permitted.smt2_path,
+            status=excluded.status,
+            smt2_path=excluded.smt2_path,
             disposition="unknown",
             solver_calls=3,
             timing_ms=timing,
-            note="the solver could not decide the permission: " + permitted.reason,
+            note="the solver could not decide the permission: " + excluded.reason,
             limitations=limitations,
         )
 

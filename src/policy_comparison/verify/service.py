@@ -28,6 +28,24 @@ from .equivalence import check_equivalence
 from .solver import STATUS_SAT, STATUS_UNSAT, Z3Solver
 
 
+def _alignment_basis(snapshot: Optional[KnowledgeSnapshot]) -> tuple:
+    """The identity of the symbols an alignment view belongs to.
+
+    Two snapshots with the same basis share their alignment view: the
+    local ids and the canonical ids did not change, so the view is
+    still valid and no model has to be called again.
+    """
+    if snapshot is None:
+        return ()
+    return (
+        tuple(concept.id for concept in snapshot.canonical_symbols),
+        tuple(
+            (record.local_id, record.canonical_id)
+            for record in snapshot.local_to_canonical
+        ),
+    )
+
+
 class Verifier:
     """The M3 entry point."""
 
@@ -51,7 +69,55 @@ class Verifier:
         self.bundles_b: list = []
         #: the alignment view of the last equivalence check
         self.mapping: dict = {}
+        #: the parameter permutations of the alignment view
+        self.argument_maps: dict = {}
+        #: the identity of the symbols the alignment view belongs to
+        self._alignment_basis: tuple = ()
+        #: the M2 machinery that rebuilds the alignment view of a snapshot
+        self.aligner: Optional[Any] = None
         self.external_items: dict = {}
+
+    def set_alignment(
+        self,
+        mapping: dict,
+        argument_maps: Optional[dict] = None,
+        snapshot: Optional[KnowledgeSnapshot] = None,
+    ) -> None:
+        """The alignment view of the independent formalisation.
+
+        The view is stated explicitly and never as a side effect of a
+        check: a temporary hypothesis must not become the formal
+        alignment of the run.
+        """
+        self.mapping = dict(mapping)
+        self.argument_maps = dict(argument_maps or {})
+        self._alignment_basis = _alignment_basis(snapshot)
+
+    def alignment_for(
+        self,
+        snapshot: KnowledgeSnapshot,
+        bundles_b: Optional[Sequence[LocalBundle]] = None,
+    ) -> tuple:
+        """The alignment view that belongs to a snapshot.
+
+        A trial of the optimiser has its own knowledge base and
+        therefore its own alignment: the view of the previous snapshot
+        would talk about symbols that no longer exist.  When the
+        identity of the symbols did not change, the view is still valid
+        and no model is called again.  The alignment of a trial is
+        never stored as the formal alignment of the run.
+        """
+        if self.aligner is None:
+            return self.mapping, self.argument_maps
+        if self._alignment_basis and _alignment_basis(snapshot) == self._alignment_basis:
+            return self.mapping, self.argument_maps
+        view = self.aligner(
+            snapshot, list(bundles_b if bundles_b is not None else self.bundles_b)
+        )
+        return (
+            dict(getattr(view, "mapping", {}) or {}),
+            dict(getattr(view, "argument_mappings", {}) or {}),
+        )
 
     # -- the two verification tasks --------------------------------------
 
@@ -61,6 +127,7 @@ class Verifier:
         bundles_b: Sequence[LocalBundle],
         *,
         mapping: Optional[dict] = None,
+        argument_maps: Optional[dict] = None,
         artifact_name: str = "equivalence.F0.json",
     ) -> list:
         """Compare the two independent formalisations.
@@ -69,18 +136,25 @@ class Verifier:
         result of the first comparison and the result of the recheck
         after the fidelity loop are two different files: an artefact is
         never overwritten by a later run of the same task.
+
+        Without a mapping the view of the current knowledge base is
+        used, so that a recheck never compares with the alignment of an
+        older snapshot.
         """
+        if mapping is None:
+            mapping, argument_maps = self.alignment_for(snapshot, bundles_b)
+        elif argument_maps is None:
+            argument_maps = self.argument_maps
         results = check_equivalence(
             snapshot,
             list(self.bundles_a),
             list(bundles_b),
-            mapping=mapping if mapping is not None else self.mapping,
+            mapping=mapping,
+            argument_maps=argument_maps,
             solver=self.solver,
             artifact_dir=self.artifact_dir,
         )
         self.bundles_b = list(bundles_b)
-        if mapping is not None:
-            self.mapping = dict(mapping)
         if self.store is not None:
             self.store.write_artifact(
                 "verify",
@@ -130,12 +204,14 @@ class Verifier:
         """
         results: list = []
         if self.bundles_a and self.bundles_b:
+            mapping, argument_maps = self.alignment_for(snapshot, self.bundles_b)
             results.extend(
                 check_equivalence(
                     snapshot,
                     list(self.bundles_a),
                     list(self.bundles_b),
-                    mapping=self.mapping,
+                    mapping=mapping,
+                    argument_maps=argument_maps,
                     solver=self.solver,
                     artifact_dir=self.artifact_dir,
                 )

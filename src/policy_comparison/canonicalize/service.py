@@ -36,7 +36,7 @@ from ..core.records import (
     LocalToCanonical,
     PendingSemantic,
 )
-from ..core.rewrite import rewrite_rules, substitute_symbols
+from ..core.rewrite import rewrite_rules, rule_symbol_refs, substitute_symbols
 from ..core.types import ConceptKind, RelationKind, RuleKind
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
@@ -79,7 +79,10 @@ class Alignment:
             "pending": [p.model_dump(mode="json") for p in self.pending],
             "argument_mappings": dict(self.argument_mappings),
             "evidence": {
-                key: [r.model_dump(mode="json") for r in value]
+                key: [
+                    r if isinstance(r, dict) else r.model_dump(mode="json")
+                    for r in value
+                ]
                 for key, value in self.evidence.items()
             },
             "judgements": [dict(j) for j in self.judgements],
@@ -456,7 +459,7 @@ class Canonicalizer:
         for bundle in bundles:
             for rule in bundle.rules:
                 local_map = {}
-                for symbol_id in _symbols_of(rule):
+                for symbol_id in rule_symbol_refs(rule):
                     local_map[symbol_id] = mapping.get(symbol_id)
                 rewritten = rewrite_rules([rule], local_map, argument_maps)[0]
                 key = "internal" if rewritten.side.value == "internal" else "external"

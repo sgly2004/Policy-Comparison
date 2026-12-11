@@ -175,192 +175,6 @@ def _sort_of(kind) -> Any:
     raise ValueError("the unsupported sort " + str(kind))
 
 
-class LocalDefinitionEncoder:
-    """A minimal encoder of the definition fragment into Z3.
-
-    The shared encoder (verify.encode.Encoder) is the one background
-    encoder of the project and the relation probe uses it whenever it
-    can.  The probe carries an encoder of its own as well, because a
-    relation question is a different query: it compares two formulas
-    and needs no rule set and no background.  The semantics of the
-    fragment are the same: one uninterpreted function per symbol, the
-    case variable of an entity binder shared by the binders of the same
-    concept, and exact rationals.
-    """
-
-    def __init__(self, symbols: dict) -> None:
-        self.symbols = dict(symbols)
-        self.functions: dict = {}
-        self.case_variables: dict = {}
-        self.constants: dict = {}
-
-    # -- the public -----------------------------------------------------
-
-    def encode(self, expr: Expr, rule: Optional[Rule] = None):
-        import z3
-
-        op = expr.op
-        if op == "literal":
-            return self._literal(expr)
-        if op == "var":
-            return self._var(expr, rule)
-        if op == "apply":
-            return self._apply(expr)
-        if op == "not":
-            return z3.Not(self.encode(expr.args[0], rule))
-        if op == "and":
-            return z3.And(*[self.encode(a, rule) for a in expr.args])
-        if op == "or":
-            return z3.Or(*[self.encode(a, rule) for a in expr.args])
-        if op == "implies":
-            return z3.Implies(
-                self.encode(expr.args[0], rule), self.encode(expr.args[1], rule)
-            )
-        if op in ("eq", "lt", "le", "gt", "ge"):
-            left = self.encode(expr.args[0], rule)
-            right = self.encode(expr.args[1], rule)
-            if op == "eq":
-                return left == right
-            if op == "lt":
-                return left < right
-            if op == "le":
-                return left <= right
-            if op == "gt":
-                return left > right
-            return left >= right
-        if op == "add":
-            return z3.Sum([self.encode(a, rule) for a in expr.args])
-        if op == "sub":
-            return self.encode(expr.args[0], rule) - self.encode(expr.args[1], rule)
-        if op == "mul_const":
-            constant = expr.args[1].value
-            if not isinstance(constant, int) or isinstance(constant, bool):
-                raise ValueError("mul_const needs an integer literal constant")
-            return self.encode(expr.args[0], rule) * z3.IntVal(constant)
-        raise ValueError("the unsupported operator " + repr(op))
-
-    # -- the internals --------------------------------------------------
-
-    def _literal(self, expr: Expr):
-        import z3
-
-        kind = expr.type.kind
-        if kind is ExprTypeKind.BOOL:
-            return z3.BoolVal(bool(expr.value))
-        if kind is ExprTypeKind.ENUM:
-            domain = expr.type.domain or ()
-            if str(expr.value) not in domain:
-                raise ValueError("the enum value " + repr(expr.value) + " is not in its domain")
-            return z3.IntVal(list(domain).index(str(expr.value)))
-        if kind is ExprTypeKind.INT:
-            return z3.IntVal(int(expr.value))
-        if kind in (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION):
-            return z3.RealVal(self._rational(expr))
-        if kind is ExprTypeKind.TIME_POINT:
-            return z3.IntVal(int(expr.value))
-        raise ValueError("cannot encode a literal of type " + kind.value)
-
-    @staticmethod
-    def _rational(expr: Expr) -> str:
-        value = expr.value
-        if isinstance(value, int):
-            return str(value)
-        text = str(value)
-        if "/" in text:
-            numerator, denominator = text.split("/", 1)
-            return numerator.strip() + "/" + denominator.strip()
-        return text
-
-    def _var(self, expr: Expr, rule: Optional[Rule]):
-        import z3
-
-        kind = expr.type.kind
-        if kind is ExprTypeKind.ENTITY_TYPE:
-            key = self.case_key(expr.name, rule)
-            term = self.case_variables.get(key)
-            if term is None:
-                term = z3.Int(_safe_name("C", key))
-                self.case_variables[key] = term
-            return term
-        if kind is ExprTypeKind.ENUM:
-            key = "enum:" + expr.name
-            term = self.constants.get(key)
-            if term is None:
-                term = z3.Int(_safe_name("E", key))
-                self.constants[key] = term
-            return term
-        if kind is ExprTypeKind.BOOL:
-            key = "bool:" + expr.name
-            term = self.constants.get(key)
-            if term is None:
-                term = z3.Bool(_safe_name("B", key))
-                self.constants[key] = term
-            return term
-        if kind in (ExprTypeKind.RATIONAL, ExprTypeKind.DURATION):
-            key = "num:" + expr.name
-            term = self.constants.get(key)
-            if term is None:
-                term = z3.Real(_safe_name("N", key))
-                self.constants[key] = term
-            return term
-        if kind is ExprTypeKind.INT:
-            key = "int:" + expr.name
-            term = self.constants.get(key)
-            if term is None:
-                term = z3.Int(_safe_name("I", key))
-                self.constants[key] = term
-            return term
-        raise ValueError("cannot encode the variable of type " + kind.value)
-
-    @staticmethod
-    def case_key(name: str, rule: Optional[Rule]) -> str:
-        """The case variable of a binder.
-
-        The binders of the same concept share one case variable; a
-        binder without a concept falls back to its name.
-        """
-        if rule is not None:
-            for binder in rule.binders:
-                if binder.name == name and binder.concept_id:
-                    return "concept:" + str(binder.concept_id)
-        return "name:" + name
-
-    def _apply(self, expr: Expr):
-        import z3
-
-        from ..verify.encode import UnsupportedFragment
-
-        symbol_id = expr.symbol_id
-        symbol = self.symbols.get(symbol_id)
-        signature = getattr(symbol, "signature", None) if symbol is not None else None
-        if signature is None:
-            raise UnsupportedFragment(
-                "the symbol " + symbol_id + " has no signature"
-            )
-        if len(expr.args) != signature.arity:
-            raise UnsupportedFragment(
-                "the symbol "
-                + symbol_id
-                + " expects "
-                + str(signature.arity)
-                + " arguments but got "
-                + str(len(expr.args))
-            )
-        function = self.functions.get(symbol_id)
-        if function is None:
-            arg_sorts = [_sort_of(param.type.kind) for param in signature.params]
-            function = z3.Function(
-                _safe_name("S", symbol_id),
-                *arg_sorts,
-                _sort_of(signature.returns.kind),
-            )
-            self.functions[symbol_id] = function
-        args = [self.encode(argument) for argument in expr.args]
-        if not args:
-            return function()
-        return function(*args)
-
-
 class Z3RelationChecker:
     """Decides the relation between two formal definitions.
 
@@ -598,34 +412,27 @@ class Z3RelationChecker:
         """
         lhs_expr = self._class_of(left)
         rhs_expr = self._class_of(right)
-        try:
-            from ..verify.encode import Encoder
+        from ..verify.encode import Encoder
 
-            snapshot = self._synthetic_snapshot()
-            encoder = Encoder(snapshot, rules=[left_rule, right_rule])
-            return (
-                encoder.rule_expr(left_rule, lhs_expr),
-                encoder.rule_expr(right_rule, rhs_expr),
-                "verify.encode.Encoder",
-            )
-        except Exception:  # noqa: BLE001 - the shared encoder is not usable
-            pass
-        encoder = LocalDefinitionEncoder(self.symbols)
+        snapshot = self._synthetic_snapshot()
+        encoder = Encoder(snapshot, rules=[left_rule, right_rule])
         return (
-            encoder.encode(lhs_expr, left_rule),
-            encoder.encode(rhs_expr, right_rule),
-            "the local definition encoder",
+            encoder.rule_expr(left_rule, lhs_expr),
+            encoder.rule_expr(right_rule, rhs_expr),
+            "verify.encode.Encoder",
         )
 
     def _encode(self, expr: Expr, rule: Optional[Rule] = None):
-        """Encode one background formula."""
-        try:
-            from ..verify.encode import Encoder
+        """Encode one background formula.
 
-            encoder = Encoder(self._synthetic_snapshot(), rules=[rule] if rule else [])
-            return encoder.rule_expr(rule, expr) if rule else encoder.encode(expr)
-        except Exception:  # noqa: BLE001 - the shared encoder is not usable
-            return LocalDefinitionEncoder(self.symbols).encode(expr, rule)
+        The shared encoder is the only encoder of the project.  A
+        fragment it cannot encode is an unknown relation and never an
+        approximation in a second semantics.
+        """
+        from ..verify.encode import Encoder
+
+        encoder = Encoder(self._synthetic_snapshot(), rules=[rule] if rule else [])
+        return encoder.rule_expr(rule, expr) if rule else encoder.encode(expr)
 
     def _class_of(self, spec: DefinitionSpec) -> Expr:
         """The class of a symbol: the condition its definition states.
@@ -710,10 +517,10 @@ def _case_mismatch(left: DefinitionSpec, right: DefinitionSpec) -> str:
 
 
 def _case_keys(rule: Rule) -> dict:
-    from ..core.rewrite import collect_variables
+    from ..core.rewrite import case_key, collect_variables
 
     keys: dict = {}
     for expr in rule.all_exprs():
         for name in collect_variables(expr, set()):
-            keys[name] = LocalDefinitionEncoder.case_key(name, rule)
+            keys[name] = case_key(rule, name)
     return keys

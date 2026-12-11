@@ -33,7 +33,12 @@ import z3
 
 from ..core.logic import Rule, norm_projection
 from ..core.records import CheckResult, KnowledgeSnapshot, LocalBundle, Witness
-from ..core.rewrite import render_term, rewrite_rules
+from ..core.rewrite import (
+    binding_ordinals,
+    render_term,
+    rewrite_rules,
+    rule_symbol_refs,
+)
 from ..core.types import RuleKind
 from .encode import Encoder, UnsupportedFragment
 from .solver import STATUS_SAT, STATUS_UNSAT, STATUS_UNSUPPORTED, Z3Solver
@@ -52,7 +57,7 @@ def _canonical_rules(
     out = []
     for rule in bundle.rules:
         local_map = {}
-        for symbol_id in _symbols_of(rule):
+        for symbol_id in rule_symbol_refs(rule):
             local_map[symbol_id] = mapping.get(symbol_id)
         rewritten = rewrite_rules([rule], local_map, argument_maps)[0]
         out.append(rewritten)
@@ -115,6 +120,56 @@ def _symbols_of(rule: Rule) -> set:
     out: set = set()
     for expr in rule.all_exprs():
         collect_symbols(expr, out)
+    return out
+
+
+def _alignment_permutations(
+    argument_maps: Optional[dict],
+    mapping: dict,
+    bundles_b: Sequence[LocalBundle],
+    snapshot: KnowledgeSnapshot,
+) -> dict:
+    """The positional argument permutation of every bound symbol.
+
+    The judgement names the parameters of the two symbols; the rewrite
+    needs the positions.  A permutation that cannot be recovered from
+    the signature of the symbol is not applied: a wrong order would
+    silently change the meaning of a rule.
+    """
+    if not argument_maps:
+        return {}
+    concepts: dict = {}
+    for bundle in bundles_b:
+        for concept in bundle.concepts:
+            concepts[concept.local_id] = concept
+    out: dict = {}
+    for local_id, names in argument_maps.items():
+        concept = concepts.get(local_id)
+        canonical_id = (mapping or {}).get(local_id)
+        if concept is None or not canonical_id or not names:
+            continue
+        if concept.signature is None:
+            continue
+        canonical = snapshot.concept(canonical_id)
+        if canonical is None or canonical.signature is None:
+            continue
+        source_params = [param.name for param in concept.signature.params]
+        target_params = [param.name for param in canonical.signature.params]
+        if not source_params or len(source_params) != len(target_params):
+            continue
+        permutation: dict = {}
+        complete = True
+        for left, right in names.items():
+            if left in source_params and right in target_params:
+                source_name, target_name = left, right
+            elif right in source_params and left in target_params:
+                source_name, target_name = right, left
+            else:
+                complete = False
+                break
+            permutation[source_params.index(source_name)] = target_params.index(target_name)
+        if complete and len(permutation) == len(source_params):
+            out[local_id] = permutation
     return out
 
 
@@ -202,12 +257,56 @@ def _binder_mismatch(rules_a: Sequence[Rule], rules_b: Sequence[Rule]) -> str:
     return ""
 
 
+def _binding_identities(rules: Sequence[Rule]) -> dict:
+    """The objects the rules of one side are bound to.
+
+    The identity of a binding is the concept it ranges over together
+    with the position of the binder among the binders of that concept.
+    The name of the variable is not part of it: an alpha renaming does
+    not change the meaning of a rule.
+    """
+    out: dict = {}
+    for rule in rules:
+        ordinals = binding_ordinals(rule)
+        for binder in rule.binders:
+            concept = binder.concept_id or ""
+            if not concept:
+                continue
+            out.setdefault(concept, set()).add(ordinals.get(binder.name, 0))
+    return out
+
+
+def _binding_identity_mismatch(rules_a: Sequence[Rule], rules_b: Sequence[Rule]) -> str:
+    """Whether the two sides bind the same concept to different objects.
+
+    Two sides that talk about different objects cannot be compared; the
+    reason is the missing binding and not a missing rule.  The check
+    compares the concept and the position of the binder, never the name
+    of the variable.
+    """
+    left = _binding_identities(rules_a)
+    right = _binding_identities(rules_b)
+    for concept in sorted(set(left) & set(right)):
+        if left[concept] != right[concept]:
+            return (
+                "the two versions bind the concept "
+                + concept
+                + " to different objects ("
+                + ", ".join(str(value) for value in sorted(left[concept]))
+                + " against "
+                + ", ".join(str(value) for value in sorted(right[concept]))
+                + "), so they do not talk about the same object"
+            )
+    return ""
+
+
 def check_equivalence(
     snapshot: KnowledgeSnapshot,
     bundles_a: Sequence[LocalBundle] = (),
     bundles_b: Sequence[LocalBundle] = (),
     *,
     mapping: dict,
+    argument_maps: Optional[dict] = None,
     solver: Z3Solver,
     artifact_dir=None,
     items: Optional[Sequence[str]] = None,
@@ -229,6 +328,9 @@ def check_equivalence(
     by_item_b = {bundle.item_id: bundle for bundle in bundles_b}
     snapshot_rules = _snapshot_rules_by_item(snapshot)
     a_mapping, a_argument_maps = _mapping_of(snapshot)
+    b_argument_maps = _alignment_permutations(
+        argument_maps, mapping, bundles_b, snapshot
+    )
     item_ids = set(snapshot_rules)
     item_ids |= set(by_item_a)
     item_ids |= set(by_item_b)
@@ -245,6 +347,7 @@ def check_equivalence(
                 a_mapping,
                 a_argument_maps,
                 mapping,
+                b_argument_maps,
                 solver,
             )
         )
@@ -260,6 +363,7 @@ def _compare_item(
     a_mapping: dict,
     a_argument_maps: dict,
     mapping: dict,
+    b_argument_maps: dict,
     solver: Z3Solver,
 ) -> CheckResult:
     """Compare the whole rule set of one item in the two directions."""
@@ -288,7 +392,11 @@ def _compare_item(
         )
     # The independent side: the original independent version, realigned
     # through the current mapping.
-    rules_b = _canonical_rules(bundle_b, mapping) if bundle_b is not None else []
+    rules_b = (
+        _canonical_rules(bundle_b, mapping, b_argument_maps)
+        if bundle_b is not None
+        else []
+    )
 
     if bundle_b is None:
         return CheckResult(
@@ -320,6 +428,11 @@ def _compare_item(
             ),
             limitations=tuple(limitations),
         )
+    partial_sides = [
+        label
+        for label, bundle in (("the main", bundle_a), ("the independent", bundle_b))
+        if bundle is not None and bundle.status == "partial"
+    ]
     if not rules_a and not rules_b:
         # A clause that is not normative and a clause whose formalisation
         # failed completely are two different things.
@@ -344,7 +457,7 @@ def _compare_item(
             ),
             limitations=tuple(limitations),
         )
-    mismatch = _binder_mismatch(rules_a, rules_b)
+    mismatch = _binding_identity_mismatch(rules_a, rules_b)
     if mismatch:
         return CheckResult(
             **base,
@@ -383,6 +496,7 @@ def _compare_item(
     encoder = Encoder(snapshot, rules=list(rules_a) + list(rules_b), name=query_id)
     set_a = encoder.rule_set_constraints(rules_a)
     set_b = encoder.rule_set_constraints(rules_b)
+    limitations.extend(encoder.limitations)
     omitted = list(set_a.omitted) + list(set_b.omitted)
     if omitted:
         return CheckResult(
@@ -569,10 +683,25 @@ def _compare_item(
                 note=permission_note,
                 limitations=tuple(limitations),
             )
+        note = (
+            "the two versions of this clause are logically equivalent under the "
+            "shared background"
+        )
+        if partial_sides:
+            # A partial formalisation only compiled part of the clause.
+            # The conclusion is limited to the compiled part and the
+            # whole clause is never reported as equivalent.
+            note = (
+                "the compiled parts of the two versions are logically equivalent "
+                "under the shared background, but "
+                + " and ".join(partial_sides)
+                + " formalisation is partial, so the conclusion does not cover "
+                + "the whole clause"
+            )
         return CheckResult(
             **base,
             status="unsat",
-            disposition="equivalent",
+            disposition="equivalent_partial" if partial_sides else "equivalent",
             unsat_core=tuple(dict.fromkeys((*forward.core, *backward.core))),
             all_input_rule_ids=inputs,
             formula_hash=formula_hash,
@@ -585,10 +714,7 @@ def _compare_item(
             solver_calls=calls,
             timing_ms=timing,
             smt2_path=forward.smt2_path,
-            note=(
-                "the two versions of this clause are logically equivalent under the "
-                "shared background"
-            ),
+            note=note,
             limitations=tuple(limitations),
         )
     undecided = backward if forward.status == STATUS_UNSAT else forward

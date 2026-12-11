@@ -770,14 +770,31 @@ class Pipeline:
         }
         return self._verifier_instance
 
+    def _alignment_for(self, snapshot: KnowledgeSnapshot, bundles_b):
+        """The alignment view of a snapshot, built by the M2 machinery.
+
+        The same machinery that aligned the first snapshot aligns every
+        later one: a trial of the optimiser has its own knowledge base
+        and therefore its own view.
+        """
+        texts = {clause.item_id: clause.text for clause in self.clauses}
+        return self.canonicalizer.extend_readonly(snapshot, bundles_b, texts=texts)
+
     def _check_fidelity(self, snapshot: KnowledgeSnapshot, artifact_name: str) -> list:
         verifier = self._verifier()
         verifier.set_role_a(self.bundles_a)
+        verifier.aligner = self._alignment_for
         if self.alignment is None or self.alignment.snapshot_hash != snapshot.hash():
-            texts = {clause.item_id: clause.text for clause in self.clauses}
-            self.alignment = self.canonicalizer.extend_readonly(snapshot, self.bundles_b, texts=texts)
+            self.alignment = self._alignment_for(snapshot, self.bundles_b)
+        # The view of the snapshot that is actually checked is the one
+        # the verifier uses, including the parameter permutations.
+        verifier.set_alignment(
+            self.alignment.mapping,
+            self.alignment.argument_mappings,
+            snapshot,
+        )
         return verifier.check_equivalence(
-            snapshot, self.bundles_b, mapping=self.alignment.mapping, artifact_name=artifact_name,
+            snapshot, self.bundles_b, artifact_name=artifact_name,
         )
 
     def stage_verify_equivalence(self) -> dict:

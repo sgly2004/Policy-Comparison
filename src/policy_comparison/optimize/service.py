@@ -753,10 +753,13 @@ class Optimizer:
                 bundles_a = list(getattr(verifier, "bundles_a", []) or [])
                 bundles_b = list(getattr(verifier, "bundles_b", []) or [])
                 if bundles_a and bundles_b:
+                    # The trial has its own knowledge base, so it has
+                    # its own alignment: the view of the previous
+                    # snapshot would talk about symbols that no longer
+                    # exist.
                     results = verifier.check_equivalence(
                         trial,
                         bundles_b,
-                        mapping=dict(getattr(verifier, "mapping", {}) or {}),
                         artifact_name="recheck.fidelity." + patch_id + ".json",
                     )
                     return list(results), ""

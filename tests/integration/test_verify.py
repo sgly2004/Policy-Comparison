@@ -320,9 +320,11 @@ def test_a_permission_is_not_treated_as_an_obligation():
         solver=_solver(),
     )
     # a permission is not an obligation: it is never a gap, and the
-    # internal system does not forbid what the external rule permits
+    # internal system does not narrow what the external rule permits
     assert results[0].disposition == "permission_respected"
-    assert results[0].status == "sat"
+    # no internal rule speaks about the permitted action, so there is
+    # nothing that could exclude an applicable scenario
+    assert results[0].status == "unsat"
 
 
 def test_a_permission_that_the_internal_system_forbids_is_restricted():
@@ -356,7 +358,10 @@ def test_a_permission_that_the_internal_system_forbids_is_restricted():
     # the internal system forbids what the external rule permits: this
     # is a difference of its own kind and not an obligation gap
     assert results[0].disposition == "permission_restricted"
-    assert results[0].status == "unsat"
+    # the scenario in which the permission is used is one that the
+    # internal rules exclude
+    assert results[0].status == "sat"
+    assert results[0].witness is not None
 
 
 def test_a_target_that_the_background_empties_is_not_applicable():

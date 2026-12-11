@@ -135,6 +135,12 @@ def main() -> int:
     parser.add_argument("--backend", default="pipechina-glm")
     parser.add_argument("--max-rounds", type=int, default=2)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=1,
+        help="并发度; 本机内存紧张时多线程并发编译会在 OpenSSL 握手阶段段错误",
+    )
     parser.add_argument("--out", default="artifacts/local/m2/e6e7.json")
     args = parser.parse_args()
 
@@ -152,7 +158,7 @@ def main() -> int:
 
     started = time.perf_counter()
     rows: list[dict] = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, int(args.max_workers))) as pool:
         futures = [
             pool.submit(
                 run_item, gold_item, backend, cases_by_item.get(gold_item.id, ()),

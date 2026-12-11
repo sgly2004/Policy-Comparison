@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
+import threading
 from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -200,9 +202,27 @@ class CompileDraft(BaseModel):
     new_concepts: tuple[NewConcept, ...] = ()
 
 
+_DRAFT_SCHEMA: dict[str, Any] | None = None
+_DRAFT_SCHEMA_LOCK = threading.Lock()
+
+
 def draft_json_schema() -> dict[str, Any]:
-    """给模型的受约束输出 Schema。"""
-    return CompileDraft.model_json_schema()
+    """给模型的受约束输出 Schema。
+
+    **只生成一次**: pydantic 2.10 的 ``model_json_schema()`` 并发调用会在
+    native 层段错误 (E3 臂多线程编译时复现: faulthandler 显示崩在
+    ``pydantic/json_schema.py`` 的 ``generate_inner``)。Schema 本身是常量,
+    生成一次后缓存即可, 既避开这个崩溃也省掉每次调用的开销。
+
+    返回的是**深拷贝**: 调用方可能改写 schema (例如裁剪 $defs), 共享同一个
+    dict 会造成跨线程污染。
+    """
+    global _DRAFT_SCHEMA
+    if _DRAFT_SCHEMA is None:
+        with _DRAFT_SCHEMA_LOCK:
+            if _DRAFT_SCHEMA is None:
+                _DRAFT_SCHEMA = CompileDraft.model_json_schema()
+    return copy.deepcopy(_DRAFT_SCHEMA)
 
 
 _TICKS = chr(96) * 3

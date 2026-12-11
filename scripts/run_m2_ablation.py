@@ -285,10 +285,18 @@ def _is_infra_error(errors: Sequence[str]) -> bool:
     return all(any(marker in str(err) for marker in markers) for err in errors)
 
 
-def run_arm(arm: str, backend, items, cases_by_item, resolver, semantic_encoder=None) -> dict:
+def run_arm(
+    arm: str,
+    backend,
+    items,
+    cases_by_item,
+    resolver,
+    semantic_encoder=None,
+    max_workers: int = 4,
+) -> dict:
     started = time.perf_counter()
     rows: list[dict] = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, int(max_workers))) as pool:
         futures = [
             pool.submit(
                 run_item, arm, gold_item, backend, cases_by_item.get(gold_item.id, ()),
@@ -407,6 +415,12 @@ def main() -> int:
     parser.add_argument("--backend", default="pipechina-glm")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=4,
+        help="臂内并发度; 本机内存紧张时调低 (OpenSSL 握手在内存耗尽时会段错误)",
+    )
     parser.add_argument("--out", default="artifacts/local/m2/ablation_e1_e5.json")
     parser.add_argument(
         "--cache-dir",
@@ -541,7 +555,13 @@ def main() -> int:
             }
             continue
         payload["arms"][arm] = run_arm(
-            arm, backend, items, cases_by_item, resolver, semantic_encoder
+            arm,
+            backend,
+            items,
+            cases_by_item,
+            resolver,
+            semantic_encoder,
+            max_workers=args.max_workers,
         )
         arm_data = payload["arms"][arm]
         _flush()

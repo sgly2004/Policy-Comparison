@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import copy
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional, Sequence
 
@@ -95,8 +97,22 @@ class ReviewDraft(BaseModel):
     notes: str = ""
 
 
+_REVIEW_SCHEMA: dict[str, Any] | None = None
+_REVIEW_SCHEMA_LOCK = threading.Lock()
+
+
 def review_json_schema() -> dict[str, Any]:
-    return ReviewDraft.model_json_schema()
+    """给模型的审查输出 Schema。
+
+    与 ``draft_json_schema()`` 同理: pydantic 2.10 的 ``model_json_schema()``
+    并发调用会在 native 层段错误, 因此只生成一次并缓存, 返回深拷贝。
+    """
+    global _REVIEW_SCHEMA
+    if _REVIEW_SCHEMA is None:
+        with _REVIEW_SCHEMA_LOCK:
+            if _REVIEW_SCHEMA is None:
+                _REVIEW_SCHEMA = ReviewDraft.model_json_schema()
+    return copy.deepcopy(_REVIEW_SCHEMA)
 
 
 @dataclass

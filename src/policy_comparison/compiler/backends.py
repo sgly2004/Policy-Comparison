@@ -100,28 +100,50 @@ def post_gateway_json(
     raise ValueError("attempts must be positive")
 
 
+_SSL_CONTEXT: ssl.SSLContext | None = None
+_SSL_CONTEXT_LOCK = threading.Lock()
+
+
 def ssl_context() -> ssl.SSLContext:
     """显式指定 CA 信任库, 但**不关闭证书校验**。
 
     本机 Python 发行版自带的 CA bundle 缺少企业网关使用的 DigiCert 根证书,
     直接调用会得到 CERTIFICATE_VERIFY_FAILED。按 certifi -> macOS 系统 bundle
     的顺序挑选可信 CA 文件; 都没有时退回默认上下文。
-    """
-    candidates: list[str] = []
-    try:
-        import certifi
 
-        candidates.append(certifi.where())
-    except Exception:  # noqa: BLE001 - certifi 可选
-        pass
-    candidates.append("/etc/ssl/cert.pem")
-    for ca in candidates:
-        if ca and os.path.exists(ca):
-            try:
-                return ssl.create_default_context(cafile=ca)
-            except Exception:  # noqa: BLE001 - 换下一个候选
-                continue
-    return ssl.create_default_context()
+    **上下文只创建一次并复用**: 每次请求都新建 SSLContext 会在多线程并发
+    握手时触发 native 段错误 (E3 臂复现: faulthandler 栈停在
+    ``ssl.py`` 的 ``do_handshake``; 单线程调用正常)。一个进程共用同一个
+    SSLContext 才是 OpenSSL 支持的用法, 且省掉每请求的 CA 加载开销。
+
+    TLS 校验始终开启, 这里只选信任库, 不改任何校验开关。
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is not None:
+        return _SSL_CONTEXT
+    with _SSL_CONTEXT_LOCK:
+        if _SSL_CONTEXT is not None:
+            return _SSL_CONTEXT
+        candidates: list[str] = []
+        try:
+            import certifi
+
+            candidates.append(certifi.where())
+        except Exception:  # noqa: BLE001 - certifi 可选
+            pass
+        candidates.append("/etc/ssl/cert.pem")
+        context: ssl.SSLContext | None = None
+        for ca in candidates:
+            if ca and os.path.exists(ca):
+                try:
+                    context = ssl.create_default_context(cafile=ca)
+                    break
+                except Exception:  # noqa: BLE001 - 换下一个候选
+                    continue
+        if context is None:
+            context = ssl.create_default_context()
+        _SSL_CONTEXT = context
+        return _SSL_CONTEXT
 
 
 def load_dotenv(path: str | Path = ".env") -> None:

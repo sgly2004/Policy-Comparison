@@ -19,8 +19,10 @@ definition given in another clause.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Protocol
@@ -739,6 +741,24 @@ class ModelExtraction(BaseModel):
     unresolved: tuple[Unresolved, ...] = ()
 
 
+_EXTRACTION_SCHEMA: dict | None = None
+_EXTRACTION_SCHEMA_LOCK = threading.Lock()
+
+
+def extraction_json_schema() -> dict:
+    """给模型的抽取输出 Schema。
+
+    与编译/审查 Schema 同理: pydantic 2.10 的 ``model_json_schema()`` 并发
+    调用会在 native 层段错误, 因此只生成一次并缓存, 返回深拷贝。
+    """
+    global _EXTRACTION_SCHEMA
+    if _EXTRACTION_SCHEMA is None:
+        with _EXTRACTION_SCHEMA_LOCK:
+            if _EXTRACTION_SCHEMA is None:
+                _EXTRACTION_SCHEMA = ModelExtraction.model_json_schema()
+    return copy.deepcopy(_EXTRACTION_SCHEMA)
+
+
 class LLMExtractor:
     """Schema guided extraction through the sanctioned gateway.
 
@@ -786,7 +806,7 @@ class LLMExtractor:
             references=list(item.references),
             definitions=definitions,
             reference_items=reference_items,
-            schema=ModelExtraction.model_json_schema(),
+            schema=extraction_json_schema(),
         )
         extracted = ModelExtraction.model_validate(payload)
         if not extracted.mentions and extracted.unresolved:

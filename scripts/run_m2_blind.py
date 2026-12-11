@@ -350,7 +350,10 @@ def main() -> int:
     parser.add_argument("--review-backend", default="pipechina-deepseek")
     parser.add_argument("--groups", default=",".join(GROUPS))
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--concurrency", type=int, default=3)
+    parser.add_argument("--concurrency", type=int, default=1)
+    # 默认并发降到 1: 本机内存紧张时, 多线程并发编译会在 OpenSSL 握手阶段
+    # 触发 native 段错误 (E3 臂实测: 4 并发必崩, 1 并发正常)。
+    # 并发上限本身也受网关 limitParallel=5 约束。
     parser.add_argument("--max-rounds", type=int, default=2)
     parser.add_argument("--out", default="artifacts/local/m2/blind.json")
     parser.add_argument(

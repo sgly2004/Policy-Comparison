@@ -81,9 +81,15 @@ def _item(case_id: str, rule_id: str, text: str, side: Side) -> Item:
     )
 
 
-def _corpus_items() -> list[Item]:
+def _corpus_items(cases=None) -> list[Item]:
+    """把冻结语料变成 Item 列表。
+
+    *cases* 限定要编译的查询; 为 None 时用全部冻结语料。限制查询时必须同时
+    限制条款, 否则 --limit 只会少判几条, 却仍要编译全部 147 条, 浪费一次
+    真实模型全量编译。
+    """
     items: list[Item] = []
-    for case in CORPUS:
+    for case in (CORPUS if cases is None else cases):
         items.append(_item(case.id, case.target.rule_id, case.target.text, Side.EXTERNAL))
         for rule in case.internals:
             items.append(_item(case.id, rule.rule_id, rule.text, Side.INTERNAL))
@@ -440,7 +446,7 @@ def main() -> int:
 
             backend = CachedChatBackend(backend, args.cache_dir)
 
-    items = _corpus_items()
+    items = _corpus_items(cases)
     payload: dict = {
         "version": "m5-mixed-oracle-1.0.0",
         "corpus": {

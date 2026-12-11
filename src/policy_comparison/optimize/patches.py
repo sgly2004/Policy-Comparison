@@ -613,7 +613,7 @@ class PatchValidator:
     ) -> tuple:
         target = str(operation.get("lhs") or "")
         new_id = str(operation.get("rhs") or "")
-        detail = dict(operation.get("detail") or {})
+        detail = _detail_of(operation)
         unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
         if target not in symbols or not new_id:
             return unchanged + ("the split names a symbol that the knowledge base does not contain",)
@@ -688,7 +688,7 @@ class PatchValidator:
     ) -> tuple:
         local_id = str(operation.get("lhs") or "")
         target = str(operation.get("rhs") or "")
-        detail = dict(operation.get("detail") or {})
+        detail = _detail_of(operation)
         unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
         if target not in symbols:
             return unchanged + ("the rebind names a symbol that the knowledge base does not contain",)
@@ -743,7 +743,7 @@ class PatchValidator:
         return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
 
     def _definition(self, definitions: list, facts: list, operation: dict) -> tuple:
-        detail = dict(operation.get("detail") or {})
+        detail = _detail_of(operation)
         symbol_id = str(detail.get("symbol_id") or operation.get("lhs") or "")
         if not symbol_id:
             return definitions, facts, "the definition does not name the symbol it defines"
@@ -790,7 +790,7 @@ class PatchValidator:
         argument_maps: dict,
         operation: dict,
     ) -> tuple:
-        detail = dict(operation.get("detail") or {})
+        detail = _detail_of(operation)
         lhs = str(detail.get("lhs") or operation.get("lhs") or "")
         rhs = str(detail.get("rhs") or operation.get("rhs") or "")
         kind = str(detail.get("kind") or RelationKind.IMPLIES.value)
@@ -867,7 +867,7 @@ class PatchValidator:
 
     def _revise_norm(self, i_norms: list, e_norms: list, operation: dict) -> tuple:
         rule_id = str(operation.get("lhs") or "")
-        detail = dict(operation.get("detail") or {})
+        detail = _detail_of(operation)
         rules = list(i_norms) + list(e_norms)
         target = None
         for rule in rules:
@@ -1412,6 +1412,22 @@ def _rewrite_pending(entry: PendingSemantic, old: str, new: str) -> PendingSeman
             "candidate_interpretations": tuple(interpretations),
         }
     )
+
+
+def _detail_of(operation: dict) -> dict:
+    """The structured detail of an operation.
+
+    A model may state the detail of an operation as a sentence instead
+    of as a structure.  A sentence is a note, not a structure: the
+    operation then has no structured detail, and the transaction
+    decides with the fields the model did state.  It is never a crash,
+    because a malformed proposal is a rejected proposal and not the end
+    of the run.
+    """
+    detail = operation.get("detail")
+    if isinstance(detail, dict):
+        return dict(detail)
+    return {}
 
 
 def _quotes_of(operation: dict) -> list:

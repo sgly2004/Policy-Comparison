@@ -1379,3 +1379,57 @@ def test_the_fidelity_phase_does_not_run_a_compliance_check():
         previous_results=results,
     )
     assert "compliance" not in calls
+
+
+def test_an_operation_whose_detail_is_a_sentence_is_rejected_and_not_a_crash():
+    """A model may state the detail of an operation as a sentence.
+
+    The proposal is then malformed: it has no structured detail and no
+    formula.  It is rejected with a reason and the knowledge base stays
+    untouched.  A malformed proposal is a rejected proposal and not the
+    end of the run.
+    """
+    snapshot = _domain()
+    before = snapshot.hash()
+    patch = Patch(
+        patch_id="patch:prose-detail",
+        base_hash=snapshot.hash(),
+        operations=(
+            {
+                "op": "revise_norm",
+                "lhs": "i1|external|r0",
+                "rhs": "本单位办公地所在的市区（设区市）或县（市）域范围",
+                "detail": "将定义形式化为等式或蕴含式，而非合取式。",
+                "reason": "原文是定义句，应形式化为定义等式。",
+                "scope": "全部采购项目",
+                "evidence_quotes": ["应当报总经理审批"],
+                "source_item_ids": ["i1"],
+            },
+        ),
+        reason="形式化错误",
+    )
+    outcome = PatchValidator(source_texts={"i1": TEXT}).apply(snapshot, patch)
+    assert outcome.status != "accepted", outcome.reason
+    assert outcome.reason
+    # a rejected proposal leaves the knowledge base untouched
+    assert outcome.snapshot is None or outcome.snapshot.hash() == before
+
+
+def test_a_proposal_that_is_not_a_structure_is_dropped_and_not_a_crash():
+    """A proposal that is not a mapping cannot be read and cannot be applied."""
+    from policy_comparison.optimize.service import _operations_with_evidence
+
+    class _Outcome:
+        evidence_quotes = ["应当报总经理审批"]
+        operations = ("这不是一个操作", {"op": "mark_unknown", "lhs": "pend:1"})
+
+    class _Item:
+        source_item_id = "i1"
+        snippet = "应当报总经理审批"
+
+    class _Bundle:
+        items = (_Item(),)
+
+    operations = _operations_with_evidence(_Outcome(), _Bundle())
+    assert len(operations) == 1
+    assert operations[0]["op"] == "mark_unknown"

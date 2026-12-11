@@ -975,6 +975,10 @@ def _operations_with_evidence(outcome: Any, bundle: Any) -> list:
     operations: list = []
     quotes = list(getattr(outcome, "evidence_quotes", []) or [])
     for operation in getattr(outcome, "operations", []) or []:
+        if not isinstance(operation, dict):
+            # A proposal that is not a structure cannot be applied and
+            # cannot be read: it is dropped, and the issue stays open.
+            continue
         entry = dict(operation)
         operation_quotes = list(entry.get("evidence_quotes") or []) or list(quotes)
         entry["evidence_quotes"] = operation_quotes

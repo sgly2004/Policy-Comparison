@@ -34,7 +34,10 @@ from .schema import LOCAL_SCHEMA_VERSION, LOCAL_BUNDLE_SCHEMA
 #: denotes the objects it binds, and which particular object a definite
 #: binder names.  The case model of the run reads the denotation of an
 #: object from the formalisation and from nothing else.
-FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.3"
+#:
+#: 2.4 adds the business role of the object (rule 16): the concept type and
+#: the business role are two layers, and the binding decides the object.
+FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.4"
 
 #: The system prompt.  It is fixed for the whole run and its hash is part
 #: of the run fingerprint.
@@ -60,6 +63,7 @@ FORMALIZER_SYSTEM = """你是企业制度条款的形式化器。你把一条已
 13. 多条义务要拆成多条 rule，不要合并成一条；条件不同就不能合并。
 14. 方向不能反：A 时必须做 B，写成 implies(A, B)；无条件的必须做，写成 implies(true, B)；A 时不得 B，写成 implies(A, not B)。只有当 A 时才可做 B，应保留 A 是 B 的必要条件。
 15. 实体 binder 必须声明 quantification，说明条款如何指称它绑定的对象：arbitrary=条款指向该类型的任意一个参与者（泛指）；definite=条款指向一个特定对象（同时用 referent 写明是哪一个，如“本项目的采购人”）；existential=条款关乎这类对象的存在；multiple=条款同时指向同一类型的多个对象；undetermined=原文的指称或实例化条件无法确定，无法判断它指向哪个对象。写 definite 必须同时写 referent。原文只说“本方”“对方”“前款当事人”却无法确定是哪一个时写 undetermined，不要用 arbitrary 代替；原文泛指某类主体时写 arbitrary。
+16. 概念类型与业务角色是两层：类型是供应商这样的类，业务角色是中标供应商、候选供应商这样在当前采购活动中承担的角色。原文把主体限定到某个业务角色时，把该角色建成一个概念，并在 binder 的 role 中指向这个概念的 id；原文泛指某类主体时省略 role。类型相同而业务角色不同的两个主体必须建成不同的 concept，不能合成一个。
 
 输出前自检：每条 rule 的公式里引用的概念 id 都必须在 concepts 里出现；每个 quote 都能在原文里逐字找到；没有凭空增加原文没有的主体、金额、天数或条件。"""
 

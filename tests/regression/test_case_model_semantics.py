@@ -378,6 +378,105 @@ def test_one_particular_object_is_one_actor():
     assert results[0].disposition == "equivalent", results[0].note
 
 
+# -- the business role ------------------------------------------------------
+
+
+def test_two_roles_of_one_type_are_two_actors():
+    """The concept type and the business role are two layers.
+
+    Two subjects of one type that play different roles are two actors
+    of the case: they do not share one object, even though the type is
+    the same.
+    """
+    rule_a = _rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("x")),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(
+                name="x",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+                role="K:winner",
+            ),
+        ),
+    )
+    rule_b = _rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("y")),
+        body=_apply("K:approve", _var("y")),
+        binders=(
+            Binder(
+                name="y",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+                role="K:candidate",
+            ),
+        ),
+    )
+    concepts = _concepts() + (
+        _concept("K:winner", "中标供应商", kind=ConceptKind.ENTITY_TYPE),
+        _concept("K:candidate", "候选供应商", kind=ConceptKind.ENTITY_TYPE),
+    )
+    results = check_equivalence(
+        _snapshot(concepts=concepts, i_norms=(rule_a,)),
+        [_bundle("A", rule_a)],
+        [_bundle("B", rule_b)],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "not_comparable", results[0].note
+
+
+def test_one_role_of_one_type_is_one_actor():
+    """Two subjects that play the same role share one object."""
+    rule_a = _rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("x")),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(
+                name="x",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+                role="K:winner",
+            ),
+        ),
+    )
+    rule_b = _rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("y")),
+        body=_apply("K:approve", _var("y")),
+        binders=(
+            Binder(
+                name="y",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+                role="K:winner",
+            ),
+        ),
+    )
+    concepts = _concepts() + (
+        _concept("K:winner", "中标供应商", kind=ConceptKind.ENTITY_TYPE),
+    )
+    results = check_equivalence(
+        _snapshot(concepts=concepts, i_norms=(rule_a,)),
+        [_bundle("A", rule_a)],
+        [_bundle("B", rule_b)],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "equivalent", results[0].note
+
+
 # -- the formalisation has to state it --------------------------------------
 
 

@@ -714,6 +714,7 @@ class _Compiler:
             quantification, referent = self._binder_denotation(
                 rid, name, binder_raw, value_type, errors
             )
+            role = self._binder_role(rid, name, binder_raw, errors)
             binder = Binder(
                 name=name,
                 type=value_type,
@@ -721,6 +722,7 @@ class _Compiler:
                 concept_id=concept_id,
                 quantification=quantification,
                 referent=referent,
+                role=role,
             )
             binders[name] = binder
             binder_list.append(binder)
@@ -781,6 +783,36 @@ class _Compiler:
             # the record: the repair request has to fix it.
             quantification = "arbitrary"
         return quantification or "arbitrary", referent
+
+    def _binder_role(
+        self,
+        rid: str,
+        name: str,
+        binder_raw: dict,
+        errors: list,
+    ) -> Optional[str]:
+        """The business role of the object, as the answer states it.
+
+        The role is a concept of the answer, so its id is the local id
+        of that concept and the rewrite of M2 can map it to the shared
+        library.  A role that the answer does not contain is an error:
+        the business role of an object is never invented.
+        """
+        role = str(binder_raw.get("role") or "").strip()
+        if not role:
+            return None
+        if role not in self.concepts:
+            errors.append(
+                "rule "
+                + rid
+                + ": the binder "
+                + name
+                + " names the business role "
+                + repr(role)
+                + ", which is not a concept of this answer"
+            )
+            return None
+        return self.local_id(role)
 
     def _binder_concept(
         self,

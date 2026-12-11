@@ -30,7 +30,10 @@ from ..core.types import QUANTIFICATIONS
 #: model of the run reads the denotation of an object from these two
 #: fields and from nothing else: an object that the text does not pin
 #: down is not a universal variable.
-LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.3"
+#:
+#: 2.4 adds the business role of the object (role): the concept type and
+#: the role are two layers, and the binding decides the object.
+LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.4"
 
 #: The kinds of concept a clause may introduce.
 CONCEPT_KINDS = (
@@ -237,6 +240,22 @@ LOCAL_BUNDLE_SCHEMA: dict = {
                                         "binder denotes.  Required when the "
                                         "quantification is definite and empty "
                                         "otherwise."
+                                    ),
+                                },
+                                "role": {
+                                    "type": "string",
+                                    "description": (
+                                        "The id of the concept that denotes "
+                                        "the business role of the object, for "
+                                        "example the winning supplier of the "
+                                        "current procurement.  The concept "
+                                        "type and the business role are two "
+                                        "layers: two subjects of one type that "
+                                        "play different roles are two actors "
+                                        "of the case and must not share one "
+                                        "object.  Leave empty when the clause "
+                                        "speaks of an arbitrary participant of "
+                                        "the type."
                                     ),
                                 },
                             },

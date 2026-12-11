@@ -526,8 +526,8 @@ def test_the_compiled_rules_agree_with_their_formula():
 
 
 def test_the_schema_version_and_the_prompt_version_were_bumped():
-    assert LOCAL_SCHEMA_VERSION == "pc-local-bundle/2.3"
-    assert FORMALIZER_PROMPT_VERSION == "pc-formalizer/2.3"
+    assert LOCAL_SCHEMA_VERSION == "pc-local-bundle/2.4"
+    assert FORMALIZER_PROMPT_VERSION == "pc-formalizer/2.4"
     assert prompt_hash() != OLD_PROMPT_HASH
 
 
@@ -545,6 +545,7 @@ def test_the_schema_declares_the_new_fields():
         "undetermined",
     ]
     assert binder_properties["referent"]["type"] == "string"
+    assert binder_properties["role"]["type"] == "string"
 
 
 def test_the_prompt_demands_the_new_fields():

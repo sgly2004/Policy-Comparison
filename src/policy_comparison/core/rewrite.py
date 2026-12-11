@@ -172,6 +172,7 @@ def alpha_normalize(rule: Rule) -> Rule:
             evidence=b.evidence,
             quantification=b.quantification,
             referent=b.referent,
+            role=b.role,
         )
         for b in rule.binders
     )
@@ -236,6 +237,7 @@ def rewrite_rule(rule: Rule, symbol_map: dict, argument_maps: Optional[dict] = N
             evidence=binder.evidence,
             quantification=binder.quantification,
             referent=binder.referent,
+            role=substituted_symbol(binder.role, symbol_map),
         )
         for binder in rule.binders
     )
@@ -306,6 +308,8 @@ def rule_symbol_refs(rule: Rule) -> set:
     for binder in rule.binders:
         if binder.concept_id:
             out.add(binder.concept_id)
+        if binder.role:
+            out.add(binder.role)
     if rule.defined_symbol:
         out.add(rule.defined_symbol)
     return out
@@ -346,7 +350,12 @@ def _referent_key(referent: str) -> str:
     return "".join(str(referent).split())
 
 
-def case_key(rule: Rule, name: str, partition: Optional[dict] = None) -> str:
+def case_key(
+    rule: Rule,
+    name: str,
+    partition: Optional[dict] = None,
+    role: str = "",
+) -> str:
     """The identity of the object a binder of a rule is bound to.
 
     The key is the concept the binder ranges over and the position of
@@ -356,6 +365,11 @@ def case_key(rule: Rule, name: str, partition: Optional[dict] = None) -> str:
     relation probe use this one function, so the two of them can never
     bind the same object differently.
 
+    The concept type and the business role are two layers: two objects
+    of one type that play different roles are two actors of the case
+    and do not share one object.  The role is part of the identity when
+    the shared library knows it.
+
     A binder that names one particular object is a separate actor when
     the partition says that the concept has more than one named object:
     the two objects are then told apart by the partition, and the
@@ -364,21 +378,17 @@ def case_key(rule: Rule, name: str, partition: Optional[dict] = None) -> str:
     for binder in rule.binders:
         if binder.name != name:
             continue
-        if binder.concept_id and partition:
+        identity = role or binder.concept_id
+        if not identity:
+            return "name:" + name
+        if partition:
             index = (partition.get(binder.concept_id) or {}).get(
                 _referent_key(binder.referent)
             )
             if index is not None and binder.quantification == "definite":
-                return (
-                    "concept:"
-                    + binder.concept_id
-                    + "#ref:"
-                    + str(index)
-                )
-        if binder.concept_id:
-            ordinal = binding_ordinals(rule).get(name, 0)
-            return "concept:" + binder.concept_id + "#" + str(ordinal)
-        return "name:" + name
+                return "object:" + identity + "#ref:" + str(index)
+        ordinal = binding_ordinals(rule).get(name, 0)
+        return "object:" + identity + "#" + str(ordinal)
     return "name:" + name
 
 

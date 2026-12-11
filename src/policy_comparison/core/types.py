@@ -323,6 +323,11 @@ class Binder(BaseModel):
     quantification: str = "arbitrary"
     #: The particular object a definite binder denotes.
     referent: str = ""
+    #: The concept that denotes the business role of the object, for
+    #: example the winning supplier of the current procurement.  The
+    #: concept type and the business role are two layers: two objects of
+    #: one type that play different roles are two actors of the case.
+    role: Optional[str] = None
 
     @model_validator(mode="after")
     def _check(self) -> "Binder":

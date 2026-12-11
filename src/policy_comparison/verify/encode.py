@@ -349,15 +349,26 @@ class Encoder:
         every conclusion that uses it is scoped to the case; the audit
         makes the merge visible instead of leaving it to be found.
         """
-        if not self._cross_clause:
-            return ""
         clauses = sorted({c for values in self._cross_clause.values() for c in values})
-        return (
-            str(len(self._cross_clause))
-            + " of the objects of the case are bound by more than one clause ("
-            + ", ".join(clauses[:10])
-            + "): under the single case model they denote one actor of this case"
-        )
+        counts = self.denotation_counts(self.rules)
+        audit = ""
+        if self._cross_clause:
+            audit = (
+                str(len(self._cross_clause))
+                + " of the objects of the case are bound by more than one clause ("
+                + ", ".join(clauses[:10])
+                + "): under the single case model they denote one actor of this case"
+            )
+        if counts:
+            audit = (
+                audit
+                + "; the objects are denoted as "
+                + ", ".join(
+                    name + ": " + str(value)
+                    for name, value in sorted(counts.items())
+                )
+            )
+        return audit
 
     def _admit_rule(self, rule: Rule) -> None:
         """Whether the case model may carry this rule.
@@ -1146,7 +1157,9 @@ class Encoder:
                     # the same concept in the same rule are two different
                     # objects.  The binding identity tells them apart and
                     # keeps the same object shared across the rules.
-                    return case_key(rule, name, self._partition)
+                    return case_key(
+                        rule, name, self._partition, self._canonical_role(binder)
+                    )
                 self._limit(
                     "the binder "
                     + name
@@ -1161,6 +1174,26 @@ class Encoder:
             role = self._role_of(name)
             self._binder_roles[name] = role
         return role
+
+    def _canonical_role(self, binder) -> str:
+        """The business role of the object, when the shared library knows it.
+
+        The role is a concept of the knowledge base.  A role that the
+        shared library does not contain cannot separate two objects, so
+        the identity of the object falls back to its concept and the
+        loss is recorded instead of being silent.
+        """
+        if not binder.role:
+            return ""
+        if self.snapshot.concept(binder.role) is not None:
+            return binder.role
+        self._limit(
+            "the business role "
+            + binder.role
+            + " of an object is not a concept of the shared library, so the "
+            + "object is identified by its concept only"
+        )
+        return ""
 
     def _role_of(self, name: str) -> str:
         """The role of a binder: its (symbol, position) when it is unique."""

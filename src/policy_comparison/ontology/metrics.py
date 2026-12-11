@@ -227,6 +227,7 @@ def candidate_recall_metrics(
     gold_equivalent_pairs: Sequence[tuple[str, str]],
     k: int = 20,
     node_components: Optional[Mapping[str, str]] = None,
+    ks: Sequence[int] = (1, 5, 10, 20),
 ) -> dict:
     """Measure retrieval against the raw entry carrying the opposite gold node.
 
@@ -260,6 +261,89 @@ def candidate_recall_metrics(
         "mention_recall": mention_hits / len(gold_nodes) if gold_nodes else 0.0,
         "pair_hit": pair_hits,
         "missed_pairs": missed_pairs,
+        "pair_total": len(gold_equivalent_pairs),
+        "pair_recall": pair_hits / len(gold_equivalent_pairs) if gold_equivalent_pairs else 0.0,
+        "by_k": candidate_recall_by_k(
+            gold_nodes,
+            premerge,
+            candidates_by_mention,
+            list(gold_equivalent_pairs),
+            ks=ks,
+            node_components=node_components,
+        ),
+    }
+
+
+def candidate_recall_by_k(
+    gold_nodes: Mapping[str, str],
+    premerge: Mapping[str, str],
+    candidates_by_mention: Mapping[str, Sequence[str]],
+    gold_equivalent_pairs: Sequence[tuple[str, str]],
+    *,
+    ks: Sequence[int] = (1, 5, 10, 20),
+    node_components: Optional[Mapping[str, str]] = None,
+) -> dict:
+    """逐 mention 的 candidate recall@1/5/10/20 分档 (Issue #2 / R1-02)。
+
+    合同要求逐档报告 recall@K; 每一档都给出分子/分母, 拒绝项与未命中
+    保留在分母内, 不做剔除。
+    """
+    out: dict = {}
+    for k in ks:
+        single = _candidate_recall_at_k(
+            gold_nodes,
+            premerge,
+            candidates_by_mention,
+            gold_equivalent_pairs,
+            k=k,
+            node_components=node_components,
+        )
+        out[str(k)] = {
+            "mention_hit": single["mention_hit"],
+            "mention_total": single["mention_total"],
+            "mention_recall": single["mention_recall"],
+            "pair_hit": single["pair_hit"],
+            "pair_total": single["pair_total"],
+            "pair_recall": single["pair_recall"],
+        }
+    return out
+
+
+def _candidate_recall_at_k(
+    gold_nodes: Mapping[str, str],
+    premerge: Mapping[str, str],
+    candidates_by_mention: Mapping[str, Sequence[str]],
+    gold_equivalent_pairs: Sequence[tuple[str, str]],
+    *,
+    k: int,
+    node_components: Optional[Mapping[str, str]] = None,
+) -> dict:
+    """单档 recall@K 的内部实现 (不递归调用对外函数)。"""
+    candidate_nodes: dict[str, set[str]] = {}
+    for key, node in gold_nodes.items():
+        if key in premerge:
+            candidate_nodes.setdefault(premerge[key], set()).add(node)
+    hits = set()
+    mention_hits = 0
+    components = node_components or {}
+    for key, node in gold_nodes.items():
+        targets = {
+            other
+            for cid in candidates_by_mention.get(key, ())[:k]
+            for other in candidate_nodes.get(cid, ())
+        }
+        mention_hits += any(
+            other != node and components.get(other, other) == components.get(node, node)
+            for other in targets
+        )
+        hits.update(tuple(sorted((node, other))) for other in targets)
+    pair_hits = sum(1 for pair in gold_equivalent_pairs if tuple(sorted(pair)) in hits)
+    return {
+        "k": k,
+        "mention_hit": mention_hits,
+        "mention_total": len(gold_nodes),
+        "mention_recall": mention_hits / len(gold_nodes) if gold_nodes else 0.0,
+        "pair_hit": pair_hits,
         "pair_total": len(gold_equivalent_pairs),
         "pair_recall": pair_hits / len(gold_equivalent_pairs) if gold_equivalent_pairs else 0.0,
     }

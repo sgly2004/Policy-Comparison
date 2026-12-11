@@ -69,6 +69,62 @@ _RELATION_KINDS = {
 }
 
 
+def signature_compatibility(
+    left: Optional[Signature],
+    right: Optional[Signature],
+    argument_mapping: Optional[dict] = None,
+) -> tuple:
+    """The compatibility of two signatures: a status and a reason.
+
+    The status is "compatible", "incompatible" or "unknown".  An unknown
+    compatibility is not a proof that the two symbols are different: it
+    means that the binding stays undecided, because the parameters of
+    the two symbols cannot be put in the right order without a guess.
+
+    The arity and the type of every parameter have to agree, and so does
+    the type the symbol returns: a symbol that returns an object and a
+    symbol that returns a truth value are not the same symbol.  A symbol
+    that is not declared at all never blocks a merge.
+
+    The parameters are compared in the order the judgement mapped them.
+    A mapping that is not a complete bijection does not fall back to the
+    order of the two signatures: four parameters of the same type are
+    told apart by nothing but their position, so a partial mapping can
+    bind the symbols in the wrong order while the types still agree.
+    Without a mapping the positions may only be compared when the roles
+    of the parameters are already the same, which is the case when the
+    two signatures name their parameters alike or when there is only one
+    parameter on each side.
+    """
+    if left is None or right is None:
+        return "compatible", ""
+    if left.arity != right.arity:
+        return "incompatible", "the arities of the two signatures differ"
+    if argument_mapping:
+        order = _mapped_positions(left, right, argument_mapping)
+        if order is None:
+            return (
+                "unknown",
+                "the parameter mapping is not a complete bijection, so the binding "
+                "stays undecided",
+            )
+    else:
+        if not _roles_are_alike(left, right):
+            return (
+                "unknown",
+                "the parameter roles of the two symbols are not stated, so the "
+                "binding stays undecided",
+            )
+        order = None
+    for index, param in enumerate(left.params):
+        other = right.params[index if order is None else order[index]]
+        if not param.type.compatible_with(other.type):
+            return "incompatible", "the types of the parameters do not agree"
+    if not _returns_compatible(left.returns, right.returns):
+        return "incompatible", "the types the two symbols return do not agree"
+    return "compatible", ""
+
+
 def signature_compatible(
     left: Optional[Signature],
     right: Optional[Signature],
@@ -76,27 +132,26 @@ def signature_compatible(
 ) -> bool:
     """True when two symbols may be the same symbol.
 
-    The arity and the type of every parameter have to agree, and so does
-    the type the symbol returns: a symbol that returns an object and a
-    symbol that returns a truth value are not the same symbol.  A symbol
-    that is not declared at all never blocks a merge.
-
-    The parameters are compared in the order the judgement mapped them,
-    but only when the mapping is a complete bijection between the two
-    parameter lists.  A partial mapping would compare a parameter with
-    the wrong one and a guess would change the meaning of a rule, so an
-    incomplete mapping falls back to the order of the two signatures.
+    An undecided compatibility is not compatible: the binding of two
+    symbols whose parameters cannot be ordered without a guess stays
+    open.
     """
-    if left is None or right is None:
+    status, _reason = signature_compatibility(left, right, argument_mapping)
+    return status == "compatible"
+
+
+def _roles_are_alike(left: Signature, right: Signature) -> bool:
+    """True when the two signatures state the same parameter roles.
+
+    The roles are alike when the two signatures name their parameters
+    alike, or when there is only one parameter on each side: then there
+    is nothing to put in the wrong order.
+    """
+    if len(left.params) <= 1 and len(right.params) <= 1:
         return True
-    if left.arity != right.arity:
-        return False
-    order = _mapped_positions(left, right, argument_mapping)
-    for index, param in enumerate(left.params):
-        other = right.params[index if order is None else order[index]]
-        if not param.type.compatible_with(other.type):
-            return False
-    return _returns_compatible(left.returns, right.returns)
+    return [param.name for param in left.params] == [
+        param.name for param in right.params
+    ]
 
 
 def _mapped_positions(
@@ -486,10 +541,11 @@ class Reconciler:
             return "the equivalence is directed"
         if not kind_compatible(left.kind.value, right.kind.value):
             return "the concept kinds are not comparable"
-        if not self._signature_compatible(
+        status, reason = self._signature_compatibility(
             left.signature, right.signature, judgement.argument_mapping
-        ):
-            return "the signatures are not compatible"
+        )
+        if status != "compatible":
+            return reason
         if self._scope_conflict(left, right):
             return "the scopes of the two symbols differ"
         if verdict is None:
@@ -510,12 +566,12 @@ class Reconciler:
         return ""
 
     @staticmethod
-    def _signature_compatible(
+    def _signature_compatibility(
         left: Optional[Signature],
         right: Optional[Signature],
         argument_mapping: Optional[dict] = None,
-    ) -> bool:
-        return signature_compatible(left, right, argument_mapping)
+    ) -> tuple:
+        return signature_compatibility(left, right, argument_mapping)
 
     @staticmethod
     def _scope_conflict(left: LocalConcept, right: LocalConcept) -> bool:

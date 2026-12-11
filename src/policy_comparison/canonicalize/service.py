@@ -42,7 +42,12 @@ from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
 from .definitions import defined_symbol_of, definition_specs_of
 from .judge import RelationJudge
-from .reconcile import Reconciler, UnionFind, scope_conflict, signature_compatible
+from .reconcile import (
+    Reconciler,
+    UnionFind,
+    scope_conflict,
+    signature_compatibility,
+)
 from .relations import DefinitionSpec, RelationVerdict, Z3RelationChecker
 
 
@@ -714,10 +719,11 @@ def _binding_problem(
         return "the equivalence is conditional on a guard"
     if judgement.direction not in ("symmetric", "na", ""):
         return "the equivalence is directed"
-    if not signature_compatible(
+    status, reason = signature_compatibility(
         concept.signature, canonical.signature, judgement.argument_mapping
-    ):
-        return "the signatures are not compatible"
+    )
+    if status != "compatible":
+        return reason
     if scope_conflict(concept, canonical):
         return "the scopes of the two symbols differ"
     return ""

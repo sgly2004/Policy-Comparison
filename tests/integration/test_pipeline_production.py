@@ -217,7 +217,9 @@ def test_the_whole_pipeline_runs_and_produces_its_artefacts(tmp_path, services, 
         record = json.loads(line)
         assert record["kind"] in (
             "business_candidate",
+            "unresolved_case",
             "fidelity_candidate",
+            "fidelity_unresolved",
             "pending_semantic",
             "patch",
         )

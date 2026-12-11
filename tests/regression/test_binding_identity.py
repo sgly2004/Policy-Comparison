@@ -611,13 +611,16 @@ def test_a_rule_that_is_split_over_two_rules_is_not_comparable():
     assert results[0].disposition == "not_comparable", results[0].note
 
 
-def test_an_obligation_does_not_narrow_a_permission():
-    """The violation of an obligation is not a prohibition.
+def test_an_obligation_does_not_forbid_the_permitted_action():
+    """An obligation constrains the scenario, it does not forbid.
 
     An internal obligation that the permitted action breaks does not
-    forbid the permitted action, so it does not narrow the permission
-    either.  The permission stays undecided: no internal prohibition
-    speaks about it.
+    forbid the permitted action, so it is not a direct conflict.  It can
+    still narrow the permission -- "participating requires a
+    registration in Beijing" narrows who may participate -- but that is
+    the existence of a legal way to exercise the permission, and the
+    fragment does not decide it.  The permission therefore stays
+    undecided: it is neither reported as forbidden nor as protected.
     """
     concepts = (
         _concept("K:s", "供应商", kind=ConceptKind.ENTITY_TYPE),

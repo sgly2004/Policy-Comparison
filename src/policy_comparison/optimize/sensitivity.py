@@ -947,6 +947,21 @@ class SensitivityAnalyzer:
         if verifier is None:
             return {}, "no verifier was available"
         wanted = {query.query_id for query in queries}
+        # Only the items that are asked for are solved.  The domain stays
+        # whole: the background and the internal rules are the same in a
+        # trial and in the formal run, so that the two answers are
+        # comparable.
+        items: set = set()
+        frozen: dict = {}
+        for query in queries:
+            items.update(query.target_item_ids)
+            if query.query_id.startswith("cov:item:"):
+                # the items that produced no target have a terminal
+                # status; a trial does not change them, and the trial has
+                # to answer the same queries as the formal run
+                frozen[query.query_id.partition(":")[2]] = (
+                    "failed" if query.disposition == "compilation_failed" else "partial"
+                )
         try:
             if phase == "fidelity":
                 bundles_a = list(getattr(verifier, "bundles_a", []) or [])
@@ -963,10 +978,14 @@ class SensitivityAnalyzer:
                     bundles_b,
                     mapping=alignment,
                     artifact_name=self._artifact_name(phase, "equivalence"),
+                    only_items=sorted(items),
                 )
             else:
                 results = verifier.check_compliance(
-                    snapshot, artifact_name=self._artifact_name(phase, "compliance")
+                    snapshot,
+                    artifact_name=self._artifact_name(phase, "compliance"),
+                    items=frozen,
+                    only_items=sorted(items),
                 )
         except Exception as exc:  # noqa: BLE001
             return {}, "the check failed: " + type(exc).__name__ + ": " + str(exc)[:200]

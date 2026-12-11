@@ -129,6 +129,7 @@ class Verifier:
         mapping: Optional[dict] = None,
         argument_maps: Optional[dict] = None,
         artifact_name: str = "equivalence.F0.json",
+        only_items: Optional[Sequence[str]] = None,
     ) -> list:
         """Compare the two independent formalisations.
 
@@ -153,6 +154,7 @@ class Verifier:
             argument_maps=argument_maps,
             solver=self.solver,
             artifact_dir=self.artifact_dir,
+            only_items=only_items,
         )
         self.bundles_b = list(bundles_b)
         if self.store is not None:
@@ -168,13 +170,21 @@ class Verifier:
         snapshot: KnowledgeSnapshot,
         *,
         artifact_name: str = "compliance.C0.json",
+        items: Optional[dict] = None,
+        only_items: Optional[Sequence[str]] = None,
     ) -> list:
-        """Verify every external target against the whole internal domain."""
+        """Verify every external target against the whole internal domain.
+
+        only_items restricts the targets that are checked; the domain
+        stays whole.  items replaces the frozen item list of the run, for
+        a trial that has to answer the same queries as the formal run.
+        """
         results = check_compliance(
             snapshot,
             solver=self.solver,
             artifact_dir=self.artifact_dir,
-            items=self.external_items,
+            items=self.external_items if items is None else items,
+            only_items=only_items,
         )
         if self.store is not None:
             self.store.write_artifact(
@@ -280,7 +290,7 @@ class Verifier:
                 )
             )
         for result in compliance:
-            if result.disposition in ("covered", "permission_respected", "not_applicable"):
+            if result.disposition in ("covered", "not_applicable"):
                 continue
             if result.status == STATUS_SAT and result.disposition == "gap_candidate":
                 kind = "cross_policy_counterexample"

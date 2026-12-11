@@ -64,12 +64,18 @@ def check_compliance(
     solver: Z3Solver,
     artifact_dir=None,
     items: Optional[dict] = None,
+    only_items: Optional[Sequence[str]] = None,
 ) -> list:
     """Verify every external target against the whole internal domain.
 
     items is the frozen item list of the run: every item that produced no
     external target still gets a terminal status, so that a clause whose
     compilation failed never disappears from the reconciliation.
+
+    only_items restricts the check to the items that are asked for.  The
+    domain is not restricted by it: the internal rules and the shared
+    background stay whole, so that a restricted check is decided in the
+    same domain as a complete one.
     """
     internal = list(snapshot.i_norms)
     external = list(snapshot.e_norms)
@@ -88,6 +94,11 @@ def check_compliance(
         keys = rule.item_ids or ("",)
         for item_id in keys:
             by_item.setdefault(item_id, []).append(rule)
+    if only_items is not None:
+        wanted = set(only_items)
+        by_item = {
+            item_id: rules for item_id, rules in by_item.items() if item_id in wanted
+        }
 
     for item_id in sorted(by_item):
         background, omitted_background = encoder.background_constraints(
@@ -157,6 +168,8 @@ def check_compliance(
     for item_id, status in sorted((items or {}).items()):
         if item_id in by_item:
             continue
+        if only_items is not None and item_id not in set(only_items):
+            continue
         disposition = "compilation_failed" if status == "failed" else "partial_compilation"
         note = (
             "the external clause of this item produced no target: the compilation "
@@ -181,29 +194,30 @@ def check_compliance(
     return results
 
 
-def _relevant_internal_constraints(
+def _relevant_prohibitions(
     rule: Rule,
     internal: Sequence,
     internal_set,
 ) -> list:
     """The internal prohibitions that speak about the permitted action.
 
-    A permission is restricted when the internal system forbids what the
-    external rule permits.  Only a prohibition can forbid something, and
-    only a prohibition that talks about the permitted action can forbid
-    it: the rules about other duties do not narrow the permission.  A
-    permission contributes no constraint at all, so it never appears
-    here.
+    A prohibition is relevant to a permission when it forbids something
+    in the same symbol space as the permitted action.  The solver decides
+    afterwards whether the two really contradict each other, so the
+    shared symbols only select the candidates and do not decide the
+    answer.
 
-    The relevance is decided by the symbols the two rules share.  That is
-    a necessary but not a sufficient condition for a conflict: the solver
-    decides afterwards whether the two rules really contradict each
-    other, and the answer of the solver is the one that counts.
+    An obligation is not in this list.  An obligation does not forbid a
+    behaviour, it constrains the scenario in which the behaviour may
+    happen: "participating requires a registration in Beijing" does not
+    forbid participating, it narrows who may do it.  That question is
+    the existence of a legal way to exercise the permission, and it is
+    not decided by the fragment of the intermediate representation.
     """
     by_rule = {entry.rule_id: entry for entry in internal}
     body_symbols = rule_symbol_refs(rule)
     out: list = []
-    for label, term in internal_set.constraints:
+    for label, _term in internal_set.constraints:
         if not label.startswith("rule:"):
             continue
         entry = by_rule.get(label.partition(":")[2])
@@ -212,13 +226,10 @@ def _relevant_internal_constraints(
         if entry.kind is not RuleKind.NORM:
             continue
         if entry.modality is not Modality.PROHIBITION:
-            # only a prohibition can forbid something.  The violation of
-            # an obligation is not a prohibition: an obligation that the
-            # permitted action breaks does not narrow the permission.
             continue
         if not (rule_symbol_refs(entry) & body_symbols):
             continue
-        out.append((label, term))
+        out.append((label, entry))
     return out
 
 
@@ -411,14 +422,26 @@ def _check_target(
 
     # -- a permission is not a requirement ------------------------------
     if rule.modality is Modality.PERMISSION:
-        # A permission protects a right.  One allowed scenario is not a
-        # proof that the right is protected: the right is restricted
-        # when the internal system forbids what the external rule
-        # permits.  Only the internal prohibitions that speak about the
-        # permitted action can forbid it; the rules about other duties
-        # do not narrow the permission.
-        relevant = _relevant_internal_constraints(rule, internal, internal_set)
-        if not relevant:
+        # A permission protects a right, and two different questions have
+        # to be told apart:
+        #
+        # * does an internal prohibition forbid what the permission
+        #   permits?  That is a direct conflict.  It is decided here with
+        #   the real solver, and it is a candidate finding with a
+        #   witness and not a business verdict;
+        # * is there a legal way to exercise the permission at all?  An
+        #   internal obligation can narrow a permission without
+        #   forbidding it -- "participating requires a registration in
+        #   Beijing" does not forbid participating, it narrows who may do
+        #   it -- and the existence of a legal way is not decided by the
+        #   fragment of the intermediate representation.
+        #
+        # The first question is therefore decided and the second one is
+        # not.  The permission is never reported as protected: without
+        # the second question, "no prohibition conflicts" would be read
+        # as "the right is carried over", and it is not.
+        prohibitions = _relevant_prohibitions(rule, internal, internal_set)
+        if not prohibitions:
             # No prohibition of the internal system speaks about the
             # permitted action.  That is not a proof that the right is
             # protected: the internal system may forbid it in words that
@@ -438,14 +461,39 @@ def _check_target(
                 ),
                 limitations=limitations,
             )
-        conjunction = z3.And(*[term for _, term in relevant])
+        conflicts = []
+        for label, prohibition in prohibitions:
+            guard, consequent = norm_projection(prohibition)
+            conflicts.append(
+                (
+                    label,
+                    encoder.rule_expr(prohibition, guard),
+                    encoder.rule_expr(prohibition, consequent),
+                )
+            )
+        # The prohibition that is tested is removed from the domain of the
+        # query: the question is whether the permission can be exercised
+        # while that prohibition is violated, and the prohibition itself
+        # would exclude exactly that scenario.
+        tested = {label for label, _, _ in conflicts}
+        domain_without = [
+            (label, term)
+            for label, term in internal_set.constraints
+            if label not in tested
+        ]
         permission_session = solver.session(
-            list(background), name="compliance-permission:" + query_id
+            list(background) + list(domain_without),
+            name="compliance-permission:" + query_id,
         )
         excluded = permission_session.check(
-            query_id + ":permission-excluded",
+            query_id + ":permission-conflict",
             extra=extra + [("permission:body", body)],
-            goal=z3.Not(conjunction),
+            goal=z3.Or(
+                *[
+                    z3.And(guard, forbidden)
+                    for _label, guard, forbidden in conflicts
+                ]
+            ),
             terms=terms,
         )
         timing += excluded.timing_ms
@@ -457,8 +505,8 @@ def _check_target(
                 witness=Witness(
                     assignments=dict(excluded.witness),
                     described_facts=(
-                        "the permitted action can still hold in a scenario that the "
-                        "internal rules exclude",
+                        "the permitted action holds in a scenario in which an "
+                        "internal prohibition is violated",
                     ),
                 ).model_dump(mode="json"),
                 replay_status="replayed" if excluded.replayed else "failed",
@@ -476,17 +524,17 @@ def _check_target(
             return CheckResult(
                 **base,
                 status=STATUS_UNSAT,
-                disposition="permission_respected",
+                disposition="permission_unverified",
                 unsat_core=tuple(excluded.core),
                 replay_status="replayed" if excluded.replayed else "failed",
                 smt2_path=excluded.smt2_path,
                 solver_calls=3,
                 timing_ms=timing,
                 note=(
-                    "no scenario exists in which the permitted action and a forbidden "
-                    "behaviour of the internal system hold together: every scenario "
-                    "the external rule permits stays possible under the internal "
-                    "system"
+                    "no internal prohibition that speaks about the permitted action "
+                    "forbids it; the existence of a legal way to exercise the "
+                    "permission was not decided, so the permission is not reported "
+                    "as protected"
                 ),
                 limitations=limitations,
             )

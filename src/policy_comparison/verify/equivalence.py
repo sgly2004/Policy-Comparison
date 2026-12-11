@@ -310,6 +310,7 @@ def check_equivalence(
     solver: Z3Solver,
     artifact_dir=None,
     items: Optional[Sequence[str]] = None,
+    only_items: Optional[Sequence[str]] = None,
 ) -> list:
     """Compare the two independent formalisations of every item.
 
@@ -336,6 +337,8 @@ def check_equivalence(
     item_ids |= set(by_item_b)
     if items:
         item_ids |= set(items)
+    if only_items is not None:
+        item_ids &= set(only_items)
     for item_id in sorted(item_ids):
         results.append(
             _compare_item(

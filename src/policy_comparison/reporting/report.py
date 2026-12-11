@@ -289,12 +289,20 @@ def _review_packet(
     for issue in issues:
         by_query.setdefault(issue.origin_query, []).append(issue)
     for result in compliance:
-        if result.disposition in ("covered", "permission_respected", "not_applicable"):
+        if result.disposition in ("covered", "not_applicable"):
             continue
         clause = clauses_by_id.get(result.target_item_ids[0]) if result.target_item_ids else None
+        # A candidate difference and an undecided case are not the same
+        # thing: the external reviewer counts the differences, and an
+        # entry that is not a difference must not be counted as one.
+        kind = (
+            "business_candidate"
+            if result.disposition in ("gap_candidate", "conflict", "permission_restricted")
+            else "unresolved_case"
+        )
         packet.append(
             {
-                "kind": "business_candidate",
+                "kind": kind,
                 "query_id": result.query_id,
                 "disposition": result.disposition,
                 "status": result.status,
@@ -317,9 +325,14 @@ def _review_packet(
         if result.disposition in ("equivalent",):
             continue
         clause = clauses_by_id.get(result.target_item_ids[0]) if result.target_item_ids else None
+        kind = (
+            "fidelity_candidate"
+            if result.disposition == "not_equivalent"
+            else "fidelity_unresolved"
+        )
         packet.append(
             {
-                "kind": "fidelity_candidate",
+                "kind": kind,
                 "query_id": result.query_id,
                 "disposition": result.disposition,
                 "status": result.status,

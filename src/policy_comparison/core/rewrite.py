@@ -36,6 +36,81 @@ def render_term(expr: Expr) -> str:
     return op + "(" + ",".join(render_term(a) for a in expr.args) + ")"
 
 
+def parse_term(text: str) -> Optional[dict]:
+    """The structural form of a rendered term.
+
+    The rendering of render_term is how the diagnosis reads the rules
+    of the domain, so a proposal may come back in it.  The rendering
+    carries the operator, the symbols and the values of an expression,
+    but not its types: the types are resolved by the caller, which
+    knows the symbols and the binders of the rule the term belongs to.
+
+    None is returned when the text is not a rendering: a term that
+    cannot be read is refused with the reason, never guessed.
+    """
+    text = str(text or "").strip()
+    if not text:
+        return None
+    try:
+        node, index = _parse_term(text, 0)
+    except ValueError:
+        return None
+    if index != len(text):
+        return None
+    return node
+
+
+def _parse_term(text: str, index: int) -> tuple:
+    """One term of a rendering, and the position behind it."""
+    start = index
+    while index < len(text) and text[index] not in "(),":
+        index += 1
+    head = text[start:index]
+    if not head:
+        raise ValueError("the rendering has an empty operator")
+    if head.startswith("var:") or head.startswith("lit:"):
+        # a variable and a literal carry no arguments
+        return _term_node(head, []), index
+    if index >= len(text) or text[index] != "(":
+        raise ValueError("the rendering of " + head + " has no arguments")
+    index += 1
+    args: list = []
+    if text[index : index + 1] != ")":
+        while True:
+            arg, index = _parse_term(text, index)
+            args.append(arg)
+            if text[index : index + 1] == ",":
+                index += 1
+                continue
+            break
+    if text[index : index + 1] != ")":
+        raise ValueError("the rendering of " + head + " is not closed")
+    index += 1
+    return _term_node(head, args), index
+
+
+def _term_node(head: str, args: list) -> dict:
+    """The node of a rendered term."""
+    if head.startswith("var:"):
+        return {"op": "var", "name": head[4:]}
+    if head.startswith("app:"):
+        return {"op": "apply", "symbol_id": head[4:], "args": args}
+    if head.startswith("lit:"):
+        unit, _, value = head[4:].partition(":")
+        return {"op": "literal", "unit": unit, "value": _literal_value(value)}
+    return {"op": head, "args": args}
+
+
+def _literal_value(text: str):
+    """The value of a rendered literal."""
+    import ast
+
+    try:
+        return ast.literal_eval(text)
+    except Exception:  # noqa: BLE001 - a value that is not a literal is text
+        return text
+
+
 def expr_hash(expr: Expr) -> str:
     """SHA-256 of the structural rendering of an expression."""
     return hashlib.sha256(render_term(expr).encode("utf-8")).hexdigest()

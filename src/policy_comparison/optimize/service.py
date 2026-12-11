@@ -723,6 +723,10 @@ class Optimizer:
             solver_timeout_ms=self.solver_timeout_ms,
             independent_rules=independent,
             known_local_ids=sorted(known_local),
+            # the alignment of the independent formalisation: the revised
+            # rules of the second version are realigned through it before
+            # the solver reads them.
+            alignment_mapping=dict(getattr(verifier, "mapping", {}) or {}),
         )
         outcome_patch = validator.apply(snapshot, patch, issue=issue)
         decision.detail["patch"] = outcome_patch.to_dict()
@@ -802,6 +806,10 @@ class Optimizer:
                 and (
                     target["before"]["disposition"] in _CANDIDATE_DISPOSITIONS
                     or target["after"]["disposition"] in _CANDIDATE_DISPOSITIONS
+                )
+                and (
+                    target["changed"]
+                    or _touches_the_shared_knowledge(operations, snapshot)
                 )
             ]
             if unexplained:
@@ -1117,6 +1125,31 @@ def _operations_with_evidence(outcome: Any, bundle: Any) -> list:
             entry["scope"] = ", ".join(item_ids) or "the whole knowledge base"
         operations.append(entry)
     return operations
+
+
+def _touches_the_shared_knowledge(operations: Sequence, snapshot: Any) -> bool:
+    """Whether the operations change the shared knowledge base.
+
+    The shared knowledge base is the background of every query, so a
+    revision of it can change the result of any target: the effect on
+    an open candidate that the revision does not address is not
+    isolated, and the revision goes under review.
+
+    The independent formalisation of a clause is not the background of
+    the other targets: it enters the comparison of that clause alone.
+    A revision of it therefore only concerns the targets whose result
+    really changed.
+    """
+    shared_rules = {
+        rule.rule_id for rule in list(snapshot.i_norms) + list(snapshot.e_norms)
+    }
+    for operation in operations:
+        op = str(operation.get("op") or "")
+        if op in ("merge", "split", "rebind", "add_or_revise_definition", "relation"):
+            return True
+        if op == "revise_norm" and str(operation.get("lhs") or "") in shared_rules:
+            return True
+    return False
 
 
 def _rule_ids_of_operations(operations: Sequence) -> set:

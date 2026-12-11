@@ -64,7 +64,9 @@ from ..core.records import (
 from ..core.rewrite import (
     apply_argument_mapping,
     collect_symbols,
+    parse_term,
     rewrite_rules,
+    rule_symbol_refs,
     substitute_symbols,
 )
 from ..core.types import (
@@ -73,6 +75,7 @@ from ..core.types import (
     ExprTypeKind,
     RelationKind,
     RuleKind,
+    ValueType,
 )
 
 #: The operations the optimiser is allowed to perform.
@@ -324,7 +327,12 @@ def definition_constraint(definition: Definition) -> tuple:
     return None, "the definition direction " + repr(direction) + " is unknown"
 
 
-def parse_expr(raw: Any) -> tuple:
+def parse_expr(
+    raw: Any,
+    *,
+    snapshot: Optional[KnowledgeSnapshot] = None,
+    rule: Optional[Rule] = None,
+) -> tuple:
     """Read an expression out of an operation.
 
     The test is made against the base class of the expressions and not
@@ -336,11 +344,20 @@ def parse_expr(raw: Any) -> tuple:
     two implications it stands for, the same way the formaliser reads
     it.  A proposal that states a biconditional is therefore applied
     and not refused because of a node that does not exist.
+
+    A proposal may also state its formula in the rendering of the
+    intermediate representation, because that is how the diagnosis
+    reads the rules of the domain.  Such a rendering is read back
+    here, and the type of every node is resolved from the shared
+    library, from the binders of the rule and from the rule the
+    revision replaces.  A type that is not known is not guessed.
     """
     if raw is None:
         return None, "the operation has no expression"
     if isinstance(raw, ExprBase):
         return raw, ""
+    if isinstance(raw, str):
+        return _parse_rendered(raw, snapshot=snapshot, rule=rule)
     if isinstance(raw, dict):
         try:
             return ExprAdapter.rebuild(raw), ""
@@ -349,6 +366,177 @@ def parse_expr(raw: Any) -> tuple:
                 return _parse_iff(raw)
             return None, "the expression could not be read: " + str(exc)[:120]
     return None, "the expression is neither a mapping nor an expression"
+
+
+class _Types:
+    """The types of the symbols and the variables of one rule.
+
+    A proposal that states its formula in the rendering of the
+    intermediate representation does not state the type of its nodes.
+    The types are read from the shared library, from the binders of the
+    rule and from the rule the revision replaces.  A type that is not
+    known is not guessed.
+    """
+
+    def __init__(
+        self,
+        snapshot: Optional[KnowledgeSnapshot] = None,
+        rule: Optional[Rule] = None,
+    ) -> None:
+        self.snapshot = snapshot
+        self.variables: dict = {}
+        self.symbols: dict = {}
+        if rule is None:
+            return
+        for binder in rule.binders:
+            self.variables[binder.name] = binder.type
+        for expr in rule.all_exprs():
+            self._collect(expr)
+
+    def _collect(self, expr) -> None:
+        if expr.op == "apply":
+            self.symbols.setdefault(expr.symbol_id, expr.type)
+        for arg in expr.args:
+            self._collect(arg)
+
+    def variable(self, name: str) -> Optional[ValueType]:
+        """The type of a variable of the rule."""
+        return self.variables.get(name)
+
+    def symbol(self, symbol_id: str) -> Optional[ValueType]:
+        """The type a symbol returns."""
+        concept = (
+            self.snapshot.concept(symbol_id) if self.snapshot is not None else None
+        )
+        if concept is not None and concept.signature is not None:
+            return concept.signature.returns
+        return self.symbols.get(symbol_id)
+
+    def literal(self, value: Any, unit: str) -> Optional[ValueType]:
+        """The type of a literal."""
+        from ..core.validate import normalize_unit
+
+        if isinstance(value, bool):
+            return BOOL_TYPE
+        if isinstance(value, int):
+            if not unit:
+                return ValueType(kind=ExprTypeKind.INT)
+            canonical, family = normalize_unit(unit)
+            if canonical is None:
+                return None
+            return ValueType(kind=family, unit=canonical)
+        if not isinstance(value, str):
+            return None
+        if not unit:
+            # a rational is written as a fraction; anything else is a
+            # value the intermediate representation does not hold
+            if "/" in value:
+                return ValueType(kind=ExprTypeKind.RATIONAL)
+            return None
+        canonical, family = normalize_unit(unit)
+        if canonical is None:
+            return None
+        try:
+            float(value)
+        except ValueError:
+            return None
+        return ValueType(kind=family, unit=canonical)
+
+
+def _parse_rendered(
+    text: str,
+    *,
+    snapshot: Optional[KnowledgeSnapshot] = None,
+    rule: Optional[Rule] = None,
+) -> tuple:
+    """The expression of a rendered term, or the reason why there is none."""
+    structure = parse_term(text)
+    if structure is None:
+        return None, (
+            "the rendering of the expression could not be read: " + str(text)[:120]
+        )
+    typed, error = _typed_structure(structure, _Types(snapshot, rule))
+    if typed is None:
+        return None, error
+    try:
+        return ExprAdapter.rebuild(typed), ""
+    except Exception as exc:  # noqa: BLE001
+        return None, "the expression could not be read: " + str(exc)[:120]
+
+
+def _typed_structure(node: dict, types: _Types) -> tuple:
+    """The structure of a rendered term, with the type of every node."""
+    op = str(node.get("op") or "")
+    if op not in ALLOWED_EXPRESSION_OPS:
+        return None, (
+            "the expression uses the operator "
+            + repr(op)
+            + ", which the intermediate representation does not use"
+        )
+    if op == "literal":
+        value = node.get("value")
+        unit = str(node.get("unit") or "")
+        value_type = types.literal(value, unit)
+        if value_type is None:
+            return None, (
+                "the literal "
+                + repr(value)
+                + " cannot be read back into the intermediate representation"
+            )
+        return {
+            "op": "literal",
+            "value": value,
+            "unit": value_type.unit,
+            "type": value_type.model_dump(mode="json"),
+        }, ""
+    if op == "var":
+        name = str(node.get("name") or "")
+        value_type = types.variable(name)
+        if value_type is None:
+            return None, (
+                "the variable " + name + " is not bound by the rule that is revised"
+            )
+        return {
+            "op": "var",
+            "name": name,
+            "type": value_type.model_dump(mode="json"),
+        }, ""
+    args: list = []
+    for arg in node.get("args") or []:
+        typed, error = _typed_structure(arg, types)
+        if typed is None:
+            return None, error
+        args.append(typed)
+    if op == "apply":
+        symbol_id = str(node.get("symbol_id") or "")
+        value_type = types.symbol(symbol_id)
+        if value_type is None:
+            return None, (
+                "the symbol "
+                + symbol_id
+                + " has no signature in the shared library and in the rule"
+            )
+        return {
+            "op": "apply",
+            "symbol_id": symbol_id,
+            "args": args,
+            "type": value_type.model_dump(mode="json"),
+        }, ""
+    if op in ("not", "and", "or", "implies", "eq", "lt", "le", "gt", "ge"):
+        return {
+            "op": op,
+            "args": args,
+            "type": BOOL_TYPE.model_dump(mode="json"),
+        }, ""
+    value_type = None
+    for arg in args:
+        kind = str((arg.get("type") or {}).get("kind") or "")
+        if kind in ("int", "rational", "duration", "time_point"):
+            value_type = arg.get("type")
+            break
+    if value_type is None:
+        return None, "the operator " + repr(op) + " has no number to work on"
+    return {"op": op, "args": args, "type": value_type}, ""
 
 
 def _parse_iff(raw: dict) -> tuple:
@@ -474,6 +662,7 @@ class PatchValidator:
         solver_timeout_ms: int = 10000,
         independent_rules: Sequence = (),
         known_local_ids: Sequence = (),
+        alignment_mapping: Optional[dict] = None,
     ) -> None:
         self.store = store
         self.source_texts = dict(source_texts or {})
@@ -481,6 +670,15 @@ class PatchValidator:
         #: are real rules of the domain, but they are not part of the
         #: shared knowledge base.
         self.independent_rules = list(independent_rules or [])
+        #: the alignment of the independent formalisation: the local
+        #: symbol of the second version and the canonical symbol it is
+        #: bound to.  The independent rules are realigned through it
+        #: before they are encoded, because that is the form in which
+        #: the equivalence check and the solver read them.
+        self.alignment_mapping = {
+            str(key): (str(value) if value else None)
+            for key, value in (alignment_mapping or {}).items()
+        }
         #: the local symbols that exist in the independent formalisation
         #: but carry no binding yet.
         self.known_local_ids = {str(x) for x in (known_local_ids or [])}
@@ -547,6 +745,14 @@ class PatchValidator:
             outcome.checks["preexisting_type_error"] = checks.get(
                 "preexisting_type_error", ""
             )
+        if not checks.get("independent_types_ok", True):
+            outcome.reason = (
+                "the revised rule of the independent formalisation does not type "
+                "check: " + str(checks.get("independent_type_error", ""))
+            )
+            outcome.checks["rolled_back"] = True
+            self._record(outcome)
+            return outcome
         consistency = str(checks.get("consistency_status", "unknown"))
         if consistency != "consistent":
             outcome.reason = "the revision is not consistent: " + str(
@@ -601,6 +807,9 @@ class PatchValidator:
         pending = list(base.pending_semantics)
         i_norms = list(base.i_norms)
         e_norms = list(base.e_norms)
+        # the revisions of the independent formalisation that the
+        # working knowledge state already carries
+        independent = list(base.independent_norms)
         argument_maps: dict = {}
         for operation in patch.operations:
             op = str(operation.get("op") or "")
@@ -654,7 +863,9 @@ class PatchValidator:
                     base, relations, facts, argument_maps, operation
                 )
             elif op == "revise_norm":
-                i_norms, e_norms, error = self._revise_norm(i_norms, e_norms, operation)
+                i_norms, e_norms, independent, error = self._revise_norm(
+                    snapshot, i_norms, e_norms, independent, operation
+                )
             elif op == "mark_unknown":
                 pending, error = self._mark_unknown(pending, operation)
             else:
@@ -673,6 +884,7 @@ class PatchValidator:
             "pending_semantics": tuple(pending),
             "i_norms": tuple(i_norms),
             "e_norms": tuple(e_norms),
+            "independent_norms": tuple(independent),
             "revision": int(snapshot.revision) + 1,
             "parent_hash": snapshot.hash(),
         }
@@ -1082,30 +1294,73 @@ class PatchValidator:
             )
         return relations, facts, argument_maps, ""
 
-    def _revise_norm(self, i_norms: list, e_norms: list, operation: dict) -> tuple:
+    def _revise_norm(
+        self,
+        snapshot: KnowledgeSnapshot,
+        i_norms: list,
+        e_norms: list,
+        independent: list,
+        operation: dict,
+    ) -> tuple:
+        """Revise one rule of the domain or of the independent version.
+
+        The rules of the shared knowledge base and the rules of the
+        independent formalisation are both revision targets.  The
+        independent version is a real reading of the clause: a
+        formalisation error in it is a real defect and it is repaired
+        the same way as one in the shared knowledge base.
+
+        A revision of an independent rule is carried by the working
+        knowledge state, so that the equivalence check reads the revised
+        rule.  The artefact of the run that holds the original
+        formalisation is never touched.
+        """
         rule_id = str(operation.get("lhs") or "")
         detail = _detail_of(operation)
-        rules = list(i_norms) + list(e_norms)
         target = None
-        for rule in rules:
+        for rule in list(i_norms) + list(e_norms):
             if rule.rule_id == rule_id:
                 target = rule
                 break
         if target is None:
-            for rule in self.independent_rules:
+            for rule in list(independent) + list(self.independent_rules):
                 if rule.rule_id == rule_id:
-                    return (
-                        i_norms,
-                        e_norms,
-                        "the rule "
-                        + rule_id
-                        + " belongs to the independent formalisation and is not part of "
-                        "the shared knowledge base",
-                    )
-            return i_norms, e_norms, "the revision names a rule that does not exist"
-        formula, error = parse_expr(detail.get("formula"))
+                    target = rule
+                    break
+            if target is None:
+                return (
+                    i_norms,
+                    e_norms,
+                    independent,
+                    "the revision names a rule that does not exist in the shared "
+                    "knowledge base nor in the independent formalisation",
+                )
+            revised, error = self._revised_independent_rule(snapshot, target, detail)
+            if revised is None:
+                return i_norms, e_norms, independent, error
+            independent = [
+                rule for rule in independent if rule.rule_id != rule_id
+            ] + [revised]
+            return i_norms, e_norms, independent, ""
+        revised, error = self._revised_rule(snapshot, target, detail)
+        if revised is None:
+            return i_norms, e_norms, independent, error
+        new_i = [revised if rule.rule_id == rule_id else rule for rule in i_norms]
+        new_e = [revised if rule.rule_id == rule_id else rule for rule in e_norms]
+        return new_i, new_e, independent, ""
+
+    def _revised_rule(
+        self,
+        snapshot: KnowledgeSnapshot,
+        target: Rule,
+        detail: dict,
+    ) -> tuple:
+        """The revised rule, or the reason why it cannot be built."""
+        formula, error = parse_expr(
+            detail.get("formula"), snapshot=snapshot, rule=target
+        )
         if formula is None:
-            return i_norms, e_norms, error
+            return None, error
         data = target.model_dump(mode="python")
         data["formula"] = formula
         if detail.get("modality"):
@@ -1113,13 +1368,58 @@ class PatchValidator:
         try:
             revised = Rule.model_validate(data)
         except Exception as exc:  # noqa: BLE001
-            return i_norms, e_norms, "the revised rule is not valid: " + str(exc)[:200]
+            return None, "the revised rule is not valid: " + str(exc)[:200]
         # The formula is the single source of the semantic content: the
         # activation and the consequent are rebuilt from it.
-        revised = rebuild_rule_fields(revised)
-        new_i = [revised if rule.rule_id == rule_id else rule for rule in i_norms]
-        new_e = [revised if rule.rule_id == rule_id else rule for rule in e_norms]
-        return new_i, new_e, ""
+        return rebuild_rule_fields(revised), ""
+
+    def _revised_independent_rule(
+        self,
+        snapshot: KnowledgeSnapshot,
+        target: Rule,
+        detail: dict,
+    ) -> tuple:
+        """The revised rule of the independent formalisation.
+
+        The revised rule may speak about the canonical symbols of the
+        shared library and about the local symbols of the independent
+        version.  A symbol that is in neither of them is a symbol the
+        domain does not contain, and the revision is refused with the
+        reason instead of inventing a symbol.
+        """
+        revised, error = self._revised_rule(snapshot, target, detail)
+        if revised is None:
+            return None, error
+        known = self._known_symbols(snapshot)
+        used: set = set()
+        for expr in revised.all_exprs():
+            collect_symbols(expr, used)
+        for binder in revised.binders:
+            if binder.concept_id:
+                used.add(binder.concept_id)
+        unknown = sorted(symbol_id for symbol_id in used if symbol_id not in known)
+        if unknown:
+            return None, (
+                "the revised rule uses the symbol "
+                + unknown[0]
+                + ", which is in neither the shared knowledge base nor the "
+                "independent formalisation"
+            )
+        return revised, ""
+
+    def _known_symbols(self, snapshot: KnowledgeSnapshot) -> set:
+        """The symbols a revision of the independent version may use.
+
+        The canonical symbols of the shared library and the local
+        symbols of the independent formalisation.  A symbol that is in
+        neither of them does not exist in the domain.
+        """
+        known = {concept.id for concept in snapshot.canonical_symbols}
+        for rule in self.independent_rules:
+            known |= rule_symbol_refs(rule)
+        for rule in snapshot.independent_norms:
+            known |= rule_symbol_refs(rule)
+        return known
 
     def _mark_unknown(self, pending: list, operation: dict) -> tuple:
         pending_id = str(operation.get("lhs") or "")
@@ -1166,7 +1466,11 @@ class PatchValidator:
         checks["type_error_is_preexisting"] = bool(
             (not after_ok) and (not before_ok) and before_error == after_error
         )
-        status, reason = self._consistency(before, trial)
+        preexisting = self._unsupported_fragments(before)
+        checks["preexisting_unsupported"] = [
+            entry[0] + ": " + entry[1] + " " + entry[2] for entry in preexisting
+        ]
+        status, reason = self._consistency(before, trial, preexisting)
         checks["consistency_status"] = status
         checks["consistency_reason"] = reason
         checks["background_inconsistent"] = status == "inconsistent"
@@ -1176,7 +1480,100 @@ class PatchValidator:
         checks["smt2_after"] = after_hash
         checks["smt2_changed"] = before_hash != after_hash
         checks["solver_visible"] = self._solver_visible(patch)
+        # The revisions of the independent formalisation are checked on
+        # their own: they are not part of the shared library, so the
+        # type check of the knowledge base does not cover them.
+        independent_ok, independent_error = self._independent_types_ok(trial)
+        checks["independent_types_ok"] = independent_ok
+        checks["independent_type_error"] = independent_error
         return checks
+
+    def _independent_types_ok(self, snapshot: KnowledgeSnapshot) -> tuple:
+        """Whether the revised independent rules type check.
+
+        The rules of the independent version speak about the local
+        symbols of that version, and those symbols are not in the shared
+        library.  A symbol the revision uses is therefore checked
+        against the library and against the independent formalisation
+        when the revision is built; the type check of the library
+        covers the rest.
+        """
+        if not snapshot.independent_norms:
+            return True, ""
+        from ..core.types import ScopedSymbol
+        from ..core.validate import RuleValidator, SymbolTable
+
+        table = SymbolTable()
+        for concept in snapshot.canonical_symbols:
+            table.add(
+                ScopedSymbol(
+                    local_id=concept.id,
+                    name=concept.name,
+                    kind=concept.kind,
+                    definition=concept.definition,
+                    signature=concept.signature,
+                    scope=concept.scope,
+                )
+            )
+        validator = RuleValidator(table)
+        report = validator.validate_rules(list(snapshot.independent_norms))
+        # a local symbol of the independent version is not in the shared
+        # library: its absence is not a type error of the revision.
+        issues = [issue for issue in report.issues if issue.code != "undeclared_symbol"]
+        return (not issues), "; ".join(issue.message for issue in issues[:5])
+
+    def _independent_view(self, snapshot: KnowledgeSnapshot) -> list:
+        """The independent rules the solver reads.
+
+        The revisions of the working knowledge state replace the rules
+        they revise; the rules of the run that were not revised stay as
+        they are.
+        """
+        revised = {rule.rule_id: rule for rule in snapshot.independent_norms}
+        if not revised:
+            return list(self.independent_rules)
+        known = {rule.rule_id for rule in self.independent_rules}
+        out = [revised.get(rule.rule_id, rule) for rule in self.independent_rules]
+        out.extend(
+            rule for rule in snapshot.independent_norms if rule.rule_id not in known
+        )
+        return out
+
+    def _independent_constraints(self, snapshot: KnowledgeSnapshot) -> list:
+        """The constraints of the independent side, in the canonical space.
+
+        The independent rules are realigned through the current
+        alignment before they are encoded: that is the form in which
+        the equivalence check compares them, and the form the solver
+        reads.
+        """
+        rules = self._independent_view(snapshot)
+        if not rules:
+            return []
+        try:
+            from ..verify.encode import Encoder, UnsupportedFragment
+        except Exception:  # noqa: BLE001
+            return []
+        canonical = []
+        for rule in rules:
+            local_map = {
+                symbol_id: self.alignment_mapping.get(symbol_id)
+                for symbol_id in rule_symbol_refs(rule)
+            }
+            canonical.append(rewrite_rules([rule], local_map)[0])
+        try:
+            encoder = Encoder(snapshot, rules=canonical, name="patch-independent")
+            out = []
+            for rule in canonical:
+                try:
+                    constraint = encoder.rule_constraint(rule)
+                except UnsupportedFragment:
+                    continue
+                if constraint is not None:
+                    out.append(constraint)
+            return out
+        except Exception:  # noqa: BLE001
+            return []
 
     def _evidence(self, patch: Patch) -> tuple:
         """Every substantive operation carries its own evidence.
@@ -1289,10 +1686,53 @@ class PatchValidator:
         report = validator.validate_rules(list(trial.i_norms) + list(trial.e_norms))
         return report.ok, "; ".join(issue.message for issue in report.issues[:5])
 
+    def _unsupported_fragments(self, snapshot: KnowledgeSnapshot) -> list:
+        """The fragments of the knowledge base that the solver cannot read.
+
+        A fragment that is not in the supported part of the solver is
+        a defect of the knowledge base, and it is recorded with the
+        element it belongs to.  The list is compared with the one of
+        the revised knowledge base, so that a fragment that the
+        revision introduces is told apart from one that was already
+        there.
+        """
+        try:
+            from ..verify.encode import Encoder, UnsupportedFragment
+        except Exception:  # noqa: BLE001
+            return []
+        try:
+            encoder = Encoder(
+                snapshot,
+                rules=list(snapshot.i_norms) + list(snapshot.e_norms),
+                name="patch-consistency-before",
+            )
+        except Exception:  # noqa: BLE001
+            return []
+        out: list = []
+        for fact in snapshot.b_facts:
+            try:
+                encoder.encode(fact.expr)
+            except UnsupportedFragment as exc:
+                out.append(("fact:" + fact.id, exc.reason, exc.detail))
+        for relation in snapshot.validated_relations():
+            try:
+                encoder.relation_constraint(relation)
+            except UnsupportedFragment as exc:
+                out.append(("relation:" + relation.id, exc.reason, exc.detail))
+        for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+            if rule.kind is not RuleKind.NORM:
+                continue
+            try:
+                encoder.rule_constraint(rule)
+            except UnsupportedFragment as exc:
+                out.append((rule.rule_id, exc.reason, exc.detail))
+        return out
+
     def _consistency(
         self,
         before: KnowledgeSnapshot,
         trial: KnowledgeSnapshot,
+        preexisting: Optional[list] = None,
     ) -> tuple:
         """The background theory and the rule base stay consistent.
 
@@ -1300,6 +1740,13 @@ class PatchValidator:
         checked together.  An answer of "unknown" is not a proof of
         consistency: it is reported as undecided and the revision is
         refused.
+
+        A fragment that the solver cannot read is a defect of the
+        knowledge base.  A fragment that is already in the knowledge
+        base is not introduced by this revision: it is recorded and the
+        revision goes on, exactly as a type error that stands in the
+        knowledge base already does.  A fragment that the revision
+        introduces is refused with the reason.
 
         The background must also leave the requirements of the external
         targets open.  A requirement that the background theory settles
@@ -1314,6 +1761,8 @@ class PatchValidator:
             from ..verify.encode import Encoder, UnsupportedFragment
         except Exception:  # noqa: BLE001
             return "unknown", "the solver is not available"
+        if preexisting is None:
+            preexisting = self._unsupported_fragments(before)
         try:
             encoder = Encoder(
                 trial,
@@ -1321,16 +1770,19 @@ class PatchValidator:
                 name="patch-consistency",
             )
             background = []
+            unsupported: list = []
             for fact in trial.b_facts:
                 try:
                     background.append(encoder.encode(fact.expr))
                 except UnsupportedFragment as exc:
-                    return "unsupported", exc.reason + " " + exc.detail
+                    unsupported.append(("fact:" + fact.id, exc.reason, exc.detail))
             for relation in trial.validated_relations():
                 try:
                     background.append(encoder.relation_constraint(relation))
                 except UnsupportedFragment as exc:
-                    return "unsupported", exc.reason + " " + exc.detail
+                    unsupported.append(
+                        ("relation:" + relation.id, exc.reason, exc.detail)
+                    )
             internal = []
             for rule in trial.i_norms:
                 if rule.kind is not RuleKind.NORM:
@@ -1338,7 +1790,8 @@ class PatchValidator:
                 try:
                     constraint = encoder.rule_constraint(rule)
                 except UnsupportedFragment as exc:
-                    return "unsupported", exc.reason + " " + exc.detail
+                    unsupported.append((rule.rule_id, exc.reason, exc.detail))
+                    continue
                 if constraint is not None:
                     internal.append(constraint)
             external = []
@@ -1348,11 +1801,15 @@ class PatchValidator:
                 try:
                     constraint = encoder.rule_constraint(rule)
                 except UnsupportedFragment as exc:
-                    return "unsupported", exc.reason + " " + exc.detail
+                    unsupported.append((rule.rule_id, exc.reason, exc.detail))
+                    continue
                 if constraint is not None:
                     external.append(constraint)
         except Exception as exc:  # noqa: BLE001
             return "unknown", "the encoding failed: " + str(exc)[:200]
+        fresh = [entry for entry in unsupported if entry not in preexisting]
+        if fresh:
+            return "unsupported", fresh[0][1] + " " + fresh[0][2]
         solver = z3.Solver()
         solver.set("timeout", self.solver_timeout_ms)
         solver.add(*background)
@@ -1475,9 +1932,14 @@ class PatchValidator:
                 out.append(rule.rule_id)
         return out
 
-    @staticmethod
-    def _smt2_hash(snapshot: KnowledgeSnapshot) -> tuple:
-        """The hash of the encoded formula of the whole domain."""
+    def _smt2_hash(self, snapshot: KnowledgeSnapshot) -> tuple:
+        """The hash of the encoded formula of the whole domain.
+
+        The domain has two sides: the shared knowledge base and the
+        independent formalisation that is compared with it.  The solver
+        reads both of them, so a revision that changes neither of them
+        changes nothing that the solver reads.
+        """
         try:
             import z3
 
@@ -1506,6 +1968,8 @@ class PatchValidator:
                     continue
                 if constraint is not None:
                     constraints.append(constraint)
+            for constraint in self._independent_constraints(snapshot):
+                constraints.append(constraint)
             solver = z3.Solver()
             solver.add(*constraints)
             text = solver.to_smt2()
@@ -1528,6 +1992,17 @@ class PatchValidator:
             for rule_id in set(before_rules) | set(after_rules)
             if before_rules.get(rule_id) != after_rules.get(rule_id)
         )
+        before_independent = {
+            rule.rule_id: _rule_digest(rule) for rule in before.independent_norms
+        }
+        after_independent = {
+            rule.rule_id: _rule_digest(rule) for rule in after.independent_norms
+        }
+        independent_changed = sorted(
+            rule_id
+            for rule_id in set(before_independent) | set(after_independent)
+            if before_independent.get(rule_id) != after_independent.get(rule_id)
+        )
         return {
             "revision_before": before.revision,
             "revision_after": after.revision,
@@ -1542,6 +2017,7 @@ class PatchValidator:
             "pending_added": sorted(after_pending - before_pending),
             "pending_removed": sorted(before_pending - after_pending),
             "rules_changed": changed,
+            "independent_rules_changed": independent_changed,
         }
 
     @staticmethod
@@ -1552,6 +2028,15 @@ class PatchValidator:
         for rule_id in sorted(set(before_rules) | set(after_rules)):
             if before_rules.get(rule_id) != after_rules.get(rule_id):
                 out.append("rule:" + rule_id)
+        before_independent = {
+            rule.rule_id: _rule_digest(rule) for rule in before.independent_norms
+        }
+        after_independent = {
+            rule.rule_id: _rule_digest(rule) for rule in after.independent_norms
+        }
+        for rule_id in sorted(set(before_independent) | set(after_independent)):
+            if before_independent.get(rule_id) != after_independent.get(rule_id):
+                out.append("independent_rule:" + rule_id)
         before_symbols = {c.id for c in before.canonical_symbols}
         after_symbols = {c.id for c in after.canonical_symbols}
         for symbol_id in sorted(before_symbols ^ after_symbols):

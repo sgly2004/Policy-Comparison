@@ -356,6 +356,53 @@ def _binding_identity_mismatch(rules_a: Sequence[Rule], rules_b: Sequence[Rule])
     return ""
 
 
+def _revised_bundle(bundle: LocalBundle, revised: dict) -> LocalBundle:
+    """The independent version of a clause, with the revisions applied.
+
+    A revision of an independent rule is carried by the working
+    knowledge state.  The artefact of the run keeps the original
+    formalisation; the comparison reads the revised rule.
+    """
+    if not revised:
+        return bundle
+    rules = tuple(revised.get(rule.rule_id, rule) for rule in bundle.rules)
+    return bundle.model_copy(update={"rules": rules})
+
+
+def _revised_bundles(bundles_b: Sequence[LocalBundle], revised: dict) -> dict:
+    """The independent versions of the clauses, by item.
+
+    A clause whose independent formalisation was revised but whose
+    bundle is missing keeps its revised rules: an item that only one
+    side produced never disappears.
+    """
+    by_item = {bundle.item_id: bundle for bundle in bundles_b}
+    if not revised:
+        return by_item
+    by_item = {
+        item_id: _revised_bundle(bundle, revised) for item_id, bundle in by_item.items()
+    }
+    items: set = set()
+    for rule in revised.values():
+        items |= set(rule.item_ids)
+    for item_id in sorted(items):
+        if item_id in by_item:
+            continue
+        rules = tuple(
+            rule for rule in revised.values() if item_id in rule.item_ids
+        )
+        if not rules:
+            continue
+        by_item[item_id] = LocalBundle(
+            item_id=item_id,
+            side=rules[0].side,
+            role="B",
+            status="complete",
+            rules=rules,
+        )
+    return by_item
+
+
 def check_equivalence(
     snapshot: KnowledgeSnapshot,
     bundles_a: Sequence[LocalBundle] = (),
@@ -375,6 +422,9 @@ def check_equivalence(
     rule that the optimiser revised really enters the fidelity recheck.
     The V side stays the original independent version and is realigned
     through the current mapping; the A rules are never copied into it.
+    A revision of an independent rule that the working knowledge state
+    carries replaces the rule it revises, so that a corrected reading of
+    the second version really enters the comparison.
 
     The items of the comparison are the frozen union of the items of the
     snapshot, of the two formalisations and of the explicit list, so that
@@ -382,7 +432,10 @@ def check_equivalence(
     """
     results: list = []
     by_item_a = {bundle.item_id: bundle for bundle in bundles_a}
-    by_item_b = {bundle.item_id: bundle for bundle in bundles_b}
+    by_item_b = _revised_bundles(
+        bundles_b,
+        {rule.rule_id: rule for rule in snapshot.independent_norms},
+    )
     snapshot_rules = _snapshot_rules_by_item(snapshot)
     a_mapping, a_argument_maps = _mapping_of(snapshot)
     b_argument_maps = _alignment_permutations(

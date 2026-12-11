@@ -37,7 +37,7 @@ from .types import (
 RECORD_VERSION = "pc-records/2.1"
 
 #: Version of the KnowledgeSnapshot structure.
-SNAPSHOT_VERSION = "pc-snapshot/2.1"
+SNAPSHOT_VERSION = "pc-snapshot/2.2"
 
 
 def canonical_json(obj: Any) -> str:
@@ -233,6 +233,12 @@ class KnowledgeSnapshot(BaseModel):
     b_facts: tuple[Fact, ...] = ()
     i_norms: tuple[Rule, ...] = ()
     e_norms: tuple[Rule, ...] = ()
+    #: the revisions of the independent formalisation that the optimiser
+    #: has accepted.  The independent formalisation itself stays in the
+    #: immutable artefacts of the run; a revision of one of its rules is
+    #: carried here, in the working knowledge state, and the equivalence
+    #: check reads the revised rule instead of the original one.
+    independent_norms: tuple[Rule, ...] = ()
     unresolved: tuple[str, ...] = ()
     pending_semantics: tuple[PendingSemantic, ...] = ()
     provenance: dict = Field(default_factory=dict)
@@ -250,6 +256,9 @@ class KnowledgeSnapshot(BaseModel):
             "b_facts": [f.model_dump(mode="json") for f in self.b_facts],
             "i_norms": [r.model_dump(mode="json") for r in self.i_norms],
             "e_norms": [r.model_dump(mode="json") for r in self.e_norms],
+            "independent_norms": [
+                r.model_dump(mode="json") for r in self.independent_norms
+            ],
             "pending_semantics": [p.model_dump(mode="json") for p in self.pending_semantics],
         }
         return content_hash(payload)

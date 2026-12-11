@@ -18,6 +18,7 @@ from policy_comparison.evaluation.mixed_oracle import (
 )
 from policy_comparison.schemas import (
     ApplyExpr,
+    Binder,
     Concept,
     ConceptKind,
     Expr,
@@ -156,6 +157,27 @@ def test_semantic_alignment_is_injective():
     assert len(result.mapping) == 1
     assert "C_HAS" in result.missing
     assert "对齐塌缩" in result.missing["C_HAS"]
+
+
+def test_remap_norm_rewrites_binder_concept_ids():
+    """binder 的 concept_id 也是符号引用, 必须一起重写。"""
+    norm = _norm("C_A")
+    norm = norm.model_copy(update={
+        "binders": (
+            Binder(
+                name="p",
+                type=ValueType(kind=ExprTypeKind.ENTITY_TYPE),
+                concept_id="C_A",
+            ),
+        ),
+    })
+    remapped, unmatched = remap_norm(norm, {"C_A": "C-hash-1"})
+    assert remapped.binders[0].concept_id == "C-hash-1"
+    assert unmatched == set()
+
+    remapped, unmatched = remap_norm(norm, {})
+    assert remapped.binders[0].concept_id == "C_A"
+    assert unmatched == {"C_A"}
 
 
 def test_remap_norm_rewrites_symbols_and_reports_unmatched():

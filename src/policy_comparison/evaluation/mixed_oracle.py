@@ -312,6 +312,19 @@ def remap_norm(norm: Norm, mapping: Dict[str, str]) -> Tuple[Norm, Set[str]]:
         else:
             carrier = carrier.model_copy(update={"concept_id": mapping[carrier.concept_id]})
 
+    # binder 的 concept_id 也是符号引用: 变量的实体类型概念。冻结语料里
+    # 147 条规范有 145 条的 binder 带 concept_id, 漏掉它等于把 gold 概念 id
+    # 留在自动本体的符号空间里。
+    binders = []
+    for binder in norm.binders:
+        if binder.concept_id and binder.concept_id in mapping:
+            binder = binder.model_copy(
+                update={"concept_id": mapping[binder.concept_id]}
+            )
+        elif binder.concept_id:
+            unmatched.add(binder.concept_id)
+        binders.append(binder)
+
     priority_refs = tuple(mapping.get(ref, ref) for ref in norm.priority_refs)
     for ref in norm.priority_refs:
         if ref not in mapping:
@@ -324,6 +337,7 @@ def remap_norm(norm: Norm, mapping: Dict[str, str]) -> Tuple[Norm, Set[str]]:
             "consequent": consequent,
             "exceptions": tuple(exceptions),
             "carrier": carrier,
+            "binders": tuple(binders),
             "priority_refs": priority_refs,
         }),
         unmatched,

@@ -173,6 +173,8 @@ def align_symbols_semantic(
     mapping: Dict[str, str] = {}
     missing: Dict[str, str] = {}
     scores: Dict[str, tuple] = {}
+    #: gold id -> (候选 auto id, 最高分, 分差), 先收集再统一裁决。
+    candidates: Dict[str, tuple] = {}
     for gold in gold_concepts:
         hits = list(retrieval.hits.get(gold.canonical_name, []))[:limit]
         if not hits:
@@ -204,7 +206,30 @@ def align_symbols_semantic(
                 + " vs auto " + auto.kind.value + ")"
             )
             continue
-        mapping[gold.id] = auto.id
+        candidates[gold.id] = (auto.id, top.score)
+
+    # 对齐必须是**单射**: 两个不同的 gold 概念不能映射到同一个自动概念。
+    # 塌缩会把"经财务负责人审核"与"设有财务负责人"变成同一个符号, 求解器
+    # 就会把它们当成同一个东西 —— 这正是 Issue #6 禁止的"静默补齐": 用一个
+    # 看起来差不多的概念把对不上的地方糊过去, 结论必然是假的。
+    # 冲突时分数低的一方记为 missing (对应关系不唯一, 不猜)。
+    by_auto: Dict[str, List[str]] = {}
+    for gold_id, (auto_id, _score) in candidates.items():
+        by_auto.setdefault(auto_id, []).append(gold_id)
+    for auto_id, gold_ids in by_auto.items():
+        if len(gold_ids) == 1:
+            continue
+        ranked = sorted(gold_ids, key=lambda gid: candidates[gid][1], reverse=True)
+        winner = ranked[0]
+        for loser in ranked[1:]:
+            missing[loser] = (
+                "自动概念 " + auto_id + " 同时被 " + winner
+                + " 与 " + loser + " 命中; 对齐塌缩会让两个不同概念变成同一个符号, "
+                "按失败计"
+            )
+            candidates.pop(loser, None)
+    for gold_id, (auto_id, _score) in candidates.items():
+        mapping[gold_id] = auto_id
     return SemanticAlignment(mapping=mapping, missing=missing, scores=scores)
 
 

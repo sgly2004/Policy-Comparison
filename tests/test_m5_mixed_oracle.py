@@ -125,6 +125,27 @@ def test_semantic_alignment_needs_score_and_margin():
     assert good.missing == {}
 
 
+def test_semantic_alignment_is_injective():
+    """两个不同的 gold 概念不能映射到同一个自动概念。
+
+    塌缩会把"经财务负责人审核"与"设有财务负责人"变成同一个符号, 求解器
+    就会当成同一个东西 —— 这是 Issue #6 禁止的静默补齐, 必须按失败计。
+    """
+    gold = [
+        _concept("C_FIN", "经财务负责人审核", ConceptKind.ACTION),
+        _concept("C_HAS", "设有财务负责人", ConceptKind.PREDICATE),
+    ]
+    auto = [_concept("C-hash-1", "财务负责人", ConceptKind.ROLE)]
+    encoder = _FakeEncoder({
+        "经财务负责人审核": [_FakeHit("C-hash-1", 3.0)],
+        "设有财务负责人": [_FakeHit("C-hash-1", 2.0)],
+    })
+    result = align_symbols_semantic(gold, auto, encoder, min_score=-1.0, min_margin=1.0)
+    assert len(result.mapping) == 1
+    assert "C_HAS" in result.missing
+    assert "对齐塌缩" in result.missing["C_HAS"]
+
+
 def test_remap_norm_rewrites_symbols_and_reports_unmatched():
     norm = _norm("C_A")
     remapped, unmatched = remap_norm(norm, {"C_A": "C-hash-1"})

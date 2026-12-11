@@ -512,9 +512,21 @@ def main() -> int:
                 payload["arms"][arm] = prev
                 reused_arms.append(arm)
 
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _flush() -> None:
+        cache_stats = backend.stats() if hasattr(backend, "stats") else {}
+        payload["llm_cache"] = cache_stats
+        payload["reused_arms"] = reused_arms
+        out_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
+        )
+
     for arm in arms:
         if arm in payload["arms"]:
             continue
+        arm_started = time.perf_counter()
         if arm in SEMANTIC_ARMS and semantic_encoder is None:
             payload["blocked"].append({
                 "arm": arm,
@@ -531,14 +543,26 @@ def main() -> int:
         payload["arms"][arm] = run_arm(
             arm, backend, items, cases_by_item, resolver, semantic_encoder
         )
+        arm_data = payload["arms"][arm]
+        _flush()
+        print(
+            "arm-done",
+            json.dumps(
+                {
+                    "arm": arm,
+                    "status": arm_data.get("status"),
+                    "slot_f1": arm_data.get("slot_f1"),
+                    "behavior_rate": arm_data.get("behavior_rate"),
+                    "items_with_infra_error": arm_data.get("items_with_infra_error"),
+                    "wall_seconds": round(time.perf_counter() - arm_started, 2),
+                    "llm_cache": payload["llm_cache"],
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
 
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    cache_stats = backend.stats() if hasattr(backend, "stats") else {}
-    payload["llm_cache"] = cache_stats
-    payload["reused_arms"] = reused_arms
-    Path(args.out).write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
-    )
+    _flush()
     summary = {
         arm: {
             "status": data.get("status", "PASS"),

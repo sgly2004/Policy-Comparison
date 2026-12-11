@@ -1,0 +1,32 @@
+{
+  "rows": [
+    {
+      "id": "test-external-0001:pro0002:entry0001:atom0000",
+      "source_text": "## 第二章 办理要求\n\n### 第八条\n测试单位办理测试申请时，应当依照测试管理暂行办法的规定。\n",
+      "source_sha256": "sha-test-external-0001-test-external-0001:pro0002:entry0001:atom0000",
+      "regulation": {
+        "node_path": "第一章 / 第一条",
+        "description": {
+          "brief_summary": "外规对办理的要求。"
+        },
+        "requirements": {
+          "mandatory_obligations": [
+            "测试单位办理测试申请时，应当依照测试管理暂行办法的规定。"
+          ],
+          "prohibited_actions": [],
+          "conditional_requirements": [],
+          "timeline_requirements": []
+        },
+        "thresholds": [],
+        "exceptions": {
+          "general_exceptions": []
+        },
+        "penalties": [],
+        "enforcement_authority": "",
+        "scope": {
+          "what_it_covers": "测试申请的办理"
+        }
+      }
+    }
+  ]
+}

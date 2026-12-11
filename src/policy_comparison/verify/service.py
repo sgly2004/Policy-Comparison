@@ -51,6 +51,7 @@ class Verifier:
         self.bundles_b: list = []
         #: the alignment view of the last equivalence check
         self.mapping: dict = {}
+        self.external_items: dict = {}
 
     # -- the two verification tasks --------------------------------------
 
@@ -99,6 +100,7 @@ class Verifier:
             snapshot,
             solver=self.solver,
             artifact_dir=self.artifact_dir,
+            items=self.external_items,
         )
         if self.store is not None:
             self.store.write_artifact(
@@ -143,6 +145,7 @@ class Verifier:
                 snapshot,
                 solver=self.solver,
                 artifact_dir=self.artifact_dir,
+                items=self.external_items,
             )
         )
         if impacted:

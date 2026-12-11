@@ -31,6 +31,28 @@ def _clause(text: str = "采购金额在100万元以上的项目，应当报总�
     )
 
 
+def _sync(payload: dict) -> dict:
+    """Rebuild the formula of the rule from its activation and consequent.
+
+    The formula is the only source of a rule, so a test that changes the
+    activation or the consequent has to rebuild the formula: the
+    compiler cross checks the three views against each other.
+    """
+    for rule in payload.get("rules") or []:
+        activation = rule.get("activation")
+        consequent = rule.get("consequent")
+        if activation is None or consequent is None:
+            continue
+        guard = activation
+        exceptions = rule.get("exceptions") or []
+        if exceptions:
+            negated = [{"op": "not", "args": [exception]} for exception in exceptions]
+            subtracted = negated[0] if len(negated) == 1 else {"op": "or", "args": negated}
+            guard = {"op": "and", "args": [guard, subtracted]}
+        rule["formula"] = {"op": "implies", "args": [guard, consequent]}
+    return payload
+
+
 def _payload(**overrides) -> dict:
     payload = {
         "status": "complete",
@@ -71,7 +93,7 @@ def _payload(**overrides) -> dict:
                 "id": "r0",
                 "kind": "norm",
                 "modality": "O",
-                "binders": [{"name": "x", "type": "entity_type"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
                 "activation": {
                     "op": "gt",
                     "args": [
@@ -97,7 +119,7 @@ def _payload(**overrides) -> dict:
         "unresolved": [],
     }
     payload.update(overrides)
-    return payload
+    return _sync(payload)
 
 
 def test_a_comparison_is_a_comparison_and_not_an_implication():
@@ -118,6 +140,7 @@ def test_every_comparison_operator_is_compiled_as_a_comparison():
     for operator in ("eq", "lt", "le", "gt", "ge"):
         payload = _payload()
         payload["rules"][0]["activation"]["op"] = operator
+        _sync(payload)
         bundle, errors = compile_bundle(_clause(), payload)
         assert not errors, errors
         activation = bundle.rules[0].activation
@@ -137,6 +160,7 @@ def test_the_threshold_is_converted_into_the_canonical_unit():
 def test_the_arity_of_a_concept_is_checked():
     payload = _payload()
     payload["rules"][0]["consequent"]["args"] = [{"op": "var", "name": "x"}]
+    _sync(payload)
     bundle, errors = compile_bundle(_clause(), payload)
     assert errors
     assert any("arguments" in error for error in errors)
@@ -146,6 +170,7 @@ def test_the_arity_of_a_concept_is_checked():
 def test_an_unknown_unit_is_an_error_and_not_a_guess():
     payload = _payload()
     payload["rules"][0]["activation"]["args"][1]["unit"] = "斤"
+    _sync(payload)
     bundle, errors = compile_bundle(_clause(), payload)
     assert errors
     assert any("斤" in error for error in errors)
@@ -193,6 +218,7 @@ def test_the_exception_is_folded_into_the_activation():
             ],
         }
     ]
+    _sync(payload)
     bundle, errors = compile_bundle(_clause(), payload)
     assert not errors, errors
     formula = bundle.rules[0].formula
@@ -212,6 +238,7 @@ def test_a_different_amount_produces_a_different_ast():
     first, errors_a = compile_bundle(_clause(), _payload())
     payload = _payload()
     payload["rules"][0]["activation"]["args"][1]["value"] = 200
+    _sync(payload)
     second, errors_b = compile_bundle(_clause(), payload)
     assert not errors_a and not errors_b
     assert first.rules[0].activation.args[1].value != second.rules[0].activation.args[1].value

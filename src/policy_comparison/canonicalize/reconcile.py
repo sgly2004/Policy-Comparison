@@ -15,12 +15,23 @@ is refused.
 A relation between two symbols that both carry a formal definition is not
 decided by the model alone: it is computed with the solver.  The solver is
 injected, so this module does not depend on the verification backend.
+
+The relation checker is a callable (or an object with a "check" method)
+that receives two definition specs and returns a verdict:
+
+    check(left: DefinitionSpec, right: DefinitionSpec) -> RelationVerdict
+
+A plain tuple is accepted as well: (kind, detail) or (kind, direction,
+detail).  The kinds are equivalent / implies / disjoint / related /
+unknown.  Only a *proven* verdict may become a fact; an unknown verdict
+never becomes a merge and never becomes a fact.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from ..core.logic import Relation
 from ..core.records import LocalConcept, LocalToCanonical, PendingSemantic
 from ..core.types import (
     ArgumentMapping,
@@ -29,10 +40,22 @@ from ..core.types import (
     SourceRef,
 )
 from .candidates import kind_compatible
+from .definitions import spec_of
+from .relations import (
+    DISJOINT,
+    EQUIVALENT,
+    LHS_TO_RHS,
+    NA,
+    RHS_TO_LHS,
+    SYMMETRIC,
+    UNKNOWN,
+    DefinitionSpec,
+    RelationVerdict,
+)
 from .text import normalise
 
 #: The result of a computed relation between two definitional formulas.
-RelationVerdict = tuple[str, str]
+RelationVerdictTuple = tuple
 
 #: The relation kinds of the contract, as the solver understands them.
 _RELATION_KINDS = {
@@ -43,6 +66,40 @@ _RELATION_KINDS = {
     "related": "related",
     "unknown": "unknown",
 }
+
+
+def signature_compatible(
+    left: Optional[Signature], right: Optional[Signature]
+) -> bool:
+    """True when two symbols may be the same symbol.
+
+    The arity and the type of every parameter have to agree; a symbol
+    that is not declared at all never blocks a merge.
+    """
+    if left is None or right is None:
+        return True
+    if left.arity != right.arity:
+        return False
+    for a, b in zip(left.params, right.params):
+        if not a.type.compatible_with(b.type):
+            return False
+    return True
+
+
+def scope_conflict(left, right) -> bool:
+    """True when two symbols live in different scopes.
+
+    A scope difference is a real difference, not a formality.  Two
+    scopes conflict when both are stated and they are not the same: the
+    overlap of two scopes is not a global equivalence, so a symbol of
+    one scope is never the same symbol as a symbol of another scope,
+    whatever their names are.  An empty scope never blocks a merge.
+    """
+    a = normalise(getattr(left, "scope", "") or "")
+    b = normalise(getattr(right, "scope", "") or "")
+    if not a or not b:
+        return False
+    return a != b
 
 
 class UnionFind:
@@ -121,6 +178,8 @@ class Reconciliation:
     local_to_canonical: list = field(default_factory=list)
     relations: list = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    #: the verdicts of the solver: the evidence of every computed relation
+    verdicts: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -129,6 +188,7 @@ class Reconciliation:
             "rejected": list(self.rejected),
             "local_to_canonical": [m.model_dump(mode="json") for m in self.local_to_canonical],
             "relations": [r.model_dump(mode="json") for r in self.relations],
+            "verdicts": [dict(v) for v in self.verdicts],
             "stats": dict(self.stats),
         }
 
@@ -142,9 +202,15 @@ class Reconciler:
         relation_checker: Optional[Callable] = None,
         store: object = None,
     ) -> None:
-        #: relation_checker(lhs_formula, rhs_formula) -> (verdict, detail)
+        #: relation_checker(left_definition, right_definition) -> verdict
         self.relation_checker = relation_checker
         self.store = store
+        #: the explicit definitions of the run: local symbol id -> spec
+        self._definitions: dict = {}
+        #: the snapshot of the run, used to find a definitional formula
+        self._snapshot: object = None
+        #: the verdicts of the solver: (local id, local id) -> verdict
+        self._verdicts: dict = {}
 
     # -- public ---------------------------------------------------------
 
@@ -153,9 +219,24 @@ class Reconciler:
         judgements: Sequence,
         concepts: dict,
         *,
+        definitions: Optional[dict] = None,
+        snapshot: object = None,
         prefix: str = "K",
     ) -> Reconciliation:
+        """Reconcile the judged relations into merges, relations and pending.
+
+        definitions maps a local symbol id to the DefinitionSpec of its
+        explicit formal definition.  A pair whose two sides both carry
+        one is decided by the relation checker, not by the model.
+
+        snapshot is the canonical snapshot of the run; it is the second
+        place where a definitional formula is looked up, when a concept
+        does not carry one itself.
+        """
         result = Reconciliation()
+        self._definitions = dict(definitions or {})
+        self._snapshot = snapshot
+        self._verdicts = {}
         union = UnionFind()
         for local_id in concepts:
             union.add(local_id)
@@ -168,7 +249,8 @@ class Reconciler:
             left = concepts[a]
             right = concepts[b]
             if judgement.relation == "equivalent":
-                problem = self._merge_problem(left, right, judgement)
+                verdict = self._computed_relation(left, right)
+                problem = self._merge_problem(left, right, judgement, verdict)
                 if problem:
                     result.rejected.append(
                         {
@@ -179,29 +261,28 @@ class Reconciler:
                         }
                     )
                     result.pending.append(
-                        self._pending(left, right, judgement, "equivalent", problem)
+                        self._pending(
+                            left, right, judgement, "equivalent", problem, verdict
+                        )
                     )
+                    if verdict is not None and verdict.proven and verdict.kind != EQUIVALENT:
+                        result.relations.append(
+                            self._relation(left, right, judgement, verdict)
+                        )
                     continue
                 union.union(a, b)
                 equivalences[(a, b)] = judgement
                 equivalences[(b, a)] = judgement
                 continue
             # everything else is a candidate relation, not a merge
+            verdict = self._computed_relation(left, right)
             result.pending.append(
-                self._pending(left, right, judgement, judgement.relation, judgement.reason)
+                self._pending(
+                    left, right, judgement, judgement.relation, judgement.reason, verdict
+                )
             )
             result.relations.append(
-                {
-                    "kind": judgement.relation,
-                    "lhs": a,
-                    "rhs": b,
-                    "direction": judgement.direction,
-                    "guard": judgement.guard,
-                    "argument_mapping": dict(judgement.argument_mapping),
-                    "reason": judgement.reason,
-                    "evidence": judgement.evidence_quote,
-                    "status": "pending",
-                }
+                self._relation(left, right, judgement, verdict)
             )
         groups = union.groups()
         # the cluster level conflict check: a cluster that contains a
@@ -321,12 +402,28 @@ class Reconciler:
             ),
             "pending": len(result.pending),
             "rejected": len(result.rejected),
+            "relations": len(result.relations),
+            "validated_relations": sum(
+                1 for r in result.relations if r.status == "validated"
+            ),
+            "definitions": len(self._definitions),
+            "computed_relations": len(self._verdicts),
         }
+        result.verdicts = [
+            dict({"lhs": lhs, "rhs": rhs}, **verdict.to_dict())
+            for (lhs, rhs), verdict in sorted(self._verdicts.items())
+        ]
         return result
 
     # -- internals ------------------------------------------------------
 
-    def _merge_problem(self, left: LocalConcept, right: LocalConcept, judgement) -> str:
+    def _merge_problem(
+        self,
+        left: LocalConcept,
+        right: LocalConcept,
+        judgement,
+        verdict: Optional[RelationVerdict] = None,
+    ) -> str:
         """The reasons why two symbols must not be merged."""
         if not judgement.evidence_verified:
             return "the evidence quote of the judgement could not be verified"
@@ -340,57 +437,200 @@ class Reconciler:
             return "the signatures are not compatible"
         if self._scope_conflict(left, right):
             return "the scopes of the two symbols differ"
-        if judgement.relation == "equivalent":
+        if verdict is None:
             verdict = self._computed_relation(left, right)
-            if verdict is not None and verdict[0] not in ("equivalent", "unknown"):
+        if verdict is not None and verdict.kind != EQUIVALENT:
+            if verdict.consulted or verdict.proven:
+                # the checker was asked and could not prove an
+                # equivalence: the pair stays a candidate
                 return (
                     "the definitions of the two symbols are not equivalent ("
-                    + verdict[0]
+                    + verdict.kind
                     + ": "
-                    + verdict[1][:160]
+                    + verdict.detail[:160]
                     + ")"
                 )
+            # the question was never put to the checker, because one of
+            # the two symbols has no definitional formula at all
         return ""
 
     @staticmethod
     def _signature_compatible(left: Optional[Signature], right: Optional[Signature]) -> bool:
-        if left is None or right is None:
-            return True
-        if left.arity != right.arity:
-            return False
-        for a, b in zip(left.params, right.params):
-            if not a.type.compatible_with(b.type):
-                return False
-        return True
+        return signature_compatible(left, right)
 
     @staticmethod
     def _scope_conflict(left: LocalConcept, right: LocalConcept) -> bool:
-        """A scope conflict is a real difference, not a formality.
+        return scope_conflict(left, right)
 
-        Two scopes conflict when both are stated, they are different, and
-        neither is a superset of the other.  The check is deliberately
-        conservative: an empty scope never blocks a merge.
+    def _computed_relation(
+        self, left: LocalConcept, right: LocalConcept
+    ) -> Optional[RelationVerdict]:
+        """Ask the solver whether the two definitions really are equivalent.
+
+        The checker is only asked when both symbols carry an explicit
+        definition: a relation between two defined symbols is a
+        mathematical question and not a matter of opinion.  When the
+        checker cannot decide, the answer is an explicit "unknown", never
+        a silent "yes".
         """
-        a = normalise(left.scope)
-        b = normalise(right.scope)
-        if not a or not b or a == b:
-            return False
-        if a in b or b in a:
-            return False
-        return True
-
-    def _computed_relation(self, left: LocalConcept, right: LocalConcept):
-        """Ask the solver whether the two definitions really are equivalent."""
         if self.relation_checker is None:
             return None
-        left_formula = getattr(left, "definition_formula", None)
-        right_formula = getattr(right, "definition_formula", None)
-        if left_formula is None or right_formula is None:
-            return None
+        key = (left.local_id, right.local_id)
+        cached = self._verdicts.get(key)
+        if cached is not None:
+            # the pair was already computed; the solver is not run twice
+            return cached
+        left_spec = spec_of(left, self._definitions, self._snapshot)
+        right_spec = spec_of(right, self._definitions, self._snapshot)
+        if left_spec is None or right_spec is None:
+            missing = []
+            if left_spec is None:
+                missing.append(left.local_id)
+            if right_spec is None:
+                missing.append(right.local_id)
+            # The question cannot be put to the checker.  The answer is
+            # an explicit unknown with the reason; it is never a silent
+            # equivalence.
+            verdict = RelationVerdict(
+                UNKNOWN,
+                detail=(
+                    "no definitional formula for "
+                    + ", ".join(missing)
+                    + "; the relation was not computed"
+                ),
+                consulted=False,
+            )
+            self._verdicts[key] = verdict
+            return verdict
         try:
-            return self.relation_checker(left_formula, right_formula)
+            raw = self._call_checker(left_spec, right_spec)
         except Exception as exc:  # noqa: BLE001 - a solver failure is a refusal
-            return ("unknown", "the solver could not decide: " + str(exc)[:160])
+            verdict = RelationVerdict(
+                UNKNOWN,
+                detail="the solver could not decide: " + str(exc)[:160],
+            )
+        else:
+            verdict = self._verdict_of(raw)
+        if verdict is None:
+            return None
+        self._verdicts[key] = verdict
+        return verdict
+
+    def _call_checker(self, left_spec, right_spec):
+        """Ask the checker about the two definitions.
+
+        A checker with a "check" method receives the two definition
+        specs; a plain callable receives the two definitional formulas,
+        which is the protocol of the verification backend.
+        """
+        checker = self.relation_checker
+        if hasattr(checker, "check"):
+            return checker.check(left_spec, right_spec)
+        return checker(left_spec.formula, right_spec.formula)
+
+    @staticmethod
+    def _verdict_of(raw) -> Optional[RelationVerdict]:
+        """Read the answer of the checker, whatever shape it has."""
+        if raw is None:
+            return None
+        if isinstance(raw, RelationVerdict):
+            return raw
+        if isinstance(raw, str):
+            kind = raw
+            if kind not in (
+                EQUIVALENT,
+                "implies",
+                "subclass",
+                DISJOINT,
+                "related",
+                UNKNOWN,
+            ):
+                kind = UNKNOWN
+            return RelationVerdict(
+                kind,
+                direction=SYMMETRIC if kind == EQUIVALENT else NA,
+                detail="",
+                proven=kind != UNKNOWN,
+            )
+        if hasattr(raw, "kind"):
+            kind = str(getattr(raw, "kind"))
+            if kind not in (
+                EQUIVALENT,
+                "implies",
+                "subclass",
+                DISJOINT,
+                "related",
+                UNKNOWN,
+            ):
+                kind = UNKNOWN
+            return RelationVerdict(
+                kind,
+                direction=str(getattr(raw, "direction", NA) or NA),
+                detail=str(getattr(raw, "detail", "") or ""),
+                proven=bool(getattr(raw, "proven", kind != UNKNOWN)),
+            )
+        if isinstance(raw, (tuple, list)):
+            kind = str(raw[0]) if len(raw) > 0 else UNKNOWN
+            if len(raw) >= 3:
+                direction = str(raw[1])
+                detail = str(raw[2])
+            else:
+                direction = SYMMETRIC if kind == EQUIVALENT else NA
+                detail = str(raw[1]) if len(raw) > 1 else ""
+            if kind not in (
+                EQUIVALENT,
+                "implies",
+                "subclass",
+                DISJOINT,
+                "related",
+                UNKNOWN,
+            ):
+                kind = UNKNOWN
+            return RelationVerdict(
+                kind,
+                direction=direction,
+                detail=detail,
+                proven=kind != UNKNOWN,
+            )
+        return RelationVerdict(UNKNOWN, detail="the checker returned no verdict")
+
+    def _relation(
+        self,
+        left: LocalConcept,
+        right: LocalConcept,
+        judgement,
+        verdict: Optional[RelationVerdict],
+    ) -> Relation:
+        """The relation record of a judged pair.
+
+        A relation is only "validated" when the solver proved it *and*
+        the evidence of the judgement was verified.  Everything else
+        stays "pending" and never enters the background theory B.
+        """
+        kind = judgement.relation
+        status = "pending"
+        lhs = left.local_id
+        rhs = right.local_id
+        if verdict is not None and verdict.proven and judgement.evidence_verified:
+            kind = verdict.kind
+            status = "validated"
+            if verdict.direction == RHS_TO_LHS:
+                lhs, rhs = rhs, lhs
+        try:
+            relation_kind = RelationKind(kind)
+        except ValueError:
+            relation_kind = RelationKind.UNKNOWN
+        return Relation(
+            id="rel:" + lhs + ":" + rhs,
+            kind=relation_kind,
+            lhs=lhs,
+            rhs=rhs,
+            guard=None,
+            argument_mapping=dict(judgement.argument_mapping) or None,
+            evidence=tuple(left.source_refs) + tuple(right.source_refs),
+            scope=left.scope,
+            status=status,
+        )
 
     def _cluster_conflict(self, members: Sequence, concepts: dict, judgements) -> str:
         """Check the whole cluster, not only the adjacent pairs."""
@@ -412,7 +652,7 @@ class Reconciler:
                     )
                 if judgement.relation == "equivalent":
                     verdict = self._computed_relation(concepts[a], concepts[b])
-                    if verdict is not None and verdict[0] == "disjoint":
+                    if verdict is not None and verdict.kind == DISJOINT:
                         return (
                             "the definitions of "
                             + a
@@ -429,23 +669,28 @@ class Reconciler:
         judgement,
         relation: str,
         reason: str,
+        verdict: Optional[RelationVerdict] = None,
     ) -> PendingSemantic:
+        interpretation = {
+            "interpretation": relation,
+            "kind": _RELATION_KINDS.get(relation, relation),
+            "lhs": left.local_id,
+            "rhs": right.local_id,
+            "direction": judgement.direction,
+            "guard": judgement.guard,
+            "argument_mapping": dict(judgement.argument_mapping),
+            "reason": judgement.reason,
+        }
+        if verdict is not None:
+            interpretation["proved"] = verdict.kind
+            interpretation["proved_direction"] = verdict.direction
+            interpretation["proved_detail"] = verdict.detail[:300]
+            interpretation["solver"] = verdict.to_dict()
         return PendingSemantic(
             id="pend:" + left.local_id + ":" + right.local_id,
             kind=relation,
             symbol_ids=(left.local_id, right.local_id),
-            candidate_interpretations=(
-                {
-                    "interpretation": relation,
-                    "kind": _RELATION_KINDS.get(relation, relation),
-                    "lhs": left.local_id,
-                    "rhs": right.local_id,
-                    "direction": judgement.direction,
-                    "guard": judgement.guard,
-                    "argument_mapping": dict(judgement.argument_mapping),
-                    "reason": judgement.reason,
-                },
-            ),
+            candidate_interpretations=(interpretation,),
             scope=left.scope,
             argument_mapping=ArgumentMapping(
                 lhs_params=tuple(judgement.argument_mapping.keys()),

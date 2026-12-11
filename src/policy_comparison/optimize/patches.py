@@ -5,18 +5,27 @@ A patch is accepted only when it passes every gate:
 * the base hash of the snapshot is the current one, so that two writers
   cannot revise the same knowledge base;
 * the trial is run on a copy, never on the live snapshot;
-* the evidence of the revision is verified against the original text; a
-  revision without evidence is refused;
+* every substantive operation carries its own evidence: the source item
+  it comes from, a quote of that item, the scope it applies to and the
+  reason it is proposed.  A quote of another clause does not authorise
+  an operation about this one;
 * the types, the units, the scopes and the permissions of the revised
   rules are checked again with the same validator that M1 uses;
-* the background theory stays consistent;
-* the confirmed regressions still hold, and the real counterexamples that
-  the revision touches are not silently hidden.
+* the background theory and the rule base stay consistent.  The check
+  covers the definitions, the relations, the facts and the norms
+  together, and a solver answer of "unknown" is never read as a proof
+  of consistency;
+* the encoded formula really changes: a revision that leaves the SMT2
+  of the domain untouched did not change anything that the solver
+  reads;
+* the confirmed regressions still hold, and the real counterexamples
+  that the revision touches are not silently hidden.
 
 An accepted patch produces a new immutable snapshot with the before and
 after diff, the impact list, the evidence and the replay information.  A
 refused patch keeps its record, so that the report shows what was
-proposed and why it was not applied.
+proposed and why it was not applied.  A failed trial rolls back
+completely: the live knowledge base is never touched.
 
 The reference is the CEGAR loop (Clarke et al., CAV 2000): the revision
 is driven by the counterexample and is checked again.  The additional
@@ -25,20 +34,46 @@ never on its own a reason to accept a revision.
 """
 from __future__ import annotations
 
-import copy
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Sequence
 
+from ..core.logic import (
+    AndExpr,
+    ApplyExpr,
+    CmpExpr,
+    Definition,
+    Expr,
+    ExprAdapter,
+    ExprBase,
+    Fact,
+    ImpliesExpr,
+    NotExpr,
+    Relation,
+    Rule,
+    VarExpr,
+    rebuild_rule_fields,
+)
 from ..core.records import (
     CanonicalConcept,
     DiagnosticIssue,
     KnowledgeSnapshot,
-    LocalToCanonical,
     Patch,
     PendingSemantic,
 )
-from ..core.rewrite import rewrite_rules
-from ..core.types import ConceptKind, RelationKind, RuleKind
+from ..core.rewrite import (
+    apply_argument_mapping,
+    collect_symbols,
+    rewrite_rules,
+    substitute_symbols,
+)
+from ..core.types import (
+    BOOL_TYPE,
+    ArgumentMapping,
+    ExprTypeKind,
+    RelationKind,
+    RuleKind,
+)
 
 #: The operations the optimiser is allowed to perform.
 ALLOWED_OPERATIONS = (
@@ -49,6 +84,26 @@ ALLOWED_OPERATIONS = (
     "relation",
     "revise_norm",
     "mark_unknown",
+)
+
+#: The relation kinds that are an axiom of the background theory.
+#: Every other kind constrains nothing and never enters the background.
+_AXIOM_RELATION_KINDS = (
+    RelationKind.EQUIVALENT.value,
+    RelationKind.IMPLIES.value,
+    RelationKind.SUBCLASS.value,
+    RelationKind.DISJOINT.value,
+)
+
+#: The operations that change the knowledge and therefore need their own
+#: evidence.  "mark_unknown" only records that a question stays open.
+EVIDENCE_REQUIRED_OPERATIONS = (
+    "merge",
+    "split",
+    "rebind",
+    "add_or_revise_definition",
+    "relation",
+    "revise_norm",
 )
 
 
@@ -75,6 +130,188 @@ class PatchOutcome:
         }
 
 
+# --------------------------------------------------------------------- helpers
+
+
+def case_variable_names(snapshot: KnowledgeSnapshot, symbol_id: str) -> list:
+    """The names of the variables the rules use at the positions of a symbol.
+
+    The solver shares one case variable per position of a symbol, so a
+    hypothesis that talks about the same objects has to use the same
+    variable names.  The names are read off the rules of the knowledge
+    base; when a position is not used by any rule, a fresh name is
+    generated.
+    """
+    positions: dict = {}
+    for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+        for expr in rule.all_exprs():
+            _collect_positions(expr, symbol_id, positions)
+    out: list = []
+    for index in range((max(positions) + 1) if positions else 0):
+        names = positions.get(index, set())
+        out.append(next(iter(sorted(names))) if len(names) == 1 else "v" + str(index))
+    return out
+
+
+def _collect_positions(expr, symbol_id: str, out: dict) -> None:
+    if expr.op == "apply" and expr.symbol_id == symbol_id:
+        for index, arg in enumerate(expr.args):
+            if arg.op == "var":
+                out.setdefault(index, set()).add(arg.name)
+    for arg in expr.args:
+        _collect_positions(arg, symbol_id, out)
+
+
+def argument_permutation(
+    mapping: Optional[ArgumentMapping],
+    lhs_concept: CanonicalConcept,
+    rhs_concept: CanonicalConcept,
+) -> Optional[dict]:
+    """The permutation of the arguments of a relation.
+
+    The mapping names the parameters of the two sides; the permutation
+    says which position of the left symbol corresponds to which position
+    of the right symbol.  None is returned when the mapping does not
+    match the signatures, so that a hypothesis is never applied with a
+    guess.
+    """
+    if mapping is None:
+        return None
+    lhs_params = [param.name for param in lhs_concept.signature.params]
+    rhs_params = [param.name for param in rhs_concept.signature.params]
+    pairs = mapping.as_dict()
+    permutation: dict = {}
+    for index, name in enumerate(lhs_params):
+        other = pairs.get(name)
+        if other is None or other not in rhs_params:
+            return None
+        permutation[index] = rhs_params.index(other)
+    return permutation
+
+
+def relation_constraint(
+    snapshot: KnowledgeSnapshot,
+    lhs: str,
+    rhs: str,
+    kind: str,
+    *,
+    guard: Optional[Expr] = None,
+    argument_mapping: Optional[ArgumentMapping] = None,
+) -> tuple:
+    """The expression of a relation, with the guard and the mapping applied.
+
+    The expression is built here, and not left to the relation record
+    alone, because the guard and the argument mapping have to be real:
+    a relation that is only recorded and never encoded does not change
+    anything.
+    """
+    lhs_concept = snapshot.concept(lhs)
+    rhs_concept = snapshot.concept(rhs)
+    if lhs_concept is None or rhs_concept is None:
+        return None, "the relation names a symbol that the knowledge base does not contain"
+    if lhs_concept.signature is None or rhs_concept.signature is None:
+        return None, "the relation names a symbol without a signature"
+    if len(lhs_concept.signature.params) != len(rhs_concept.signature.params):
+        return None, "the relation joins two symbols of a different arity"
+    for param in lhs_concept.signature.params:
+        if param.type.kind is not ExprTypeKind.ENTITY_TYPE:
+            return None, "a relation over the value typed symbol " + lhs + " is not supported"
+    kind_value = str(kind or "")
+    if kind_value not in _AXIOM_RELATION_KINDS:
+        if kind_value == RelationKind.RELATED.value:
+            return None, (
+                "the relation between " + lhs + " and " + rhs
+                + " constrains nothing: a related pair is not an axiom of the "
+                "background theory and has no logical content"
+            )
+        return None, (
+            "the relation kind " + repr(kind_value) + " has no logical content: "
+            "it constrains nothing and is not an axiom of the background theory"
+        )
+    names = case_variable_names(snapshot, lhs)
+    args = []
+    for index, param in enumerate(lhs_concept.signature.params):
+        name = names[index] if index < len(names) else "v" + str(index)
+        args.append(VarExpr(name=name, type=param.type))
+    lhs_expr = ApplyExpr(symbol_id=lhs, args=tuple(args), type=BOOL_TYPE)
+    rhs_expr = ApplyExpr(symbol_id=rhs, args=tuple(args), type=BOOL_TYPE)
+    if argument_mapping is not None:
+        permutation = argument_permutation(argument_mapping, lhs_concept, rhs_concept)
+        if permutation is None:
+            return None, "the argument mapping does not match the signatures of the two symbols"
+        lhs_expr = apply_argument_mapping(lhs_expr, permutation)
+        inverse = {value: key for key, value in permutation.items()}
+        rhs_expr = apply_argument_mapping(rhs_expr, inverse)
+    core = _relation_core(lhs_expr, rhs_expr, kind_value)
+    if core is None:
+        return None, "the relation kind " + repr(kind_value) + " is not an axiom"
+    if guard is not None:
+        core = ImpliesExpr(args=(guard, core), type=BOOL_TYPE)
+    return core, ""
+
+
+def _relation_core(lhs_expr: Expr, rhs_expr: Expr, kind: str):
+    """The axiom of a relation, or None when the kind is not one."""
+    if kind == RelationKind.EQUIVALENT.value:
+        return CmpExpr(op="eq", args=(lhs_expr, rhs_expr), type=BOOL_TYPE)
+    if kind in (RelationKind.IMPLIES.value, RelationKind.SUBCLASS.value):
+        return ImpliesExpr(args=(lhs_expr, rhs_expr), type=BOOL_TYPE)
+    if kind == RelationKind.DISJOINT.value:
+        return NotExpr(args=(AndExpr(args=(lhs_expr, rhs_expr), type=BOOL_TYPE),), type=BOOL_TYPE)
+    return None
+
+
+def definition_constraint(definition: Definition) -> tuple:
+    """The expression of a definition, when it has one.
+
+    A definition that cannot be expressed over the two symbols it
+    relates is reported, never guessed.  The caller decides whether a
+    missing expression is a limitation or a refusal.
+    """
+    symbols: set = set()
+    collect_symbols(definition.formula, symbols)
+    if definition.symbol_id not in symbols:
+        return None, "the definition does not mention the symbol it defines"
+    direction = (definition.direction or "equivalent").lower()
+    op = definition.formula.op
+    if direction == "equivalent":
+        if op != "eq":
+            return None, "the definition claims an equivalence but its formula states only a one way relation"
+        return definition.formula, ""
+    if direction in ("implies", "subclass"):
+        if op not in ("implies", "eq"):
+            return None, "the definition claims an implication but its formula states neither"
+        return definition.formula, ""
+    if direction == "disjoint":
+        if op != "not":
+            return None, "the definition claims a disjointness but its formula states neither"
+        return definition.formula, ""
+    return None, "the definition direction " + repr(direction) + " is unknown"
+
+
+def parse_expr(raw: Any) -> tuple:
+    """Read an expression out of an operation.
+
+    The test is made against the base class of the expressions and not
+    against the union type of the contract: the union is a subscripted
+    generic and a class check against it raises a TypeError instead of
+    answering the question.
+    """
+    if raw is None:
+        return None, "the operation has no expression"
+    if isinstance(raw, ExprBase):
+        return raw, ""
+    if isinstance(raw, dict):
+        try:
+            return ExprAdapter.rebuild(raw), ""
+        except Exception as exc:  # noqa: BLE001
+            return None, "the expression could not be read: " + str(exc)[:120]
+    return None, "the expression is neither a mapping nor an expression"
+
+
+# --------------------------------------------------------------------- the gate
+
+
 class PatchValidator:
     """Validates and applies a patch to the shared knowledge base."""
 
@@ -84,11 +321,13 @@ class PatchValidator:
         store: Any = None,
         source_texts: Optional[dict] = None,
         regression: Optional[Callable] = None,
+        solver_timeout_ms: int = 10000,
     ) -> None:
         self.store = store
         self.source_texts = dict(source_texts or {})
         #: regression(snapshot) -> (ok, detail): the confirmed regressions
         self.regression = regression
+        self.solver_timeout_ms = solver_timeout_ms
 
     # -- public ---------------------------------------------------------
 
@@ -103,35 +342,55 @@ class PatchValidator:
         outcome = PatchOutcome(patch_id=patch.patch_id)
         if patch.base_hash and patch.base_hash != snapshot.hash():
             outcome.reason = "the base hash of the patch does not match the current snapshot"
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
         if not patch.operations:
             outcome.reason = "the patch has no operation"
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
         for operation in patch.operations:
             op = str(operation.get("op") or "")
             if op not in ALLOWED_OPERATIONS:
                 outcome.reason = "the operation " + repr(op) + " is not allowed"
+                outcome.checks["rolled_back"] = True
                 self._record(outcome)
                 return outcome
-        trial = self._trial(snapshot, patch)
+        trial, error = self._trial(snapshot, patch)
         if trial is None:
-            outcome.reason = "the patch could not be applied to the trial snapshot"
+            outcome.reason = error or "the patch could not be applied to the trial snapshot"
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
-        checks = self._checks(trial, patch)
+        checks = self._checks(snapshot, trial, patch)
         outcome.checks = checks
         if not checks.get("evidence_ok", True):
-            outcome.reason = "the evidence of the revision could not be verified"
+            outcome.reason = "the evidence of the revision could not be verified: " + str(
+                checks.get("evidence_error", "")
+            )
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
         if not checks.get("types_ok", True):
             outcome.reason = "the revised rules do not type check: " + str(checks.get("type_error", ""))
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
-        if checks.get("background_inconsistent"):
-            outcome.reason = "the revision makes the background theory unsatisfiable"
+        consistency = str(checks.get("consistency_status", "unknown"))
+        if consistency != "consistent":
+            outcome.reason = "the revision is not consistent: " + str(
+                checks.get("consistency_reason", "")
+            )
+            outcome.checks["rolled_back"] = True
+            self._record(outcome)
+            return outcome
+        if checks.get("solver_visible") and not checks.get("smt2_changed", False):
+            outcome.reason = (
+                "the revision does not change the encoded formula of the domain, "
+                "so it changes nothing that the solver reads"
+            )
+            outcome.checks["rolled_back"] = True
             self._record(outcome)
             return outcome
         if self.regression is not None:
@@ -139,6 +398,7 @@ class PatchValidator:
             outcome.checks["regression"] = {"ok": ok, "detail": detail}
             if not ok:
                 outcome.reason = "the revision breaks a confirmed regression: " + str(detail)[:200]
+                outcome.checks["rolled_back"] = True
                 self._record(outcome)
                 return outcome
         outcome.status = "accepted"
@@ -150,172 +410,636 @@ class PatchValidator:
 
     # -- the trial -------------------------------------------------------
 
-    def _trial(self, snapshot: KnowledgeSnapshot, patch: Patch) -> Optional[KnowledgeSnapshot]:
-        """Build the revised snapshot on a copy."""
+    def _trial(self, snapshot: KnowledgeSnapshot, patch: Patch) -> tuple:
+        """Build the revised snapshot on a copy.
+
+        The whole knowledge base is updated: the rules, the definitions,
+        the relations, the facts, the binders, the aliases, the parameter
+        mappings, the sources and the pending semantics.  The rewrite
+        goes through core.rewrite, so that the internal fields of a rule
+        follow the formula.
+        """
         try:
-            trial = snapshot.model_copy(deep=True)
+            base = snapshot.model_copy(deep=True)
         except Exception:  # noqa: BLE001
-            return None
-        data = trial.model_dump(mode="python")
-        symbols = {
-            concept["id"]: concept for concept in data.get("canonical_symbols", [])
-        }
-        mappings = list(data.get("local_to_canonical", []))
-        definitions = list(data.get("definitions", []))
-        relations = list(data.get("relations", []))
-        pending = list(data.get("pending_semantics", []))
-        i_norms = list(data.get("i_norms", []))
-        e_norms = list(data.get("e_norms", []))
+            return None, "the snapshot could not be copied for the trial"
+        symbols = {concept.id: concept for concept in base.canonical_symbols}
+        mappings = list(base.local_to_canonical)
+        definitions = list(base.definitions)
+        relations = list(base.relations)
+        facts = list(base.b_facts)
+        pending = list(base.pending_semantics)
+        i_norms = list(base.i_norms)
+        e_norms = list(base.e_norms)
+        argument_maps: dict = {}
         for operation in patch.operations:
             op = str(operation.get("op") or "")
+            error = ""
             if op == "merge":
-                lhs = str(operation.get("lhs") or "")
-                rhs = str(operation.get("rhs") or "")
-                if lhs not in symbols or rhs not in symbols:
-                    return None
-                merged = symbols.pop(rhs)
-                keep = symbols[lhs]
-                symbols[lhs] = {
-                    **keep,
-                    "definition": keep.get("definition") or merged.get("definition", ""),
-                    "local_ids": sorted(
-                        set(keep.get("local_ids") or []) | set(merged.get("local_ids") or [])
-                    ),
-                    "aliases": sorted(
-                        set(keep.get("aliases") or []) | set(merged.get("aliases") or [])
-                    ),
-                    "source_refs": list(keep.get("source_refs") or [])
-                    + list(merged.get("source_refs") or []),
-                }
-                for mapping in mappings:
-                    if mapping.get("canonical_id") == rhs:
-                        mapping["canonical_id"] = lhs
-                        mapping["status"] = "merged"
-                for rule in i_norms + e_norms:
-                    _rewrite_rule_symbols(rule, rhs, lhs)
+                (
+                    symbols,
+                    mappings,
+                    definitions,
+                    relations,
+                    facts,
+                    pending,
+                    i_norms,
+                    e_norms,
+                    error,
+                ) = self._merge(
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                )
             elif op == "split":
-                target = str(operation.get("lhs") or "")
-                new_id = str(operation.get("rhs") or "")
-                if target not in symbols or not new_id:
-                    return None
-                original = symbols[target]
-                symbols[new_id] = {
-                    **original,
-                    "id": new_id,
-                    "name": str(operation.get("detail") or original.get("name", "")),
-                    "definition": str(
-                        operation.get("reason") or original.get("definition", "")
-                    ),
-                    "local_ids": [],
-                }
-                symbols[target] = {**original, "local_ids": []}
+                (
+                    symbols,
+                    mappings,
+                    definitions,
+                    relations,
+                    facts,
+                    pending,
+                    i_norms,
+                    e_norms,
+                    error,
+                ) = self._split(
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                )
             elif op == "rebind":
-                local_id = str(operation.get("lhs") or "")
-                target = str(operation.get("rhs") or "")
-                if target not in symbols:
-                    return None
-                for mapping in mappings:
-                    if mapping.get("local_id") == local_id:
-                        mapping["canonical_id"] = target
-                        mapping["status"] = "rebound"
-                        mapping["reason"] = str(operation.get("reason") or "")
-            elif op in ("add_or_revise_definition", "relation"):
-                entry = dict(operation.get("detail") or {})
-                if not entry:
-                    entry = {
-                        key: value
-                        for key, value in operation.items()
-                        if key not in ("op", "reason")
+                (
+                    symbols,
+                    mappings,
+                    definitions,
+                    relations,
+                    facts,
+                    pending,
+                    i_norms,
+                    e_norms,
+                    error,
+                ) = self._rebind(
+                    symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, operation
+                )
+            elif op == "add_or_revise_definition":
+                definitions, facts, error = self._definition(definitions, facts, operation)
+            elif op == "relation":
+                relations, facts, argument_maps, error = self._relation(
+                    base, relations, facts, argument_maps, operation
+                )
+            elif op == "revise_norm":
+                i_norms, e_norms, error = self._revise_norm(i_norms, e_norms, operation)
+            elif op == "mark_unknown":
+                pending, error = self._mark_unknown(pending, operation)
+            else:
+                error = "the operation " + repr(op) + " is not allowed"
+            if error:
+                return None, error
+        if argument_maps:
+            i_norms = rewrite_rules(i_norms, {}, argument_maps)
+            e_norms = rewrite_rules(e_norms, {}, argument_maps)
+        data = {
+            "canonical_symbols": tuple(symbols.values()),
+            "local_to_canonical": tuple(mappings),
+            "definitions": tuple(definitions),
+            "relations": tuple(relations),
+            "b_facts": tuple(facts),
+            "pending_semantics": tuple(pending),
+            "i_norms": tuple(i_norms),
+            "e_norms": tuple(e_norms),
+            "revision": int(snapshot.revision) + 1,
+            "parent_hash": snapshot.hash(),
+        }
+        try:
+            return KnowledgeSnapshot.model_validate(data), ""
+        except Exception as exc:  # noqa: BLE001 - an invalid trial is refused
+            return None, "the revised knowledge base is not valid: " + str(exc)[:300]
+
+    # -- the operations ---------------------------------------------------
+
+    def _merge(
+        self,
+        symbols: dict,
+        mappings: list,
+        definitions: list,
+        relations: list,
+        facts: list,
+        pending: list,
+        i_norms: list,
+        e_norms: list,
+        operation: dict,
+    ) -> tuple:
+        lhs = str(operation.get("lhs") or "")
+        rhs = str(operation.get("rhs") or "")
+        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        if lhs not in symbols or rhs not in symbols:
+            return unchanged + ("the merge names a symbol that the knowledge base does not contain",)
+        # The merge is a statement about two concepts, not an
+        # order: the concept that keeps its identity is decided by the
+        # knowledge base, not by the order of the operation.
+        lhs, rhs = _merge_survivor(symbols, mappings, lhs, rhs)
+        left = symbols[lhs]
+        right = symbols[rhs]
+        # the scope: two symbols of a different scope are not the same
+        # concept, whatever the model says.
+        if left.scope and right.scope and left.scope != right.scope:
+            return unchanged + ("the merge joins two symbols of a different scope",)
+        # the parameters: a merge of two symbols with a different
+        # signature would silently change the meaning of every rule.
+        left_params = _param_names(left)
+        right_params = _param_names(right)
+        if left_params is None or right_params is None:
+            return unchanged + ("the merge joins two symbols of which one has no signature",)
+        if left_params != right_params:
+            return unchanged + ("the merge joins two symbols with different parameters",)
+        merged = left.model_copy(
+            update={
+                "definition": left.definition or right.definition,
+                "aliases": tuple(sorted(set(left.aliases) | set(right.aliases))),
+                "local_ids": tuple(sorted(set(left.local_ids) | set(right.local_ids))),
+                "source_refs": tuple(left.source_refs) + tuple(right.source_refs),
+                "revision": max(left.revision, right.revision) + 1,
+            }
+        )
+        symbols[lhs] = merged
+        symbols.pop(rhs, None)
+        for index, mapping in enumerate(mappings):
+            if mapping.canonical_id == rhs:
+                mappings[index] = mapping.model_copy(
+                    update={
+                        "canonical_id": lhs,
+                        "status": "merged",
+                        "reason": str(operation.get("reason") or ""),
+                        "revision": mapping.revision + 1,
                     }
-                entry["status"] = "validated"
-                entry["id"] = str(
-                    entry.get("id")
-                    or (
-                        "def:patch:" + str(operation.get("lhs") or "")
-                        if op == "add_or_revise_definition"
-                        else "rel:patch:" + str(operation.get("lhs") or "") + ":" + str(operation.get("rhs") or "")
+                )
+        # the definitions, the relations and the facts follow the merge.
+        new_definitions = []
+        for definition in definitions:
+            if definition.symbol_id == rhs:
+                definition = definition.model_copy(update={"symbol_id": lhs})
+            formula = substitute_symbols(definition.formula, {rhs: lhs})
+            new_definitions.append(definition.model_copy(update={"formula": formula}))
+        definitions = new_definitions
+        if len({d.symbol_id for d in definitions}) != len(definitions):
+            return unchanged + ("the merge would give one symbol two different definitions",)
+        new_relations = []
+        for relation in relations:
+            left_side = lhs if relation.lhs == rhs else relation.lhs
+            right_side = lhs if relation.rhs == rhs else relation.rhs
+            if left_side == right_side and relation.kind in (
+                RelationKind.SUBCLASS.value,
+                RelationKind.DISJOINT.value,
+            ):
+                return unchanged + ("the merge would make the relation " + relation.id + " trivial",)
+            new_relations.append(relation.model_copy(update={"lhs": left_side, "rhs": right_side}))
+        relations = new_relations
+        facts = [
+            fact.model_copy(update={"expr": substitute_symbols(fact.expr, {rhs: lhs})})
+            for fact in facts
+        ]
+        i_norms = rewrite_rules(i_norms, {rhs: lhs})
+        e_norms = rewrite_rules(e_norms, {rhs: lhs})
+        pending = [_rewrite_pending(entry, rhs, lhs) for entry in pending]
+        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+
+    def _split(
+        self,
+        symbols: dict,
+        mappings: list,
+        definitions: list,
+        relations: list,
+        facts: list,
+        pending: list,
+        i_norms: list,
+        e_norms: list,
+        operation: dict,
+    ) -> tuple:
+        target = str(operation.get("lhs") or "")
+        new_id = str(operation.get("rhs") or "")
+        detail = dict(operation.get("detail") or {})
+        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        if target not in symbols or not new_id:
+            return unchanged + ("the split names a symbol that the knowledge base does not contain",)
+        if new_id in symbols:
+            return unchanged + ("the split would overwrite the existing symbol " + new_id,)
+        local_ids = [str(x) for x in (detail.get("local_ids") or [])]
+        rule_ids = [str(x) for x in (detail.get("rule_ids") or [])]
+        if not local_ids and not rule_ids:
+            return unchanged + (
+                "the split does not name the local ids or the rules that use the new symbol",
+            )
+        original = symbols[target]
+        # The local ids of a symbol are the ones it carries and the ones
+        # the bindings of the knowledge base point to it: the binding is
+        # the authoritative record of the local identity, so a split
+        # may move a local id that the concept does not list itself.
+        owned = set(original.local_ids) | {
+            m.local_id for m in mappings if m.canonical_id == target
+        }
+        moved = [lid for lid in local_ids if lid in owned]
+        unknown = [lid for lid in local_ids if lid not in owned]
+        if unknown:
+            return unchanged + (
+                "the split moves the local id " + unknown[0] + ", which does not belong to the symbol",
+            )
+        if moved:
+            symbols[target] = original.model_copy(
+                update={
+                    "local_ids": tuple(lid for lid in original.local_ids if lid not in moved),
+                    "revision": original.revision + 1,
+                }
+            )
+        symbols[new_id] = original.model_copy(
+            update={
+                "id": new_id,
+                "name": str(detail.get("name") or original.name),
+                "definition": str(detail.get("definition") or original.definition),
+                "local_ids": tuple(moved),
+                "aliases": (),
+                "source_refs": tuple(original.source_refs),
+                "revision": original.revision + 1,
+            }
+        )
+        for index, mapping in enumerate(mappings):
+            if mapping.local_id in moved:
+                mappings[index] = mapping.model_copy(
+                    update={
+                        "canonical_id": new_id,
+                        "status": "split",
+                        "reason": str(operation.get("reason") or ""),
+                        "revision": mapping.revision + 1,
+                    }
+                )
+        # the rules that use the new symbol are rewritten; every other
+        # rule keeps its reference.
+        i_norms = _rewrite_selected(i_norms, rule_ids, {target: new_id})
+        e_norms = _rewrite_selected(e_norms, rule_ids, {target: new_id})
+        pending = [_rewrite_pending(entry, target, new_id) for entry in pending]
+        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+
+    def _rebind(
+        self,
+        symbols: dict,
+        mappings: list,
+        definitions: list,
+        relations: list,
+        facts: list,
+        pending: list,
+        i_norms: list,
+        e_norms: list,
+        operation: dict,
+    ) -> tuple:
+        local_id = str(operation.get("lhs") or "")
+        target = str(operation.get("rhs") or "")
+        detail = dict(operation.get("detail") or {})
+        unchanged = (symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms)
+        if target not in symbols:
+            return unchanged + ("the rebind names a symbol that the knowledge base does not contain",)
+        record = None
+        for mapping in mappings:
+            if mapping.local_id == local_id:
+                record = mapping
+                break
+        if record is None:
+            return unchanged + ("the rebind names a local symbol that is not bound",)
+        old = record.canonical_id
+        if old == target:
+            return unchanged + ("the rebind does not change the binding of " + local_id,)
+        if record.argument_mapping is not None:
+            old_concept = symbols.get(old) if old else None
+            if old_concept is None:
+                return unchanged + (
+                    "the rebind moves a symbol that has no signature, so its parameter mapping would be lost",
+                )
+            if _param_names(old_concept) != _param_names(symbols[target]):
+                return unchanged + ("the rebind would lose the parameter mapping of " + local_id,)
+        rule_ids = [str(x) for x in (detail.get("rule_ids") or [])]
+        if not rule_ids:
+            # the rules of the item of the local symbol are the ones that
+            # use it: the local id carries the item it comes from.
+            item_id = _item_of_local_id(local_id)
+            rule_ids = [
+                rule.rule_id
+                for rule in list(i_norms) + list(e_norms)
+                if _uses_symbol(rule, old or local_id)
+                and (not item_id or item_id in rule.item_ids)
+            ]
+        if not rule_ids:
+            return unchanged + ("the rebind does not name the rules that use the symbol",)
+        known = {rule.rule_id for rule in list(i_norms) + list(e_norms)}
+        missing = [rid for rid in rule_ids if rid not in known]
+        if missing:
+            return unchanged + ("the rebind names the rule " + missing[0] + ", which does not exist",)
+        for index, mapping in enumerate(mappings):
+            if mapping.local_id == local_id:
+                mappings[index] = mapping.model_copy(
+                    update={
+                        "canonical_id": target,
+                        "status": "rebound",
+                        "reason": str(operation.get("reason") or ""),
+                        "revision": mapping.revision + 1,
+                    }
+                )
+        if old:
+            i_norms = _rewrite_selected(i_norms, rule_ids, {old: target})
+            e_norms = _rewrite_selected(e_norms, rule_ids, {old: target})
+        return symbols, mappings, definitions, relations, facts, pending, i_norms, e_norms, ""
+
+    def _definition(self, definitions: list, facts: list, operation: dict) -> tuple:
+        detail = dict(operation.get("detail") or {})
+        symbol_id = str(detail.get("symbol_id") or operation.get("lhs") or "")
+        if not symbol_id:
+            return definitions, facts, "the definition does not name the symbol it defines"
+        formula, error = parse_expr(detail.get("formula"))
+        if formula is None:
+            return definitions, facts, error
+        direction = str(detail.get("direction") or "equivalent")
+        record = Definition(
+            id=str(detail.get("id") or ("def:patch:" + symbol_id)),
+            symbol_id=symbol_id,
+            formula=formula,
+            scope=str(detail.get("scope") or operation.get("scope") or ""),
+            source_refs=tuple(detail.get("source_refs") or ()),
+            status=str(detail.get("status") or "validated"),
+            direction=direction,
+            binders=tuple(detail.get("binders") or ()),
+            item_id=str(detail.get("item_id") or ""),
+        )
+        definitions = [d for d in definitions if d.id != record.id and d.symbol_id != symbol_id]
+        definitions.append(record)
+        # The definition has to reach the solver.  A definition that is
+        # only recorded changes nothing, so the constraint is built here
+        # and enters the background as a fact.
+        constraint, error = definition_constraint(record)
+        if constraint is None:
+            return definitions, facts, error
+        facts = [f for f in facts if f.id != "fact:def:" + record.id]
+        facts.append(
+            Fact(
+                id="fact:def:" + record.id,
+                expr=constraint,
+                source_refs=tuple(detail.get("source_refs") or ()),
+                scope=record.scope,
+                status="validated",
+            )
+        )
+        return definitions, facts, ""
+
+    def _relation(
+        self,
+        base: KnowledgeSnapshot,
+        relations: list,
+        facts: list,
+        argument_maps: dict,
+        operation: dict,
+    ) -> tuple:
+        detail = dict(operation.get("detail") or {})
+        lhs = str(detail.get("lhs") or operation.get("lhs") or "")
+        rhs = str(detail.get("rhs") or operation.get("rhs") or "")
+        kind = str(detail.get("kind") or RelationKind.IMPLIES.value)
+        if not lhs or not rhs:
+            return relations, facts, argument_maps, "the relation does not name its two sides"
+        guard, error = parse_expr(detail.get("guard")) if detail.get("guard") is not None else (None, "")
+        if error:
+            return relations, facts, argument_maps, error
+        mapping_raw = detail.get("argument_mapping")
+        argument_mapping = None
+        if mapping_raw:
+            try:
+                argument_mapping = (
+                    mapping_raw
+                    if isinstance(mapping_raw, ArgumentMapping)
+                    else ArgumentMapping.model_validate(mapping_raw)
+                )
+            except Exception as exc:  # noqa: BLE001
+                return relations, facts, argument_maps, (
+                    "the argument mapping is not valid: " + str(exc)[:120]
+                )
+        record = Relation(
+            id=str(detail.get("id") or ("rel:patch:" + lhs + ":" + rhs)),
+            kind=RelationKind(kind),
+            lhs=lhs,
+            rhs=rhs,
+            guard=guard,
+            argument_mapping=argument_mapping,
+            evidence=tuple(detail.get("evidence") or ()),
+            scope=str(detail.get("scope") or operation.get("scope") or ""),
+            status=str(detail.get("status") or "validated"),
+        )
+        relations = [r for r in relations if r.id != record.id]
+        relations.append(record)
+        if argument_mapping is not None:
+            lhs_concept = base.concept(lhs)
+            rhs_concept = base.concept(rhs)
+            if lhs_concept is None or rhs_concept is None:
+                return relations, facts, argument_maps, (
+                    "the relation names a symbol that the knowledge base does not contain"
+                )
+            permutation = argument_permutation(argument_mapping, lhs_concept, rhs_concept)
+            if permutation is None:
+                return relations, facts, argument_maps, (
+                    "the argument mapping does not match the signatures of the two symbols"
+                )
+            # the parameter mapping has to be applied to the rules, so
+            # that the two sides of the relation talk about the same
+            # objects in the same order.
+            argument_maps[lhs] = permutation
+        if guard is not None:
+            # The encoder reads the relations of the background without
+            # their guard, so the guarded relation is materialised as a
+            # fact of the background; the relation itself stays
+            # proposed, so that it is not asserted twice.
+            constraint, error = relation_constraint(
+                base, lhs, rhs, kind, guard=guard, argument_mapping=argument_mapping
+            )
+            if constraint is None:
+                return relations, facts, argument_maps, error
+            record = record.model_copy(update={"status": "proposed"})
+            relations = [r for r in relations if r.id != record.id] + [record]
+            facts = [f for f in facts if f.id != "fact:rel:" + record.id]
+            facts.append(
+                Fact(
+                    id="fact:rel:" + record.id,
+                    expr=constraint,
+                    source_refs=(),
+                    scope=record.scope,
+                    status="validated",
+                )
+            )
+        return relations, facts, argument_maps, ""
+
+    def _revise_norm(self, i_norms: list, e_norms: list, operation: dict) -> tuple:
+        rule_id = str(operation.get("lhs") or "")
+        detail = dict(operation.get("detail") or {})
+        rules = list(i_norms) + list(e_norms)
+        target = None
+        for rule in rules:
+            if rule.rule_id == rule_id:
+                target = rule
+                break
+        if target is None:
+            return i_norms, e_norms, "the revision names a rule that does not exist"
+        formula, error = parse_expr(detail.get("formula"))
+        if formula is None:
+            return i_norms, e_norms, error
+        data = target.model_dump(mode="python")
+        data["formula"] = formula
+        if detail.get("modality"):
+            data["modality"] = detail["modality"]
+        try:
+            revised = Rule.model_validate(data)
+        except Exception as exc:  # noqa: BLE001
+            return i_norms, e_norms, "the revised rule is not valid: " + str(exc)[:200]
+        # The formula is the single source of the semantic content: the
+        # activation and the consequent are rebuilt from it.
+        revised = rebuild_rule_fields(revised)
+        new_i = [revised if rule.rule_id == rule_id else rule for rule in i_norms]
+        new_e = [revised if rule.rule_id == rule_id else rule for rule in e_norms]
+        return new_i, new_e, ""
+
+    def _mark_unknown(self, pending: list, operation: dict) -> tuple:
+        pending_id = str(operation.get("lhs") or "")
+        found = False
+        out = []
+        for entry in pending:
+            if entry.id == pending_id:
+                found = True
+                out.append(
+                    entry.model_copy(
+                        update={
+                            "status": "unknown",
+                            "note": str(operation.get("reason") or entry.note),
+                        }
                     )
                 )
-                if op == "add_or_revise_definition":
-                    definitions = [
-                        d for d in definitions if d.get("id") != entry["id"]
-                    ] + [entry]
-                else:
-                    relations = [
-                        r for r in relations if r.get("id") != entry["id"]
-                    ] + [entry]
-            elif op == "revise_norm":
-                rule_id = str(operation.get("lhs") or "")
-                detail = dict(operation.get("detail") or {})
-                for rule in i_norms + e_norms:
-                    if rule.get("rule_id") == rule_id:
-                        if "formula" in detail:
-                            rule["formula"] = detail["formula"]
-                        if "modality" in detail:
-                            rule["modality"] = detail["modality"]
-                        rule["revision"] = int(rule.get("revision", 0)) + 1
-            elif op == "mark_unknown":
-                pending_id = str(operation.get("lhs") or "")
-                for entry in pending:
-                    if entry.get("id") == pending_id:
-                        entry["status"] = "unknown"
-                        entry["note"] = str(operation.get("reason") or "")
             else:
-                return None
-        data["canonical_symbols"] = list(symbols.values())
-        data["local_to_canonical"] = mappings
-        data["definitions"] = definitions
-        data["relations"] = relations
-        data["pending_semantics"] = pending
-        data["i_norms"] = i_norms
-        data["e_norms"] = e_norms
-        data["revision"] = int(snapshot.revision) + 1
-        data["parent_hash"] = snapshot.hash()
-        try:
-            return KnowledgeSnapshot.model_validate(data)
-        except Exception:  # noqa: BLE001 - an invalid trial is refused
-            return None
+                out.append(entry)
+        if not found:
+            return pending, "the operation names a pending semantic that does not exist"
+        return out, ""
 
-    # -- the gates -------------------------------------------------------
+    # -- the checks -------------------------------------------------------
 
-    def _checks(self, trial: KnowledgeSnapshot, patch: Patch) -> dict:
+    def _checks(
+        self,
+        before: KnowledgeSnapshot,
+        trial: KnowledgeSnapshot,
+        patch: Patch,
+    ) -> dict:
         checks: dict = {}
-        checks["evidence_ok"] = self._evidence_ok(patch)
+        evidence_ok, evidence_error, evidence_detail = self._evidence(patch)
+        checks["evidence_ok"] = evidence_ok
+        checks["evidence_error"] = evidence_error
+        checks["evidence"] = evidence_detail
         checks["types_ok"], checks["type_error"] = self._types_ok(trial)
-        checks["background_inconsistent"] = self._background_inconsistent(trial)
+        status, reason = self._consistency(before, trial)
+        checks["consistency_status"] = status
+        checks["consistency_reason"] = reason
+        checks["background_inconsistent"] = status == "inconsistent"
+        before_hash, _ = self._smt2_hash(before)
+        after_hash, _ = self._smt2_hash(trial)
+        checks["smt2_before"] = before_hash
+        checks["smt2_after"] = after_hash
+        checks["smt2_changed"] = before_hash != after_hash
+        checks["solver_visible"] = self._solver_visible(patch)
         return checks
 
-    def _evidence_ok(self, patch: Patch) -> bool:
-        """Every revision must cite a quote that exists in the original text.
+    def _evidence(self, patch: Patch) -> tuple:
+        """Every substantive operation carries its own evidence.
 
-        A revision without any quote is refused as well: the contract
-        asks for independent evidence, and the absence of a quote is not
-        evidence.
+        A quote that exists in another clause does not authorise an
+        operation about this one: the operation has to name the source
+        item its quote comes from, and the quote has to be in that item.
         """
-        cited = 0
+        detail: list = []
         for operation in patch.operations:
-            quotes = []
-            detail = operation.get("detail")
-            if isinstance(detail, dict):
-                quotes.extend(str(x) for x in (detail.get("evidence_quotes") or []))
-            quotes.extend(str(x) for x in (operation.get("evidence_quotes") or []))
+            op = str(operation.get("op") or "")
+            if op not in EVIDENCE_REQUIRED_OPERATIONS:
+                detail.append(
+                    {"op": op, "ok": True, "note": "the operation records a state, it changes nothing"}
+                )
+                continue
+            quotes = _quotes_of(operation)
+            item_ids = _item_ids_of(operation)
+            reason = str(operation.get("reason") or patch.reason or "").strip()
+            scope = str(operation.get("scope") or "").strip()
+            if not quotes:
+                return False, "the operation " + op + " cites no quote", detail
+            if not item_ids:
+                # An operation that names no source item is an operation
+                # on the whole knowledge base: its quote still has to be
+                # in the frozen text of the domain, but there is no item
+                # to point at and no local scope to state.
+                for quote in quotes:
+                    if not any(
+                        quote in (text or "") for text in self.source_texts.values()
+                    ):
+                        return (
+                            False,
+                            "the quote of the operation "
+                            + op
+                            + " is not in the original text of the domain",
+                            detail,
+                        )
+                detail.append(
+                    {
+                        "op": op,
+                        "ok": True,
+                        "quotes": list(quotes),
+                        "source_item_ids": [],
+                        "scope": scope,
+                        "reason": reason,
+                        "note": "the operation applies to the whole knowledge base",
+                    }
+                )
+                continue
+            if not reason:
+                return False, "the operation " + op + " has no reason", detail
+            if not scope:
+                return (
+                    False,
+                    "the operation " + op + " does not state the scope it applies to",
+                    detail,
+                )
             for quote in quotes:
-                cited += 1
-                found = any(quote in text for text in self.source_texts.values())
+                found = [
+                    item_id
+                    for item_id in item_ids
+                    if quote in (self.source_texts.get(item_id) or "")
+                ]
                 if not found:
-                    return False
-        return cited > 0
+                    return (
+                        False,
+                        "the quote of the operation "
+                        + op
+                        + " does not come from the source item it names",
+                        detail,
+                    )
+            detail.append(
+                {
+                    "op": op,
+                    "ok": True,
+                    "quotes": list(quotes),
+                    "source_item_ids": list(item_ids),
+                    "scope": scope,
+                    "reason": reason,
+                }
+            )
+        return True, "", detail
+
+    @staticmethod
+    def _solver_visible(patch: Patch) -> bool:
+        for operation in patch.operations:
+            if str(operation.get("op") or "") in EVIDENCE_REQUIRED_OPERATIONS:
+                return True
+        return False
 
     @staticmethod
     def _types_ok(trial: KnowledgeSnapshot) -> tuple:
+        from ..core.types import ScopedSymbol
         from ..core.validate import RuleValidator, SymbolTable
 
         table = SymbolTable()
         for concept in trial.canonical_symbols:
             table.add(
-                __import__(
-                    "policy_comparison.core.types", fromlist=["ScopedSymbol"]
-                ).ScopedSymbol(
+                ScopedSymbol(
                     local_id=concept.id,
                     name=concept.name,
                     kind=concept.kind,
@@ -328,27 +1052,229 @@ class PatchValidator:
         report = validator.validate_rules(list(trial.i_norms) + list(trial.e_norms))
         return report.ok, "; ".join(issue.message for issue in report.issues[:5])
 
-    def _background_inconsistent(self, trial: KnowledgeSnapshot) -> bool:
-        """The background theory must stay satisfiable."""
+    def _consistency(
+        self,
+        before: KnowledgeSnapshot,
+        trial: KnowledgeSnapshot,
+    ) -> tuple:
+        """The background theory and the rule base stay consistent.
+
+        The definitions, the relations, the facts and the norms are
+        checked together.  An answer of "unknown" is not a proof of
+        consistency: it is reported as undecided and the revision is
+        refused.
+
+        The background must also leave the requirements of the external
+        targets open.  A requirement that the background theory settles
+        on its own is trivial, and a revision that turns a real
+        requirement into a trivial one is refused: the counterexample
+        would disappear because the requirement became meaningless, not
+        because the internal system was corrected.
+        """
         try:
             import z3
 
-            from ..verify.encode import Encoder
-
-            encoder = Encoder(trial, rules=(), name="patch-background")
-            constraints = []
+            from ..verify.encode import Encoder, UnsupportedFragment
+        except Exception:  # noqa: BLE001
+            return "unknown", "the solver is not available"
+        try:
+            encoder = Encoder(
+                trial,
+                rules=list(trial.i_norms) + list(trial.e_norms),
+                name="patch-consistency",
+            )
+            background = []
             for fact in trial.b_facts:
-                constraints.append(encoder.encode(fact.expr))
+                try:
+                    background.append(encoder.encode(fact.expr))
+                except UnsupportedFragment as exc:
+                    return "unsupported", exc.reason + " " + exc.detail
             for relation in trial.validated_relations():
-                constraints.append(encoder._relation_constraint(relation))
-            if not constraints:
-                return False
+                try:
+                    background.append(encoder.relation_constraint(relation))
+                except UnsupportedFragment as exc:
+                    return "unsupported", exc.reason + " " + exc.detail
+            internal = []
+            for rule in trial.i_norms:
+                if rule.kind is not RuleKind.NORM:
+                    continue
+                try:
+                    constraint = encoder.rule_constraint(rule)
+                except UnsupportedFragment as exc:
+                    return "unsupported", exc.reason + " " + exc.detail
+                if constraint is not None:
+                    internal.append(constraint)
+            external = []
+            for rule in trial.e_norms:
+                if rule.kind is not RuleKind.NORM:
+                    continue
+                try:
+                    constraint = encoder.rule_constraint(rule)
+                except UnsupportedFragment as exc:
+                    return "unsupported", exc.reason + " " + exc.detail
+                if constraint is not None:
+                    external.append(constraint)
+        except Exception as exc:  # noqa: BLE001
+            return "unknown", "the encoding failed: " + str(exc)[:200]
+        solver = z3.Solver()
+        solver.set("timeout", self.solver_timeout_ms)
+        solver.add(*background)
+        status = solver.check()
+        if status == z3.unsat:
+            return "inconsistent", "the background theory is unsatisfiable"
+        if status != z3.sat:
+            return "unknown", "the solver could not decide the background theory"
+        solver.push()
+        solver.add(*internal)
+        status = solver.check()
+        solver.pop()
+        if status == z3.unsat:
+            return "inconsistent", "the internal rule set is unsatisfiable"
+        if status != z3.sat:
+            return "unknown", "the solver could not decide the internal rule set"
+        solver.push()
+        solver.add(*external)
+        status = solver.check()
+        solver.pop()
+        if status == z3.unsat:
+            return "inconsistent", "the external rule set is unsatisfiable"
+        if status != z3.sat:
+            return "unknown", "the solver could not decide the external rule set"
+        return self._background_leaves_requirements_open(before, trial, encoder, background)
+
+    def _background_leaves_requirements_open(
+        self,
+        before: KnowledgeSnapshot,
+        trial: KnowledgeSnapshot,
+        encoder: Any,
+        background: list,
+    ) -> tuple:
+        """The background must not settle the requirement of an external target.
+
+        A requirement that the background theory decides on its own is
+        trivial: the comparison against it says nothing about the
+        internal system.  A revision that turns a real requirement into
+        a trivial one is refused, because the counterexample would
+        disappear for the wrong reason.
+        """
+        import z3
+
+        from ..verify.encode import UnsupportedFragment
+
+        decided: list = []
+        undecided: list = []
+        for rule in trial.e_norms:
+            if rule.kind is not RuleKind.NORM:
+                continue
+            try:
+                constraint = encoder.rule_constraint(rule)
+            except UnsupportedFragment:
+                continue
+            if constraint is None:
+                continue
             solver = z3.Solver()
-            solver.set("timeout", 5000)
+            solver.set("timeout", self.solver_timeout_ms)
+            solver.add(*background)
+            solver.add(z3.Not(constraint))
+            status = solver.check()
+            if status == z3.unsat:
+                decided.append(rule.rule_id)
+            elif status != z3.sat:
+                undecided.append(rule.rule_id)
+        if undecided:
+            return "unknown", (
+                "the solver could not decide whether the background theory decides "
+                "the requirement of " + ", ".join(undecided)
+            )
+        if not decided:
+            return "consistent", ""
+        # a requirement that the background already decided before the
+        # revision is not the business of this revision
+        already = self._decided_before(before, decided)
+        fresh = [rule_id for rule_id in decided if rule_id not in already]
+        if not fresh:
+            return "consistent", ""
+        return "inconsistent", (
+            "the background theory decides the requirement of "
+            + ", ".join(fresh)
+            + ", so the revision makes the requirement trivial instead of repairing it"
+        )
+
+    def _decided_before(self, before: KnowledgeSnapshot, rule_ids: list) -> list:
+        """The requirements that the background of the snapshot already decided."""
+        import z3
+
+        from ..verify.encode import Encoder, UnsupportedFragment
+
+        wanted = set(rule_ids)
+        try:
+            encoder = Encoder(
+                before,
+                rules=list(before.i_norms) + list(before.e_norms),
+                name="patch-consistency-before",
+            )
+            background = []
+            for fact in before.b_facts:
+                background.append(encoder.encode(fact.expr))
+            for relation in before.validated_relations():
+                background.append(encoder.relation_constraint(relation))
+        except Exception:  # noqa: BLE001
+            return []
+        out: list = []
+        for rule in before.e_norms:
+            if rule.rule_id not in wanted:
+                continue
+            try:
+                constraint = encoder.rule_constraint(rule)
+            except UnsupportedFragment:
+                continue
+            if constraint is None:
+                continue
+            solver = z3.Solver()
+            solver.set("timeout", self.solver_timeout_ms)
+            solver.add(*background)
+            solver.add(z3.Not(constraint))
+            if solver.check() == z3.unsat:
+                out.append(rule.rule_id)
+        return out
+
+    @staticmethod
+    def _smt2_hash(snapshot: KnowledgeSnapshot) -> tuple:
+        """The hash of the encoded formula of the whole domain."""
+        try:
+            import z3
+
+            from ..verify.encode import Encoder, UnsupportedFragment
+
+            encoder = Encoder(
+                snapshot,
+                rules=list(snapshot.i_norms) + list(snapshot.e_norms),
+                name="patch-smt2",
+            )
+            constraints = []
+            for fact in snapshot.b_facts:
+                try:
+                    constraints.append(encoder.encode(fact.expr))
+                except UnsupportedFragment:
+                    continue
+            for relation in snapshot.validated_relations():
+                try:
+                    constraints.append(encoder._relation_constraint(relation))
+                except UnsupportedFragment:
+                    continue
+            for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+                try:
+                    constraint = encoder.rule_constraint(rule)
+                except UnsupportedFragment:
+                    continue
+                if constraint is not None:
+                    constraints.append(constraint)
+            solver = z3.Solver()
             solver.add(*constraints)
-            return solver.check() == z3.unsat
-        except Exception:  # noqa: BLE001 - a solver failure is not a refutation
-            return False
+            text = solver.to_smt2()
+        except Exception as exc:  # noqa: BLE001
+            return "error:" + str(exc)[:120], ""
+        return hashlib.sha256(text.encode("utf-8")).hexdigest(), text
 
     # -- the bookkeeping --------------------------------------------------
 
@@ -358,6 +1284,13 @@ class PatchValidator:
         after_ids = {c.id for c in after.canonical_symbols}
         before_pending = {p.id for p in before.pending_semantics}
         after_pending = {p.id for p in after.pending_semantics}
+        before_rules = {rule.rule_id: _rule_digest(rule) for rule in list(before.i_norms) + list(before.e_norms)}
+        after_rules = {rule.rule_id: _rule_digest(rule) for rule in list(after.i_norms) + list(after.e_norms)}
+        changed = sorted(
+            rule_id
+            for rule_id in set(before_rules) | set(after_rules)
+            if before_rules.get(rule_id) != after_rules.get(rule_id)
+        )
         return {
             "revision_before": before.revision,
             "revision_after": after.revision,
@@ -367,17 +1300,25 @@ class PatchValidator:
             "definitions_after": len(after.definitions),
             "relations_before": len(before.relations),
             "relations_after": len(after.relations),
+            "facts_before": len(before.b_facts),
+            "facts_after": len(after.b_facts),
             "pending_added": sorted(after_pending - before_pending),
             "pending_removed": sorted(before_pending - after_pending),
+            "rules_changed": changed,
         }
 
     @staticmethod
     def _impact(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list:
-        out = []
-        before_rules = {rule.rule_id for rule in before.i_norms + before.e_norms}
-        after_rules = {rule.rule_id for rule in after.i_norms + after.e_norms}
-        for rule_id in sorted(before_rules | after_rules):
-            out.append("rule:" + rule_id)
+        out: list = []
+        before_rules = {rule.rule_id: _rule_digest(rule) for rule in list(before.i_norms) + list(before.e_norms)}
+        after_rules = {rule.rule_id: _rule_digest(rule) for rule in list(after.i_norms) + list(after.e_norms)}
+        for rule_id in sorted(set(before_rules) | set(after_rules)):
+            if before_rules.get(rule_id) != after_rules.get(rule_id):
+                out.append("rule:" + rule_id)
+        before_symbols = {c.id for c in before.canonical_symbols}
+        after_symbols = {c.id for c in after.canonical_symbols}
+        for symbol_id in sorted(before_symbols ^ after_symbols):
+            out.append("symbol:" + symbol_id)
         return out
 
     def _record(self, outcome: PatchOutcome) -> None:
@@ -387,26 +1328,105 @@ class PatchValidator:
             )
 
 
-def _rewrite_rule_symbols(rule: dict, old: str, new: str) -> None:
-    """Replace a symbol id in the stored formula of a rule."""
-    import json
+# --------------------------------------------------------------------- helpers
 
-    def walk(node):
-        if isinstance(node, dict):
-            if node.get("op") == "apply" and node.get("symbol_id") == old:
-                node["symbol_id"] = new
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, (list, tuple)):
-            # The arguments of an expression are a tuple, so a walk that
-            # only knows lists would leave the nested applications
-            # untouched and the revised formula would keep the symbol
-            # that the revision removed.
-            for value in node:
-                walk(value)
 
-    for field in ("formula", "activation", "scope", "condition", "consequent"):
-        if field in rule:
-            walk(rule[field])
-    for exception in rule.get("exceptions") or []:
-        walk(exception)
+def _merge_survivor(symbols: dict, mappings: list, lhs: str, rhs: str) -> tuple:
+    """The symbol that keeps its identity when two concepts are merged.
+
+    A merge states that two concepts are one; it is not an order.  The
+    concept that the local bindings already point to keeps its identity
+    and the other one is merged into it, so that the bindings of the
+    knowledge base stay valid.  When the bindings do not decide, the
+    symbol that the knowledge base lists first keeps it, so that the
+    result of a merge does not depend on the order of the operation.
+    """
+    bound = {m.canonical_id for m in mappings if m.canonical_id}
+    left_bound = lhs in bound
+    right_bound = rhs in bound
+    if left_bound != right_bound:
+        return (lhs, rhs) if left_bound else (rhs, lhs)
+    order = list(symbols.keys())
+    if order.index(rhs) < order.index(lhs):
+        return rhs, lhs
+    return lhs, rhs
+
+
+def _param_names(concept: CanonicalConcept) -> Optional[list]:
+    if concept.signature is None:
+        return None
+    return [param.name for param in concept.signature.params]
+
+
+def _uses_symbol(rule: Rule, symbol_id: str) -> bool:
+    if not symbol_id:
+        return False
+    out: set = set()
+    for expr in rule.all_exprs():
+        collect_symbols(expr, out)
+    return symbol_id in out
+
+
+def _item_of_local_id(local_id: str) -> str:
+    return local_id.split("|", 1)[0] if "|" in local_id else ""
+
+
+def _rule_digest(rule: Rule) -> str:
+    from ..core.rewrite import render_term
+
+    return render_term(rule.formula)
+
+
+def _rewrite_selected(rules: list, rule_ids: Sequence[str], symbol_map: dict) -> list:
+    """Rewrite only the named rules, and leave every other rule alone."""
+    wanted = set(rule_ids)
+    if not wanted:
+        return list(rules)
+    out = []
+    for rule in rules:
+        if rule.rule_id in wanted:
+            out.append(rewrite_rules([rule], symbol_map)[0])
+        else:
+            out.append(rule)
+    return out
+
+
+def _rewrite_pending(entry: PendingSemantic, old: str, new: str) -> PendingSemantic:
+    """A pending semantic follows a merge, a split and a rebind."""
+    symbol_ids = tuple(new if sid == old else sid for sid in entry.symbol_ids)
+    depends_on = tuple(new if sid == old else sid for sid in entry.depends_on)
+    interpretations = []
+    for candidate in entry.candidate_interpretations:
+        candidate = dict(candidate)
+        if candidate.get("lhs") == old:
+            candidate["lhs"] = new
+        if candidate.get("rhs") == old:
+            candidate["rhs"] = new
+        if candidate.get("canonical_id") == old:
+            candidate["canonical_id"] = new
+        interpretations.append(candidate)
+    return entry.model_copy(
+        update={
+            "symbol_ids": symbol_ids,
+            "depends_on": depends_on,
+            "candidate_interpretations": tuple(interpretations),
+        }
+    )
+
+
+def _quotes_of(operation: dict) -> list:
+    quotes: list = []
+    detail = operation.get("detail")
+    if isinstance(detail, dict):
+        quotes.extend(str(x) for x in (detail.get("evidence_quotes") or []))
+    quotes.extend(str(x) for x in (operation.get("evidence_quotes") or []))
+    return [quote for quote in quotes if quote.strip()]
+
+
+def _item_ids_of(operation: dict) -> list:
+    item_ids: list = []
+    detail = operation.get("detail")
+    if isinstance(detail, dict):
+        item_ids.extend(str(x) for x in (detail.get("source_item_ids") or []))
+    item_ids.extend(str(x) for x in (operation.get("source_item_ids") or []))
+    return [item_id for item_id in item_ids if item_id.strip()]

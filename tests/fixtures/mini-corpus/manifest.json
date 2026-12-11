@@ -1,0 +1,20 @@
+{
+  "documents": [
+    {
+      "id": "test-internal-0001",
+      "side": "lower",
+      "relative_path": "内部制度/测试管理办法.md",
+      "title": "测试管理办法（合成样例）",
+      "sha256": "sha-test-internal-0001",
+      "included": true
+    },
+    {
+      "id": "test-external-0001",
+      "side": "upper",
+      "relative_path": "外部制度/测试管理暂行办法.md",
+      "title": "测试管理暂行办法（合成样例）",
+      "sha256": "sha-test-external-0001",
+      "included": true
+    }
+  ]
+}

@@ -184,6 +184,15 @@ class Rule(BaseModel):
     unresolved: tuple[str, ...] = ()
     source_refs: tuple[SourceRef, ...] = ()
     revision: int = 0
+    #: The symbol a definition rule defines.  It is stated by the model
+    #: and never guessed from the shape of the formula: a composite
+    #: definition ("Major(x) <-> Procurement(x) and Amount(x) > 1M")
+    #: mentions more than one symbol and would be lost by a heuristic.
+    defined_symbol: Optional[str] = None
+    #: The direction of a definition rule: equivalent, implies or
+    #: disjoint.  A definition that states only a one way inclusion is
+    #: not an equivalence and must not be read as one.
+    definition_direction: str = "equivalent"
 
     @model_validator(mode="after")
     def _check(self) -> "Rule":
@@ -208,6 +217,55 @@ class Rule(BaseModel):
         return out
 
 
+def norm_projection(rule: Rule) -> tuple:
+    """The activation and the consequent of a norm rule, read off its formula.
+
+    The formula is the single source of the semantic content of a rule.
+    The activation and the consequent are projections of it, so that a
+    revision of the formula can never leave the internal representation
+    behind.  The compiler, the validator and the patch transaction all
+    go through this function.
+
+    A prohibition is stored with the prohibited action as its
+    consequent: the negation lives in the formula, so that the solver
+    reads the prohibition from the formula and the report reads the
+    banned action from the consequent.
+    """
+    formula = rule.formula
+    if formula.op != "implies" or len(formula.args) != 2:
+        raise ValueError("rule " + rule.rule_id + ": a norm rule must be an implication")
+    guard, body = formula.args
+    if rule.modality is Modality.PROHIBITION:
+        consequent = body.args[0] if (body.op == "not" and len(body.args) == 1) else body
+    else:
+        consequent = body
+    return guard, consequent
+
+
+def rebuild_rule_fields(rule: Rule) -> Rule:
+    """The rule whose internal fields agree with its formula.
+
+    The formula is the single source of the semantic content.  When a
+    revision changes the formula, the activation and the consequent
+    have to follow, otherwise the solver would still read the old
+    fields while the report shows the new formula.  This function is
+    the one deterministic path that keeps them together.
+    """
+    if rule.kind is not RuleKind.NORM:
+        return rule
+    try:
+        guard, consequent = norm_projection(rule)
+    except ValueError:
+        return rule
+    return rule.model_copy(
+        update={
+            "activation": guard,
+            "consequent": consequent,
+            "revision": rule.revision + 1,
+        }
+    )
+
+
 class Definition(BaseModel):
     """A definition of a canonical symbol.
 
@@ -224,6 +282,12 @@ class Definition(BaseModel):
     scope: str = ""
     source_refs: tuple[SourceRef, ...] = ()
     status: str = "proposed"
+    #: The direction of the definition: equivalent, implies or disjoint.
+    direction: str = "equivalent"
+    #: The bound variables of the definition, with their types.
+    binders: tuple[Binder, ...] = ()
+    #: The clause the definition comes from.
+    item_id: str = ""
 
 
 class Relation(BaseModel):

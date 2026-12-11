@@ -210,34 +210,34 @@ def rewrite_rule(rule: Rule, symbol_map: dict, argument_maps: Optional[dict] = N
     when the symbol stays local).  argument_maps maps a local symbol id to
     an argument permutation.
     """
-    argument_maps = argument_maps or {}
-    # The argument permutations are declared on the local symbols, but
-    # they are applied to the canonical ones: the key is translated
-    # before the rewrite, otherwise the permutation is silently lost.
-    canonical_argument_maps: dict = {}
-    for local_id, permutation in argument_maps.items():
-        canonical = symbol_map.get(local_id, local_id)
-        canonical_argument_maps[canonical] = permutation
+    def rewrite_expr(expr: Expr) -> Expr:
+        if argument_maps:
+            expr = _apply_maps(expr, argument_maps)
+        return substitute_symbols(expr, symbol_map)
+
     data = rule.model_dump(mode="python")
-    data["formula"] = substitute_symbols(rule.formula, symbol_map)
+    data["formula"] = rewrite_expr(rule.formula)
     for field in ("activation", "scope", "condition", "consequent"):
         value = getattr(rule, field)
         if value is not None:
-            data[field] = substitute_symbols(value, symbol_map)
-    data["exceptions"] = tuple(substitute_symbols(e, symbol_map) for e in rule.exceptions)
-    rewritten = Rule.model_validate(data)
-    if canonical_argument_maps:
-        data = rewritten.model_dump(mode="python")
-        data["formula"] = _apply_maps(rewritten.formula, canonical_argument_maps)
-        for field in ("activation", "scope", "condition", "consequent"):
-            value = getattr(rewritten, field)
-            if value is not None:
-                data[field] = _apply_maps(value, canonical_argument_maps)
-        data["exceptions"] = tuple(
-            _apply_maps(e, canonical_argument_maps) for e in rewritten.exceptions
+            data[field] = rewrite_expr(value)
+    data["exceptions"] = tuple(rewrite_expr(expr) for expr in rule.exceptions)
+    # The binder of a rule carries the concept it ranges over, and a
+    # definition carries the symbol it defines: both are symbol
+    # references and both have to follow the rewrite.
+    data["binders"] = tuple(
+        Binder(
+            name=binder.name,
+            type=binder.type,
+            domain=binder.domain,
+            concept_id=substituted_symbol(binder.concept_id, symbol_map),
+            evidence=binder.evidence,
         )
-        rewritten = Rule.model_validate(data)
-    return rewritten
+        for binder in rule.binders
+    )
+    if rule.defined_symbol:
+        data["defined_symbol"] = substituted_symbol(rule.defined_symbol, symbol_map)
+    return Rule.model_validate(data)
 
 
 def _apply_maps(expr: Expr, argument_maps: dict) -> Expr:
@@ -250,6 +250,18 @@ def _apply_maps(expr: Expr, argument_maps: dict) -> Expr:
         return apply_argument_mapping(node, mapping)
 
     return _rebuild(expr, transform)
+
+
+def substituted_symbol(symbol_id: Optional[str], symbol_map: dict) -> Optional[str]:
+    """The canonical id of a symbol reference, or the local one.
+
+    A mapping value of None means "this symbol keeps its own identity",
+    exactly as in substitute_symbols.
+    """
+    if not symbol_id:
+        return symbol_id
+    target = symbol_map.get(symbol_id, symbol_id)
+    return symbol_id if target is None else target
 
 
 def rewrite_rules(rules: Iterable[Rule], symbol_map: dict, argument_maps: Optional[dict] = None) -> list:

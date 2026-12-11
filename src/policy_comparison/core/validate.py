@@ -221,6 +221,8 @@ class RuleValidator:
                 "rule " + rule.rule_id + " has a non-Boolean formula",
                 rule.rule_id,
             )
+        if rule.kind.value == "norm":
+            self._check_projection(rule, report)
         return report
 
     def validate_rules(self, rules: Sequence[Rule]) -> ValidationReport:
@@ -231,6 +233,34 @@ class RuleValidator:
         return report
 
     # -- internals ------------------------------------------------------
+
+    def _check_projection(self, rule: Rule, report: ValidationReport) -> None:
+        """The activation and the consequent must agree with the formula.
+
+        The formula is the single source of the semantic content: a rule
+        whose internal representation disagrees with its formula would be
+        read differently by the solver and by the report.
+        """
+        from .logic import norm_projection
+        from .rewrite import render_term
+
+        try:
+            guard, consequent = norm_projection(rule)
+        except ValueError as exc:
+            report.add("formula_not_implication", str(exc), rule.rule_id)
+            return
+        if rule.activation is not None and render_term(rule.activation) != render_term(guard):
+            report.add(
+                "activation_disagrees_with_formula",
+                "rule " + rule.rule_id + ": the activation is not the guard of the formula",
+                rule.rule_id,
+            )
+        if rule.consequent is not None and render_term(rule.consequent) != render_term(consequent):
+            report.add(
+                "consequent_disagrees_with_formula",
+                "rule " + rule.rule_id + ": the consequent is not the body of the formula",
+                rule.rule_id,
+            )
 
     def _check_binders(self, rule: Rule, report: ValidationReport) -> None:
         declared = {b.name for b in rule.binders}

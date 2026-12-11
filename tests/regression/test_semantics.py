@@ -406,7 +406,35 @@ def test_the_unit_is_converted_into_the_same_number():
                     "id": "r0",
                     "kind": "norm",
                     "modality": "O",
-                    "binders": [{"name": "x", "type": "entity_type"}],
+                    "binders": [
+                        {"name": "x", "type": "entity_type", "concept": "c0"}
+                    ],
+                    "formula": {
+                        "op": "implies",
+                        "args": [
+                            {
+                                "op": "gt",
+                                "args": [
+                                    {
+                                        "op": "apply",
+                                        "symbol": "c1",
+                                        "args": [{"op": "var", "name": "x"}],
+                                    },
+                                    {
+                                        "op": "lit",
+                                        "type": "rational",
+                                        "value": value,
+                                        "unit": unit,
+                                    },
+                                ],
+                            },
+                            {
+                                "op": "apply",
+                                "symbol": "c2",
+                                "args": [{"op": "var", "name": "x"}],
+                            },
+                        ],
+                    },
                     "activation": {
                         "op": "gt",
                         "args": [
@@ -460,7 +488,7 @@ def test_an_exception_removes_the_case_from_the_activation():
             "id": "r0",
             "kind": "norm",
             "modality": "O",
-            "binders": [{"name": "x", "type": "entity_type"}],
+            "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
             "activation": {
                 "op": "gt",
                 "args": [
@@ -479,17 +507,38 @@ def test_an_exception_removes_the_case_from_the_activation():
             },
             "evidence": [{"quote": "应当报总经理审批"}],
         }
+        # The formula is the only source of the rule, and the exception is
+        # subtracted from its guard.
+        guard = rule["activation"]
         if with_exception:
+            guard = {
+                "op": "and",
+                "args": [
+                    rule["activation"],
+                    {
+                        "op": "not",
+                        "args": [
+                            {
+                                "op": "apply",
+                                "symbol": "c3",
+                                "args": [{"op": "var", "name": "x"}],
+                            }
+                        ],
+                    },
+                ],
+            }
+        rule["formula"] = {
+            "op": "implies",
+            "args": [guard, rule["consequent"]],
+        }
+        if with_exception:
+            # The exception is a condition: the obligation does not apply
+            # when it holds, so the guard of the formula subtracts it.
             rule["exceptions"] = [
                 {
-                    "op": "not",
-                    "args": [
-                        {
-                            "op": "apply",
-                            "symbol": "c3",
-                            "args": [{"op": "var", "name": "x"}],
-                        }
-                    ],
+                    "op": "apply",
+                    "symbol": "c3",
+                    "args": [{"op": "var", "name": "x"}],
                 }
             ]
         return {

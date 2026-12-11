@@ -6,7 +6,7 @@
 本轮目标是实现真实、可反复运行的完整链路，并比较真实差异；不将局部 fixture 指标当研究结论。论文中已验证的方法直接参考，不重复大规模验证方法选择。不用旧系统假 Gold、候选对、硬编码业务案例来构建自动知识库。实际模型/Embedding/solver、真实输入、完整证据是硬门。
 
 ## 2. 架构及迁移
-在同一集成分支上迁移：git mv 旧 src/policy_comparison、tests、scripts、lean、旧 Doc 下 M0–M5 设计/报告及旧 workflow 到 Archive/v1/ 对应相对路径（新 V2 文档、当前 AGENTS、README、有效数据配置不移动）。记录旧基线 commit、迁移清单、旧产物位置；旧实验数据、原始请求、用户本地 data/ 与 artifacts/local/ 不删除、不上传、不覆盖。旧报告明确历史而非当前证据。若历史文件已存在则使用非冲突目录。新 src/policy_comparison 重建同名包，active pyproject/testpaths/CI 仅指向新代码；Archive 不在运行 import path；严禁 from Archive import 或动态 sys.path 加载旧模块。归档与新骨架至少在同一可运行提交完成，不先破坏主分支。先建立迁移分支，CI 与完整集成后合入 main。旧源码可复制并适配，不要求重写已可靠的数学、数据基础。逐文件记录复用与测试；上游外部源码遵循许可证/署名，未许可直接复制则复现算法而非复制代码。
+在同一集成分支上迁移：git mv 旧 src/policy_comparison、tests、scripts、lean、旧 Doc 下 M0–M5 设计/报告及旧 workflow 到 Archive/v1/ 对应相对路径（新 V2 文档、当前 AGENTS、README、有效数据配置不移动）。记录旧基线 commit、迁移清单、旧产物位置；旧实验数据、原始请求、用户本地 data/ 与 artifacts/local/ 不删除、不上传、不覆盖。旧报告明确历史而非当前证据。若历史文件已存在则使用非冲突目录。新 src/policy_comparison 重建同名包，active pyproject/testpaths 仅指向新代码；Archive 不在运行 import path；严禁 from Archive import 或动态 sys.path 加载旧模块。归档与新骨架至少在同一可运行提交完成，不先破坏主分支。先建立迁移分支，本地回归与完整集成后合入 main。旧源码可复制并适配，不要求重写已可靠的数学、数据基础。逐文件记录复用与测试；上游外部源码遵循许可证/署名，未许可直接复制则复现算法而非复制代码。
 
 目录（核心文件职责必须按下表，不自行增加并行框架）：
 ```
@@ -73,7 +73,7 @@ tests/{unit,integration,regression}/
 5. CheckResult: query_id,type(equivalence|coverage|conflict|protected_permission|applicability|consistency), snapshot_hash, all_input_rule_ids, formula_hash, status(sat/unsat/unknown/unsupported/error), disposition, witness/unsat_core, replay_status, source_refs, limitations。B 一致/激活/内规可满足性先检；SAT 仅模型中的候选缺口；UNSAT 仅给定模型蕴含，不能无条件宣称业务正确。
 6. DiagnosticIssue: kind(formalization_disagreement|cross_policy_counterexample|background_inconsistent|unresolved|semantic_sensitive), phase(fidelity|compliance), snapshot_hash, origin query, witness + 对两候选的真值、证据、涉及 symbols/rules；Patch: patch_id, base_hash, operations(merge/split/rebind/add_or_revise_definition/relation/revise_norm/mark_unknown), reason, source_refs, expected affected IDs, regression_check IDs, status。禁止自由编辑全库、无证据新增公理或仅凭反例消失接受修订。
 
-## 4. 主线状态机（先忠实性，再内外规核验；两个循环共享 Optimizer）
+## 4. 主线执行顺序（先忠实性，再内外规核验；两个循环共享 Optimizer）
 ```
 manifest = freeze(existing atomic items, no historical labels)
 A = map(formalize(item, role=A), ALL items)
@@ -111,5 +111,5 @@ M2 首先确认有证据的归一化和明确逻辑定义；不能确定的绑�
 
 ## 6. 执行/保存硬门（取代旧 #7 的孤立任务，所有模块共用）
 RunStore: immutable run_id、原子/事务写入、append-only events、manifest(源码 commit/dirty diff hash、输入文档/Item hash、配置/模型/provider/prompt/schema/encoder版本、split、命令、预算)、逐次 request/response/usage/error、逐 Item 局部结果、candidate/judge 记录、snapshot、每 query SMT2/witness/core/status、每轮 patch、最终 report。SQLite WAL/transaction 或独占 atomic fsync rename；不同 run 独占目录，禁止晚写覆盖。resume 仅匹配完整 fingerprint，逐步骤 ID/状态对账，已完成不重做，失败保留尝试记录。缓存按完整请求身份、真实模型/采样/schema/version 区分，成本分新调用与重放；无静默降级。产物存 artifacts/local/runs/<run_id>/，敏感原文、模型请求/密钥不公开，logs redacted。
-CLI: inventory --data-root; freeze --config --data-root --out; run --config --manifest --run-root; resume --run-dir; report --run-dir; verify-run --run-dir。每条命令有明确退出码；运行完整不等于效果达标。verify-run 从 raw artifact 重算 coverage、hash、所有 Item/target 状态、solver actual calls 和 replay，不从旧 summary 继承 PASS。CI 自动测试覆盖真实负例、不同输入导致不同 IR、参数/单位/作用域、同名异义、同义不同名、错误合并、双向等价/不等价、无适用、背景矛盾、跨规则联合、真实缺口保留、崩溃恢复/并发/错配/缺失组；模型 mock 仅单测，正式端到端必须真实服务。
+CLI: inventory --data-root; freeze --config --data-root --out; run --config --manifest --run-root; resume --run-dir; report --run-dir; verify-run --run-dir。每条命令有明确退出码；运行完整不等于效果达标。verify-run 从 raw artifact 重算 coverage、hash、所有 Item/target 状态、solver actual calls 和 replay，不从旧 summary 继承 PASS。本地自动测试覆盖真实负例、不同输入导致不同 IR、参数/单位/作用域、同名异义、同义不同名、错误合并、双向等价/不等价、无适用、背景矛盾、跨规则联合、真实缺口保留、崩溃恢复/并发/错配/缺失组；模型 mock 仅单测，正式端到端必须真实服务。
 提交前独立审查执行路径、原始数据/请求/输出及指标，验收报告逐 ID 列结果和证据，不允许测试数量/exit=0/文件存在代替验证。数据已保存后方可停止旧进程；用户未授权的资源不得消耗。代码错误立即修复，不能当外部阻塞。输出完成条件见各模块 Issue。执行顺序：总 Issue 的 archive+contracts+store+CLI 骨架先行，四个模块按 contract 并行开发/依赖联调，预检后立即全量执行；以实际完整结果为主线，不以单模块各自“完成”为目标。

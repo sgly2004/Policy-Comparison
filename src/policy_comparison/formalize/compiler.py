@@ -121,7 +121,7 @@ def _convert_rational(value: Any, raw_unit: Optional[str]) -> tuple:
 def _Lit(value, type: ValueType) -> Expr:
     from ..core.logic import LiteralExpr
 
-    return LiteralExpr(value=value, type=type)
+    return LiteralExpr(value=value, type=type, unit=type.unit)
 
 
 def _Var(name: str, type: ValueType) -> Expr:
@@ -201,7 +201,51 @@ def _retype(expr: Expr, unit: str) -> Expr:
 
     data = expr.model_dump(mode="python")
     data["type"] = ValueType(kind=expr.type.kind, unit=unit)
+    if expr.op == "lit":
+        data["unit"] = unit
     return ExprAdapter.rebuild(data)
+
+
+def _conjuncts(expr: Expr) -> list:
+    """The top level conjuncts of an expression."""
+    if expr.op == "and":
+        out: list = []
+        for arg in expr.args:
+            out.extend(_conjuncts(arg))
+        return out
+    return [expr]
+
+
+def _holds_conjunct(guard: Expr, expr: Expr) -> bool:
+    """Is the expression one of the conjuncts of the guard?
+
+    The comparison is structural: the same rendering means the same
+    propositional slot.  It is used to check the fields the model states
+    next to the formula against the guard of the formula.
+    """
+    from ..core.rewrite import render_term
+
+    wanted = render_term(expr)
+    return any(render_term(conjunct) == wanted for conjunct in _conjuncts(guard))
+
+
+def _exceptions_of(guard: Expr) -> list:
+    """The conditions that the guard subtracts.
+
+    A conjunct that is a negation is a condition that does not have to
+    hold: it is the exception of the rule.  The exceptions are read off
+    the formula, so that they can never disagree with it.
+    """
+    out: list = []
+    for conjunct in _conjuncts(guard):
+        if conjunct.op == "not" and len(conjunct.args) == 1:
+            out.append(conjunct.args[0])
+    return out
+
+
+def _not(expr: Expr) -> Expr:
+    """The negation of an expression."""
+    return _Bool(op="not", args=(expr,))
 
 
 class _Compiler:
@@ -402,7 +446,7 @@ class _Compiler:
                 return None
             returns = signature.returns if signature is not None else BOOL_TYPE
             return _Apply(symbol_id=self.local_id(symbol), args=tuple(args), type=returns)
-        if op in ("not", "and", "or", "implies"):
+        if op in ("not", "and", "or", "implies", "iff"):
             args = []
             for index, arg in enumerate(node.get("args") or []):
                 compiled = self.compile_expr(arg, binders, path + ".args[" + str(index) + "]")
@@ -415,12 +459,19 @@ class _Compiler:
             if op == "not" and len(args) != 1:
                 self.fail(path + " needs exactly one operand for not")
                 return None
-            if op == "implies" and len(args) != 2:
-                self.fail(path + " needs exactly two operands for implies")
+            if op in ("implies", "iff") and len(args) != 2:
+                self.fail(path + " needs exactly two operands for " + op)
                 return None
             if op in ("and", "or") and len(args) < 2:
                 self.fail(path + " needs at least two operands")
                 return None
+            if op == "iff":
+                # The biconditional is not a node of the typed AST: it is
+                # desugared into the two implications, so that the solver
+                # and the report read one and the same formula.
+                forward = _Bool(op="implies", args=(args[0], args[1]))
+                backward = _Bool(op="implies", args=(args[1], args[0]))
+                return _Bool(op="and", args=(forward, backward))
             return _Bool(op=op, args=tuple(args))
         if op in ("eq", "lt", "le", "gt", "ge"):
             args = []
@@ -538,66 +589,54 @@ class _Compiler:
             except ValueError:
                 self.fail("rule " + rid + " has the unknown modality " + repr(modality_name))
                 continue
-            binders: dict = {}
-            binder_list: list = []
-            for binder_raw in raw.get("binders") or []:
-                if not isinstance(binder_raw, dict):
-                    self.fail("rule " + rid + " has a malformed binder")
-                    continue
-                name = str(binder_raw.get("name") or "")
-                if not name:
-                    self.fail("rule " + rid + " has a binder without a name")
-                    continue
-                domain = binder_raw.get("domain") or []
-                domain = tuple(str(v) for v in domain) if domain else None
-                if domain:
-                    value_type = ValueType(kind=ExprTypeKind.ENUM, domain=domain)
-                else:
-                    value_type = _value_type(binder_raw.get("type"), binder_raw.get("unit"))
-                binder = Binder(name=name, type=value_type, domain=domain)
-                binders[name] = binder
-                binder_list.append(binder)
+            binders, binder_list, binder_errors = self._compile_binders(
+                rid, raw.get("binders") or []
+            )
+            if binder_errors:
+                # A binder that does not declare the concept it ranges
+                # over makes the rule unusable: the rule is recorded as
+                # unresolved and never enters the rule base.
+                for message in binder_errors:
+                    self.fail(message)
+                continue
             formula = self.compile_expr(raw.get("formula"), binders, rid + ".formula")
+            if formula is None:
+                if raw.get("formula") is None:
+                    self.fail(
+                        "rule "
+                        + rid
+                        + " has no formula; the formula is the only source of a rule"
+                    )
+                continue
             activation = None
             condition = None
             scope = None
             scope_text = ""
             consequent = None
-            exceptions: list = []
+            exceptions: tuple = ()
+            defined_symbol = None
+            definition_direction = ""
             if kind is RuleKind.NORM:
-                activation = self.compile_expr(raw.get("activation"), binders, rid + ".activation")
-                condition = self.compile_expr(raw.get("condition"), binders, rid + ".condition")
-                scope = self.compile_expr(raw.get("scope"), binders, rid + ".scope")
-                if isinstance(raw.get("scope"), str):
-                    scope_text = raw["scope"]
-                    scope = None
-                consequent = self.compile_expr(raw.get("consequent"), binders, rid + ".consequent")
-                for exception_raw in raw.get("exceptions") or []:
-                    compiled = self.compile_expr(exception_raw, binders, rid + ".exceptions")
-                    if compiled is not None:
-                        exceptions.append(compiled)
-                if activation is None:
-                    self.fail("rule " + rid + " is a norm without an activation")
+                projected = self._project_norm(rid, raw, formula, modality, binders)
+                if projected is None:
                     continue
-                if consequent is None:
-                    consequent = self._consequent_of(formula)
-                if consequent is None:
-                    self.fail("rule " + rid + " is a norm without a consequent")
-                    continue
-                # The guard is the whole activation of the rule: the
-                # scope, the condition and the activation are the parts
-                # that make it bind, and the exceptions are subtracted
-                # from them.  The formula and the activation field carry
-                # the same guard, so that the solver can never lose an
-                # exception.
-                activation = self._guard_of(
-                    activation, exceptions, scope=scope, condition=condition
-                )
-                formula = self._build_norm_formula(activation, consequent, exceptions)
+                (
+                    activation,
+                    consequent,
+                    exceptions,
+                    scope,
+                    condition,
+                    scope_text,
+                ) = projected
             else:
                 if raw.get("activation") is not None:
                     self.fail("rule " + rid + " is not a norm but declares an activation")
                     continue
+                if kind is RuleKind.DEFINITION:
+                    declaration = self._definition_declaration(rid, raw, formula)
+                    if declaration is None:
+                        continue
+                    defined_symbol, definition_direction = declaration
             if formula is None:
                 continue
             evidence = []
@@ -636,47 +675,251 @@ class _Compiler:
                     validity=str(raw.get("validity") or ""),
                     unresolved=tuple(str(x) for x in (raw.get("unresolved") or [])),
                     source_refs=tuple(evidence),
+                    defined_symbol=defined_symbol,
+                    definition_direction=definition_direction or "equivalent",
                 )
             )
         return out
 
-    def _consequent_of(self, formula: Optional[Expr]) -> Optional[Expr]:
-        if formula is not None and formula.op == "implies" and len(formula.args) == 2:
-            return formula.args[1]
-        return None
+    # -- the deterministic path of a rule ----------------------------
 
-    @staticmethod
-    def _guard_of(
-        activation: Expr,
-        exceptions: list,
-        scope: Optional[Expr] = None,
-        condition: Optional[Expr] = None,
-    ) -> Expr:
-        """The activation of a norm rule.
+    def _compile_binders(self, rid: str, payload: list) -> tuple:
+        """The binders of one rule.
 
-        The scope, the condition and the activation are the parts that
-        make the rule bind, and the exceptions are subtracted from them.
-        The whole normative content of the rule lives in this one guard,
-        so that the solver never has to reconstruct how the parts
-        combine and never loses an exception.
+        An entity typed binder has to say which concept it ranges over:
+        the solver groups the case variables by that concept and never by
+        the name of the variable.  A binder without it is a compile error
+        that the repair request has to fix; the rule is never accepted
+        with a binder that does not say what it ranges over.
         """
-        parts = [part for part in (scope, condition, activation) if part is not None]
-        guard = parts[0] if len(parts) == 1 else _Bool(op="and", args=tuple(parts))
-        if exceptions:
-            negated = tuple(_Bool(op="not", args=(exception,)) for exception in exceptions)
-            exception_part = negated[0] if len(negated) == 1 else _Bool(op="or", args=negated)
-            guard = _Bool(op="and", args=(guard, exception_part))
-        return guard
+        binders: dict = {}
+        binder_list: list = []
+        errors: list = []
+        for binder_raw in payload:
+            if not isinstance(binder_raw, dict):
+                errors.append("rule " + rid + " has a malformed binder")
+                continue
+            name = str(binder_raw.get("name") or "")
+            if not name:
+                errors.append("rule " + rid + " has a binder without a name")
+                continue
+            domain = binder_raw.get("domain") or []
+            domain = tuple(str(v) for v in domain) if domain else None
+            if domain:
+                value_type = ValueType(kind=ExprTypeKind.ENUM, domain=domain)
+            else:
+                value_type = _value_type(binder_raw.get("type"), binder_raw.get("unit"))
+            concept_id = self._binder_concept(rid, name, binder_raw, value_type, errors)
+            binder = Binder(
+                name=name, type=value_type, domain=domain, concept_id=concept_id
+            )
+            binders[name] = binder
+            binder_list.append(binder)
+        return binders, binder_list, errors
 
-    @staticmethod
-    def _build_norm_formula(activation: Expr, consequent: Expr, exceptions: list) -> Expr:
-        """Build the single formula of a norm rule.
+    def _binder_concept(
+        self,
+        rid: str,
+        name: str,
+        binder_raw: dict,
+        value_type: ValueType,
+        errors: list,
+    ) -> Optional[str]:
+        """The concept a binder ranges over.
 
-        The activation already carries the scope, the condition and the
-        subtracted exceptions, so the formula is the implication of the
-        guard and the consequent.
+        The concept is stated by the model, never guessed from the name of
+        the variable.  It is the local id of the concept, so that the
+        rewrite of M2 can map it to a canonical id.
         """
-        return _Bool(op="implies", args=(activation, consequent))
+        concept = str(binder_raw.get("concept") or "").strip()
+        if not concept:
+            if value_type.kind is ExprTypeKind.ENTITY_TYPE:
+                errors.append(
+                    "rule "
+                    + rid
+                    + ": the binder "
+                    + name
+                    + " is an entity binder and must declare the concept it ranges over "
+                    + "in concept"
+                )
+            return None
+        if concept not in self.concepts:
+            errors.append(
+                "rule "
+                + rid
+                + ": the binder "
+                + name
+                + " names the concept "
+                + concept
+                + ", which is not a concept of this answer"
+            )
+            return None
+        return self.local_id(concept)
+
+    def _project_norm(
+        self,
+        rid: str,
+        raw: dict,
+        formula: Expr,
+        modality: Modality,
+        binders: dict,
+    ):
+        """The activation, the consequent and the exceptions of a norm rule.
+
+        The formula is the only semantic source.  The guard is its left
+        side, the consequent is its body read through the modality, and
+        the exceptions are the conditions that the guard subtracts.  The
+        fields the model states next to the formula are cross checked
+        against it: a field that contradicts the formula is a compile
+        error, so that the repair request can fix it instead of the rule
+        being silently read in two different ways.
+        """
+        from ..core.rewrite import render_term
+
+        if formula.op != "implies" or len(formula.args) != 2:
+            self.fail(
+                "rule "
+                + rid
+                + ": a norm rule must be an implication implies(guard, body); the formula is "
+                + "the only source of the rule"
+            )
+            return None
+        guard = formula.args[0]
+        body = formula.args[1]
+        if modality is Modality.PROHIBITION:
+            if body.op == "not" and len(body.args) == 1:
+                # The body of a prohibition is the negated behaviour and
+                # the consequent is the prohibited behaviour itself.
+                consequent = body.args[0]
+            else:
+                self.fail(
+                    "rule "
+                    + rid
+                    + ": a prohibition must be written as implies(guard, not(B)); the not has "
+                    + "to wrap the prohibited behaviour itself"
+                )
+                return None
+        else:
+            consequent = body
+        scope = None
+        scope_text = ""
+        condition = None
+        stated_activation = None
+        exceptions: list = []
+        if raw.get("scope") is not None:
+            if isinstance(raw.get("scope"), str):
+                scope_text = str(raw.get("scope") or "")
+            else:
+                scope = self.compile_expr(raw.get("scope"), binders, rid + ".scope")
+                if scope is None:
+                    return None
+        if raw.get("condition") is not None:
+            condition = self.compile_expr(raw.get("condition"), binders, rid + ".condition")
+            if condition is None:
+                return None
+        if raw.get("activation") is not None:
+            stated_activation = self.compile_expr(
+                raw.get("activation"), binders, rid + ".activation"
+            )
+            if stated_activation is None:
+                return None
+        for index, exception_raw in enumerate(raw.get("exceptions") or []):
+            compiled = self.compile_expr(
+                exception_raw, binders, rid + ".exceptions[" + str(index) + "]"
+            )
+            if compiled is None:
+                return None
+            exceptions.append(compiled)
+        for label, expr in (
+            ("scope", scope),
+            ("condition", condition),
+            ("activation", stated_activation),
+        ):
+            if expr is not None and not _holds_conjunct(guard, expr):
+                self.fail(
+                    "rule "
+                    + rid
+                    + ": the "
+                    + label
+                    + " is not part of the guard of the formula; the formula is the only "
+                    + "source of the rule"
+                )
+                return None
+        for exception in exceptions:
+            if not _holds_conjunct(guard, _not(exception)):
+                self.fail(
+                    "rule "
+                    + rid
+                    + ": the exception is not subtracted from the guard of the formula; write "
+                    + "the formula as implies(and(guard, not(exception)), body)"
+                )
+                return None
+        if raw.get("consequent") is not None:
+            stated = self.compile_expr(raw.get("consequent"), binders, rid + ".consequent")
+            if stated is None:
+                return None
+            if render_term(stated) != render_term(consequent):
+                self.fail(
+                    "rule "
+                    + rid
+                    + ": the consequent does not agree with the body of the formula; the "
+                    + "consequent of a prohibition is the prohibited behaviour itself"
+                )
+                return None
+        return (
+            guard,
+            consequent,
+            tuple(_exceptions_of(guard)),
+            scope,
+            condition,
+            scope_text,
+        )
+
+    def _definition_declaration(self, rid: str, raw: dict, formula: Expr):
+        """The symbol a definition defines and the direction of the definition.
+
+        A definition states explicitly what it defines and in which
+        direction.  It is never guessed from the shape of the formula: a
+        composite definition mentions more than one symbol and would be
+        lost by such a heuristic.
+        """
+        from ..core.rewrite import collect_symbols
+
+        defined = str(raw.get("defined_symbol") or "").strip()
+        if not defined:
+            self.fail(
+                "rule "
+                + rid
+                + ": a definition must state the symbol it defines in defined_symbol"
+            )
+            return None
+        if defined not in self.concepts:
+            self.fail(
+                "rule "
+                + rid
+                + ": the defined symbol "
+                + defined
+                + " is not a concept of this answer"
+            )
+            return None
+        direction = str(raw.get("direction") or "").strip().lower()
+        if direction not in ("equivalent", "implies", "disjoint"):
+            self.fail(
+                "rule "
+                + rid
+                + ": a definition must state its direction (equivalent, implies or disjoint)"
+            )
+            return None
+        symbols: set = set()
+        collect_symbols(formula, symbols)
+        if self.local_id(defined) not in symbols:
+            self.fail(
+                "rule "
+                + rid
+                + ": the formula of the definition does not mention the symbol it defines"
+            )
+            return None
+        return self.local_id(defined), direction
 
 
 def compile_bundle(clause: AtomicClause, payload: dict, role: str = "A"):

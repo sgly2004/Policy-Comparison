@@ -62,7 +62,7 @@ def _answer(**overrides):
                 "kind": "norm",
                 "modality": "O",
                 "name": "100万元以上必须公开招标",
-                "binders": [{"name": "x", "type": "entity_type"}],
+                "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
                 "formula": {
                     "op": "implies",
                     "args": [
@@ -137,6 +137,11 @@ def test_a_quote_that_is_not_in_the_source_is_refused(clause):
 def test_the_modality_is_kept(clause):
     payload = _answer()
     payload["rules"][0]["modality"] = "F"
+    # a prohibition states the negated behaviour in the formula itself
+    payload["rules"][0]["formula"]["args"][1] = {
+        "op": "not",
+        "args": [payload["rules"][0]["consequent"]],
+    }
     bundle, errors = compile_bundle(clause, payload, role="A")
     assert errors == []
     assert bundle.rules[0].modality.value == "F"
@@ -147,6 +152,15 @@ def test_an_exception_is_folded_into_the_activation(clause):
     payload["rules"][0]["exceptions"] = [
         {"op": "lit", "value": True, "type": "bool"}
     ]
+    # the exception is subtracted from the guard of the formula, because
+    # the formula is the only source of the rule
+    payload["rules"][0]["formula"]["args"][0] = {
+        "op": "and",
+        "args": [
+            payload["rules"][0]["activation"],
+            {"op": "not", "args": [{"op": "lit", "value": True, "type": "bool"}]},
+        ],
+    }
     bundle, errors = compile_bundle(clause, payload, role="A")
     assert errors == []
     assert bundle.rules[0].exceptions

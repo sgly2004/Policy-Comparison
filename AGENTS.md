@@ -4,6 +4,8 @@
 用户明确授权结束旧 #1–#7 并以 V2 替代；关闭表示 superseded/not planned，不表示旧验收达标。历史代码、数据、证据与报告不得销毁。以 [Doc/V2-Architecture.md](Doc/V2-Architecture.md)、总任务 [#8](https://github.com/sgly2004/Policy-Comparison/issues/8) 和四模块 [#9](https://github.com/sgly2004/Policy-Comparison/issues/9) / [#10](https://github.com/sgly2004/Policy-Comparison/issues/10) / [#11](https://github.com/sgly2004/Policy-Comparison/issues/11) / [#12](https://github.com/sgly2004/Policy-Comparison/issues/12) 正文及最新审查意见为执行合同。旧 M0–M5、E1–E7、#7 验收和旧 Doc 仅供历史参考，不再约束本轮；以下可靠性硬门继续适用。
 
 ## 1. 不得擅自变更任务
+
+按 #8–#12 的「去冗余原则」修复已发现的缺陷。复用统一公式、概念操作、逻辑编码和 Optimizer，保留历史快照与完整实验证据。本地运行回归与验收。
 用户原话：
 
 > 不要跟我说简化、MVP、Demo等等，没有理由简化，我从来没允许过简化。不要跟我说“诚实的说还没做完”、“还不能算”，没做完那就做，做不了就说阻塞的点，我从来没允许过没跑完，没完成验收就停止的，从来没有。
@@ -14,7 +16,7 @@
 ## 2. 执行—独立验收—修复循环
 1. 开始前读取 #8–#12 及架构文档、原代码和上游参考，逐 ID 建立实现/证据清单。总任务先定共享契约、RunStore 和唯一入口，四模块围绕主线协同开发；不以分别完成四份报告为目标。
 2. 编写正负回归测试；使用真实后端、多类型开发样本运行完整四模块，独立检查实际输入、模型请求、原始响应、参数、概念、规则、SMT 公式、witness、补丁与持久化，确认不同业务输入会产生不同结果，确认实际调用和下游消费。发现错误先修复并重验，再正式长跑。mock 仅单元测试。
-3. 每次实验唯一不可变 run_id、独占目录、完整 fingerprint（commit/dirty diff、数据/文档/样本 hash、模型、prompt/schema、encoder、配置/边界/预算）；每次真实请求/响应、失败、每条 Item/查询/补丁完成即时事务或原子落盘，append-only event。禁止覆盖旧 run，禁止两个 writer、旧进程晚写；不同配置新 run，resume 严格匹配身份，只继续未完成步骤；不能仅因样本数量相同复用。缓存按完整请求身份，实际新增和历史回放成本区分。服务中断不能静默降级。CI 故障注入覆盖 crash/resume、并发、截断、晚写、错配、缺组、实际 solver 未运行、错误 PASS。未授权资源不消耗。
+3. 每次实验唯一不可变 run_id、独占目录、完整 fingerprint（commit/dirty diff、数据/文档/样本 hash、模型、prompt/schema、encoder、配置/边界/预算）；每次真实请求/响应、失败、每条 Item/查询/补丁完成即时事务或原子落盘，append-only event。禁止覆盖旧 run，禁止两个 writer、旧进程晚写；不同配置新 run，resume 严格匹配身份，只继续未完成步骤；不能仅因样本数量相同复用。缓存按完整请求身份，实际新增和历史回放成本区分。服务中断不能静默降级。本地故障注入覆盖 crash/resume、并发、截断、晚写、错配、缺组、实际 solver 未运行、错误 PASS。未授权资源不消耗。
 4. 正式同一完整采购域端到端运行，所有输入、目标和结果对账；保留 K0/Kf/Kfinal、F0/Ff、C0/Cfinal 快照与检查、所有阶段、失败、unknown/unsupported、成本及原文证据。旧核验/业务标签只在输出冻结后用于比较；人工金标不是工程联调前置条件；模型审查不能冒充人工真值。不要通过过滤困难条款提高指标。修订有证据方可写入共享知识，不能以反例消失作正确性。真实缺口保留。
 5. 验收从原始产物推导，区分 Execution/Engineering/Research。不能以 exit=0、文件存在、测试收集数、同一 unsupported、两后端对同一错误 IR 一致或 summary 自报为通过。独立验收者复核源码/实际参数、重算指标、对账和重放。发现问题定位、修复、重跑，保留负结果和历史产物。最终业务结果由 ChatGPT 独立审查、必要时由用户/业务人员确认。Coding Agent 完成工程测试和证据提交，不自行给新差异标 confirmed/false、不额外跑最终 LLM judge、不自报业务 precision/recall 或通过。外部审查反馈后再有依据地修复，业务指标待外部评价，不阻塞工程交付。只有用户授权关闭。
 6. 真正外部阻塞时，报告具体 ID、命令、错误、已尝试解决、缺失资源/权限/数据、请求用户提供什么，非阻塞工作继续。代码错误不是外部阻塞；不无限重试、不绕权限。

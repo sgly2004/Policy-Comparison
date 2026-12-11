@@ -2,16 +2,24 @@
 
 The second formalisation never sees the rules of the first one.  The two
 rule sets are compared in the shared symbol space, and the comparison is
-mathematical: two satisfiability queries decide, in both directions,
-whether one of the two rule sets entails the other.
+mathematical.
 
-    SAT(B and A and not B_rule)  -- the first version does not entail the second
-    SAT(B and B_rule and not A)  -- the second version does not entail the first
+The object of the comparison is the *whole rule set of one clause*: every
+rule of the current snapshot that the clause produced and every rule of
+the independent formalisation are combined into one joint formula per
+side, F_A and F_V, and the two real directions decide the equivalence:
+
+    SAT(B and F_A and not F_V)  -- the first version does not entail the second
+    SAT(B and F_V and not F_A)  -- the second version does not entail the first
 
 Two unsatisfiable answers mean that the two versions are logically
 equivalent under the shared background B.  A satisfiable answer produces a
 distinguishing counterexample: a concrete fact on which the two versions
 disagree.
+
+The rules are never paired one by one: a rule that only one side produced
+never disappears, and the rules under comparison are never pre-loaded into
+the background, so that the comparison cannot justify itself.
 
 The reference is the answer verifier of AWS ARc (arXiv 2511.09008,
 section 3.2): two independent formalisations are compared by logic and not
@@ -19,13 +27,14 @@ by text.  The background here is the shared knowledge base, never the
 conclusion of an earlier run.
 """
 from __future__ import annotations
-
 from typing import Optional, Sequence
 
-from ..core.logic import Rule
-from ..core.records import CheckResult, KnowledgeSnapshot, LocalBundle
-from ..core.types import Modality, RuleKind
-from ..core.rewrite import rewrite_rules
+import z3
+
+from ..core.logic import Rule, norm_projection
+from ..core.records import CheckResult, KnowledgeSnapshot, LocalBundle, Witness
+from ..core.rewrite import render_term, rewrite_rules
+from ..core.types import RuleKind
 from .encode import Encoder, UnsupportedFragment
 from .solver import STATUS_SAT, STATUS_UNSAT, STATUS_UNSUPPORTED, Z3Solver
 
@@ -61,14 +70,43 @@ def _mapping_of(snapshot: KnowledgeSnapshot) -> tuple:
     argument_maps: dict = {}
     for record in snapshot.local_to_canonical:
         mapping[record.local_id] = record.canonical_id
-        if record.argument_mapping is not None and record.argument_mapping.lhs_params:
-            argument_maps[record.local_id] = dict(
-                zip(
-                    record.argument_mapping.lhs_params,
-                    record.argument_mapping.rhs_params,
-                )
-            )
+    argument_maps = _argument_permutations(snapshot)
     return mapping, argument_maps
+
+
+def _argument_permutations(snapshot: KnowledgeSnapshot) -> dict:
+    """The argument permutations of the local symbols of the snapshot.
+
+    The judgement names the parameters of the two symbols; the rewrite
+    needs the positions.  A permutation that cannot be recovered from the
+    canonical signature is not applied: a wrong order would silently
+    change the meaning of a rule.
+    """
+    out: dict = {}
+    for record in snapshot.local_to_canonical:
+        mapping = record.argument_mapping
+        if mapping is None or not mapping.lhs_params:
+            continue
+        if not record.canonical_id:
+            continue
+        canonical = snapshot.concept(record.canonical_id)
+        if canonical is None or canonical.signature is None:
+            continue
+        names = [param.name for param in canonical.signature.params]
+        permutation: dict = {}
+        complete = True
+        for index, lhs_name in enumerate(mapping.lhs_params):
+            if index >= len(mapping.rhs_params):
+                complete = False
+                break
+            target = mapping.rhs_params[index]
+            if target not in names:
+                complete = False
+                break
+            permutation[index] = names.index(target)
+        if complete and permutation:
+            out[record.local_id] = permutation
+    return out
 
 
 def _symbols_of(rule: Rule) -> set:
@@ -87,328 +125,572 @@ def _unbound(rule: Rule, snapshot: KnowledgeSnapshot) -> bool:
     return False
 
 
-def _consequent_symbol(rule: Rule) -> str:
-    """The symbol of the consequent of a rule, when it has one."""
-    if rule.consequent is None:
-        return ""
-    if rule.consequent.op == "apply":
-        return rule.consequent.symbol_id
-    if rule.consequent.op == "not" and rule.consequent.args:
-        inner = rule.consequent.args[0]
-        if inner.op == "apply":
-            return inner.symbol_id
-    return ""
+def _snapshot_rules_by_item(snapshot: KnowledgeSnapshot) -> dict:
+    """The rules of the current snapshot, aggregated by their item.
+
+    The provenance of a rule is the item it was formalised from.  The
+    aggregation is what makes the fidelity recheck read the rules of the
+    *current* knowledge base and not the rules of the first run.
+    """
+    out: dict = {}
+    for rule in list(snapshot.i_norms) + list(snapshot.e_norms):
+        for item_id in rule.item_ids:
+            out.setdefault(item_id, []).append(rule)
+    return out
 
 
-def _activation_symbol(rule: Rule) -> str:
-    if rule.activation is None:
-        return ""
-    if rule.activation.op == "apply":
-        return rule.activation.symbol_id
+def _modality_conflict(rules_a: Sequence[Rule], rules_b: Sequence[Rule]):
+    """Two rules with the same content and a different modality.
+
+    The rule that carries the same condition and the same consequence
+    on both sides, but a different normative force, is a disagreement
+    about the modality.  The solver compares the content of the rule
+    sets and cannot see that difference, so it is detected before the
+    comparison and reported with its own disposition.
+    """
+    def signature(rule: Rule) -> tuple:
+        try:
+            guard, consequent = norm_projection(rule)
+        except ValueError:
+            return ("", "")
+        return (render_term(guard), render_term(consequent))
+
+    by_content_a: dict = {}
+    for rule in rules_a:
+        by_content_a.setdefault(signature(rule), rule)
+    for rule in rules_b:
+        other = by_content_a.get(signature(rule))
+        if other is None:
+            continue
+        if other.modality is rule.modality:
+            continue
+        return (
+            other,
+            rule,
+            "the two rules state the same condition and the same consequence",
+        )
+    return None
+
+
+def _binder_mismatch(rules_a: Sequence[Rule], rules_b: Sequence[Rule]) -> str:
+    """Whether the two sides bind the same binder to different concepts.
+
+    Two sides that talk about different objects cannot be compared; the
+    reason is the missing binding and not a missing rule.
+    """
+    concepts_a: dict = {}
+    for rule in rules_a:
+        for binder in rule.binders:
+            concepts_a.setdefault(binder.name, set()).add(binder.concept_id)
+    concepts_b: dict = {}
+    for rule in rules_b:
+        for binder in rule.binders:
+            concepts_b.setdefault(binder.name, set()).add(binder.concept_id)
+    for name in sorted(set(concepts_a) & set(concepts_b)):
+        left = {c for c in concepts_a[name] if c}
+        right = {c for c in concepts_b[name] if c}
+        if left and right and left != right:
+            return (
+                "the two versions bind the variable "
+                + name
+                + " to different concepts ("
+                + ", ".join(sorted(left))
+                + " against "
+                + ", ".join(sorted(right))
+                + "), so they do not talk about the same object"
+            )
     return ""
 
 
 def check_equivalence(
     snapshot: KnowledgeSnapshot,
-    bundles_a: Sequence[LocalBundle],
-    bundles_b: Sequence[LocalBundle],
+    bundles_a: Sequence[LocalBundle] = (),
+    bundles_b: Sequence[LocalBundle] = (),
     *,
     mapping: dict,
     solver: Z3Solver,
     artifact_dir=None,
+    items: Optional[Sequence[str]] = None,
 ) -> list:
-    """Compare the two independent formalisations of every item."""
+    """Compare the two independent formalisations of every item.
+
+    The A side of the comparison is read from the *current* snapshot: the
+    rules are aggregated by the item provenance of the rules, so that a
+    rule that the optimiser revised really enters the fidelity recheck.
+    The V side stays the original independent version and is realigned
+    through the current mapping; the A rules are never copied into it.
+
+    The items of the comparison are the frozen union of the items of the
+    snapshot, of the two formalisations and of the explicit list, so that
+    an item that only one side produced never disappears.
+    """
     results: list = []
     by_item_a = {bundle.item_id: bundle for bundle in bundles_a}
     by_item_b = {bundle.item_id: bundle for bundle in bundles_b}
-    shared = _background_constraints(snapshot)
-    session = solver.session(shared, name="equivalence")
+    snapshot_rules = _snapshot_rules_by_item(snapshot)
     a_mapping, a_argument_maps = _mapping_of(snapshot)
-    for item_id in sorted(set(by_item_a) & set(by_item_b)):
-        bundle_a = by_item_a[item_id]
-        bundle_b = by_item_b[item_id]
-        # Both versions are compared in the canonical symbol space: the
-        # rules of role A are rewritten with the mapping of the snapshot,
-        # the rules of role B with the alignment view.
-        rules_a = _canonical_rules(bundle_a, a_mapping, a_argument_maps)
-        rules_a = [r for r in rules_a if r.kind is RuleKind.NORM]
-        rules_b = _canonical_rules(bundle_b, mapping)
-        rules_b = [r for r in rules_b if r.kind is RuleKind.NORM]
-        if not rules_a and not rules_b:
-            results.append(
-                CheckResult(
-                    query_id="eq:" + item_id,
-                    type="equivalence",
-                    snapshot_hash=snapshot.hash(),
-                    status="unsupported",
-                    disposition="not_comparable",
-                    note="neither version produced a normative rule",
-                    phase="fidelity",
-                )
+    item_ids = set(snapshot_rules)
+    item_ids |= set(by_item_a)
+    item_ids |= set(by_item_b)
+    if items:
+        item_ids |= set(items)
+    for item_id in sorted(item_ids):
+        results.append(
+            _compare_item(
+                item_id,
+                snapshot,
+                snapshot_rules.get(item_id, []),
+                by_item_a.get(item_id),
+                by_item_b.get(item_id),
+                a_mapping,
+                a_argument_maps,
+                mapping,
+                solver,
             )
-            continue
-        results.extend(
-            _compare_item(item_id, rules_a, rules_b, snapshot, session, solver)
         )
     return results
 
 
-def _compare_item(item_id: str, rules_a, rules_b, snapshot, session, solver) -> list:
-    out: list = []
-    # A rule of role A whose symbol was never normalised is not
-    # comparable either: it stays a diagnostic, never a silent pass.
-    unbound_a = [r for r in rules_a if _unbound(r, snapshot)]
-    rules_a = [r for r in rules_a if not _unbound(r, snapshot)]
-    used: set = set()
-    for rule_a in rules_a:
-        symbol = _consequent_symbol(rule_a)
-        candidates = [
-            rule_b
-            for rule_b in rules_b
-            if rule_b.rule_id not in used
-            and _consequent_symbol(rule_b) == symbol
-        ]
-        if candidates:
-            rule_b = candidates[0]
-        else:
-            # The two versions do not use the same consequent symbol.
-            # They are still the same obligation of the same clause, so
-            # they are paired by their order; the difference of the
-            # symbols is then decided by the solver, and an unbound
-            # symbol is reported as a missing binding.
-            leftovers = [r for r in rules_b if r.rule_id not in used]
-            if not leftovers:
-                out.append(
-                    CheckResult(
-                        query_id="eq:" + item_id + ":" + rule_a.rule_id,
-                        type="equivalence",
-                        snapshot_hash=snapshot.hash(),
-                        status="unsupported",
-                        disposition="missing_expression",
-                        all_input_rule_ids=(rule_a.rule_id,),
-                        target_rule_id=rule_a.rule_id,
-                        target_item_ids=(item_id,),
-                        phase="fidelity",
-                        note="the independent formalisation has no rule for this obligation",
-                    )
-                )
-                continue
-            rule_b = leftovers[0]
-        used.add(rule_b.rule_id)
-        if _unbound(rule_b, snapshot):
-            # the two versions are there, but they do not share the
-            # concept library: the comparison is not possible, and the
-            # reason is the missing binding, not a missing rule
-            out.append(
-                CheckResult(
-                    query_id="eq:" + item_id + ":" + rule_a.rule_id,
-                    type="equivalence",
-                    snapshot_hash=snapshot.hash(),
-                    status="unsupported",
-                    disposition="not_aligned",
-                    all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-                    target_rule_id=rule_a.rule_id,
-                    target_item_ids=(item_id,),
-                    phase="fidelity",
-                    note="the independent formalisation uses a symbol that the shared concept library does not contain",
-                )
-            )
-            continue
-        if rule_a.modality is not rule_b.modality:
-            out.append(
-                CheckResult(
-                    query_id="eq:" + item_id + ":" + rule_a.rule_id,
-                    type="equivalence",
-                    snapshot_hash=snapshot.hash(),
-                    status="unknown",
-                    disposition="modality_disagreement",
-                    all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-                    target_rule_id=rule_a.rule_id,
-                    target_item_ids=(item_id,),
-                    phase="fidelity",
-                    note=(
-                        "the two formalisations disagree on the modality: "
-                        + rule_a.modality.value
-                        + " against "
-                        + rule_b.modality.value
-                    ),
-                )
-            )
-            continue
-        out.append(_compare_rules(item_id, rule_a, rule_b, snapshot, session, solver))
-    for rule_b in rules_b:
-        if rule_b.rule_id in used or not _unbound(rule_b, snapshot):
-            continue
-        out.append(
-            CheckResult(
-                query_id="eq:" + item_id + ":" + rule_b.rule_id,
-                type="equivalence",
-                snapshot_hash=snapshot.hash(),
-                status="unsupported",
-                disposition="not_aligned",
-                all_input_rule_ids=(rule_b.rule_id,),
-                target_rule_id=rule_b.rule_id,
-                target_item_ids=(item_id,),
-                phase="fidelity",
-                note="the independent formalisation uses a symbol that the shared concept library does not contain",
-            )
-        )
-    for rule_a in unbound_a:
-        out.append(
-            CheckResult(
-                query_id="eq:" + item_id + ":" + rule_a.rule_id,
-                type="equivalence",
-                snapshot_hash=snapshot.hash(),
-                status="unsupported",
-                disposition="not_aligned",
-                all_input_rule_ids=(rule_a.rule_id,),
-                target_rule_id=rule_a.rule_id,
-                target_item_ids=(item_id,),
-                phase="fidelity",
-                note="the main formalisation uses a symbol that the shared concept library does not contain",
-            )
-        )
-    return out
+def _compare_item(
+    item_id: str,
+    snapshot: KnowledgeSnapshot,
+    snapshot_rules: list,
+    bundle_a,
+    bundle_b,
+    a_mapping: dict,
+    a_argument_maps: dict,
+    mapping: dict,
+    solver: Z3Solver,
+) -> CheckResult:
+    """Compare the whole rule set of one item in the two directions."""
+    query_id = "eq:" + item_id
+    base = {
+        "query_id": query_id,
+        "type": "equivalence",
+        "snapshot_hash": snapshot.hash(),
+        "target_item_ids": (item_id,),
+        "phase": "fidelity",
+        "solver_version": solver.version,
+    }
+    limitations: list = []
 
-
-def _compare_rules(item_id, rule_a, rule_b, snapshot, session, solver) -> CheckResult:
-    """The two directions of the equivalence check of one pair of rules."""
-    query_id = "eq:" + item_id + ":" + rule_a.rule_id + ":" + rule_b.rule_id
-    try:
-        encoder = Encoder(
-            snapshot,
-            rules=[rule_a, rule_b],
-            name=query_id,
+    # The main side: the rules of the current snapshot, aggregated by the
+    # item provenance of the rules.
+    rules_a = list(snapshot_rules)
+    if not rules_a and bundle_a is not None:
+        # The snapshot carries no rule for this item: the formalisation of
+        # role A is used, rewritten into the canonical space.  The
+        # fallback is recorded, never silent.
+        rules_a = _canonical_rules(bundle_a, a_mapping, a_argument_maps)
+        limitations.append(
+            "the snapshot carries no rule for this item, so the rules of the role A "
+            "formalisation were used instead"
         )
-        encoder.build()
-        terms = {
-            "A:activation": encoder.encode(rule_a.activation),
-            "A:consequent": encoder.encode(rule_a.consequent),
-            "B:activation": encoder.encode(rule_b.activation),
-            "B:consequent": encoder.encode(rule_b.consequent),
-        }
-        formula_a = encoder.encode(rule_a.formula)
-        formula_b = encoder.encode(rule_b.formula)
-    except UnsupportedFragment as exc:
+    # The independent side: the original independent version, realigned
+    # through the current mapping.
+    rules_b = _canonical_rules(bundle_b, mapping) if bundle_b is not None else []
+
+    if bundle_b is None:
         return CheckResult(
-            query_id=query_id,
-            type="equivalence",
-            snapshot_hash=snapshot.hash(),
+            **base,
+            status="unsupported",
+            disposition="missing_independent_version",
+            note="the independent formalisation of this item is missing",
+            limitations=tuple(limitations),
+        )
+    if bundle_b.status == "failed":
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="independent_failed",
+            note=(
+                "the independent formalisation of this item failed: "
+                + (bundle_b.error or "the reason was not recorded")
+            ),
+            limitations=tuple(limitations),
+        )
+    if bundle_a is not None and bundle_a.status == "failed":
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="main_failed",
+            note=(
+                "the main formalisation of this item failed: "
+                + (bundle_a.error or "the reason was not recorded")
+            ),
+            limitations=tuple(limitations),
+        )
+    if not rules_a and not rules_b:
+        # A clause that is not normative and a clause whose formalisation
+        # failed completely are two different things.
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="non_normative",
+            note="neither version produced a rule for this clause",
+            limitations=tuple(limitations),
+        )
+
+    unbound_b = [rule for rule in rules_b if _unbound(rule, snapshot)]
+    if unbound_b:
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="not_aligned",
+            all_input_rule_ids=tuple(rule.rule_id for rule in unbound_b),
+            note=(
+                "the independent formalisation uses a symbol that the shared "
+                "concept library does not contain"
+            ),
+            limitations=tuple(limitations),
+        )
+    mismatch = _binder_mismatch(rules_a, rules_b)
+    if mismatch:
+        return CheckResult(
+            **base,
+            status="unsupported",
+            disposition="not_comparable",
+            all_input_rule_ids=tuple(rule.rule_id for rule in rules_a + rules_b),
+            note=mismatch,
+            limitations=tuple(limitations),
+        )
+
+    # The two sides may agree on the content of a rule and disagree on
+    # its normative force.  That is a disagreement about the modality,
+    # not a difference of the content, and it is reported as such: the
+    # solver compares the content, and it cannot see the modality.
+    modality_conflict = _modality_conflict(rules_a, rules_b)
+    if modality_conflict is not None:
+        left, right, detail = modality_conflict
+        return CheckResult(
+            **base,
+            status="unknown",
+            disposition="modality_disagreement",
+            all_input_rule_ids=tuple(sorted({left.rule_id, right.rule_id})),
+            target_rule_id=left.rule_id,
+            note=(
+                "the two formalisations disagree on the modality: "
+                + left.modality.value
+                + " against "
+                + right.modality.value
+                + " ("
+                + detail
+                + ")"
+            ),
+            limitations=tuple(limitations),
+        )
+
+    encoder = Encoder(snapshot, rules=list(rules_a) + list(rules_b), name=query_id)
+    set_a = encoder.rule_set_constraints(rules_a)
+    set_b = encoder.rule_set_constraints(rules_b)
+    omitted = list(set_a.omitted) + list(set_b.omitted)
+    if omitted:
+        return CheckResult(
+            **base,
             status="unsupported",
             disposition="unsupported",
-            all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-            target_rule_id=rule_a.rule_id,
-            target_item_ids=(item_id,),
-            phase="fidelity",
-            note=exc.reason + " " + exc.detail,
+            all_input_rule_ids=tuple(rule_id for rule_id, _ in omitted),
+            note=(
+                "the fragment of the following rules is not supported: "
+                + "; ".join(rule_id + ": " + why for rule_id, why in omitted[:5])
+            ),
+            limitations=tuple(limitations),
         )
+
+    # The background of the comparison: the shared knowledge without the
+    # elements of the item under comparison, so that the comparison cannot
+    # justify itself with the rules it compares.
+    background, omitted_background = encoder.background_constraints(
+        exclude_items=(item_id,)
+    )
+    unsupported_background = [
+        entry for entry in omitted_background if entry[2] == "unsupported"
+    ]
+    if unsupported_background:
+        limitations.append(
+            str(len(unsupported_background))
+            + " background elements could not be encoded and are therefore not part "
+            + "of the background of this comparison: "
+            + ", ".join(entry[0] for entry in unsupported_background[:10])
+        )
+
+    session = solver.session(background, name="equivalence:" + item_id)
+    terms = _rule_terms(list(rules_a) + list(rules_b), encoder)
+    calls = 0
+    timing = 0.0
+
+    background_status = session.check(query_id + ":background", terms=terms)
+    calls += 1
+    timing += background_status.timing_ms
+    if background_status.status != STATUS_SAT:
+        return CheckResult(
+            **base,
+            status=background_status.status,
+            disposition="inconsistent_background",
+            all_input_rule_ids=_all_inputs(rules_a, rules_b, background),
+            replay_status=(
+                "replayed" if background_status.replayed else "failed"
+            ),
+            solver_calls=calls,
+            timing_ms=timing,
+            smt2_path=background_status.smt2_path,
+            unsat_core=tuple(background_status.core),
+            note=(
+                "the shared background theory is not satisfiable, so no conclusion "
+                "can be drawn about the two versions"
+            ),
+            limitations=tuple(limitations),
+        )
+
+    main_status = session.check(
+        query_id + ":main", extra=list(set_a.constraints), terms=terms
+    )
+    independent_status = session.check(
+        query_id + ":independent", extra=list(set_b.constraints), terms=terms
+    )
+    calls += 2
+    timing += main_status.timing_ms + independent_status.timing_ms
+    if main_status.status != STATUS_SAT:
+        return CheckResult(
+            **base,
+            status=main_status.status,
+            disposition="inconsistent_main",
+            all_input_rule_ids=_all_inputs(rules_a, rules_b, background),
+            replay_status="replayed" if main_status.replayed else "failed",
+            solver_calls=calls,
+            timing_ms=timing,
+            smt2_path=main_status.smt2_path,
+            unsat_core=tuple(main_status.core),
+            note=(
+                "the rule set of the current snapshot is not satisfiable under the "
+                "shared background, so it cannot be compared"
+            ),
+            limitations=tuple(limitations),
+        )
+    if independent_status.status != STATUS_SAT:
+        return CheckResult(
+            **base,
+            status=independent_status.status,
+            disposition="inconsistent_independent",
+            all_input_rule_ids=_all_inputs(rules_a, rules_b, background),
+            replay_status=(
+                "replayed" if independent_status.replayed else "failed"
+            ),
+            solver_calls=calls,
+            timing_ms=timing,
+            smt2_path=independent_status.smt2_path,
+            unsat_core=tuple(independent_status.core),
+            note=(
+                "the rule set of the independent formalisation is not satisfiable "
+                "under the shared background, so it cannot be compared"
+            ),
+            limitations=tuple(limitations),
+        )
+
+    # The two real directions.
     forward = session.check(
-        query_id + ":A-not-B",
-        extra=[("rule:" + rule_a.rule_id, formula_a)],
-        goal=z3_not(formula_b),
+        query_id + ":main-not-independent",
+        extra=list(set_a.constraints),
+        goal=z3.Not(set_b.conjunction()),
         terms=terms,
     )
     backward = session.check(
-        query_id + ":B-not-A",
-        extra=[("rule:" + rule_b.rule_id, formula_b)],
-        goal=z3_not(formula_a),
+        query_id + ":independent-not-main",
+        extra=list(set_b.constraints),
+        goal=z3.Not(set_a.conjunction()),
         terms=terms,
     )
+    calls += 2
+    timing += forward.timing_ms + backward.timing_ms
+
+    # A permission is compared by its own semantics: the other side must
+    # not forbid what this side permits.
+    permission_note, permission_calls, permission_timing, permission_outcome = (
+        _permission_checks(session, query_id, set_a, set_b, terms)
+    )
+    calls += permission_calls
+    timing += permission_timing
+    if permission_note:
+        limitations.append(permission_note)
+
+    formula_hash = encoder.formula_hash(
+        [term for _, term in background]
+        + [term for _, term in set_a.constraints]
+        + [term for _, term in set_b.constraints]
+    )
+    inputs = _all_inputs(rules_a, rules_b, background)
+    target_rule_id = ""
+    if rules_a:
+        target_rule_id = rules_a[0].rule_id
+    elif rules_b:
+        target_rule_id = rules_b[0].rule_id
+
     if forward.status == STATUS_SAT or backward.status == STATUS_SAT:
         distinguishing = forward if forward.status == STATUS_SAT else backward
+        note = (
+            "the two versions of this clause are distinguishable under the shared "
+            "background: a model satisfies one rule set and not the other"
+        )
+        if permission_note:
+            note = note + "; " + permission_note
         return CheckResult(
-            query_id=query_id,
-            type="equivalence",
-            snapshot_hash=snapshot.hash(),
+            **base,
             status="sat",
             disposition="not_equivalent",
-            all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-            formula_hash=encoder.query.formula_hash,
+            all_input_rule_ids=inputs,
+            formula_hash=formula_hash,
             witness=_witness(distinguishing),
             replay_status="replayed" if distinguishing.replayed else "failed",
-            target_rule_id=rule_a.rule_id,
-            target_item_ids=(item_id,),
-            solver_version=solver.version,
-            solver_calls=2,
-            timing_ms=forward.timing_ms + backward.timing_ms,
-            phase="fidelity",
-            note="the two formalisations are distinguishable under the shared background",
+            target_rule_id=target_rule_id,
+            solver_calls=calls,
+            timing_ms=timing,
+            smt2_path=distinguishing.smt2_path,
+            note=note,
+            limitations=tuple(limitations),
         )
     if forward.status == STATUS_UNSAT and backward.status == STATUS_UNSAT:
+        if permission_outcome is not None:
+            # a permission that the other side forbids is a difference of
+            # its own kind: the two versions are not equivalent
+            return CheckResult(
+                **base,
+                status=permission_outcome.status,
+                disposition="not_equivalent" if permission_outcome.status == STATUS_UNSAT else "unknown",
+                all_input_rule_ids=inputs,
+                formula_hash=formula_hash,
+                unsat_core=tuple(permission_outcome.core),
+                replay_status=(
+                    "replayed" if permission_outcome.replayed else "failed"
+                ),
+                target_rule_id=target_rule_id,
+                solver_calls=calls,
+                timing_ms=timing,
+                smt2_path=permission_outcome.smt2_path,
+                note=permission_note,
+                limitations=tuple(limitations),
+            )
         return CheckResult(
-            query_id=query_id,
-            type="equivalence",
-            snapshot_hash=snapshot.hash(),
+            **base,
             status="unsat",
             disposition="equivalent",
-            all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-            formula_hash=encoder.query.formula_hash,
-            replay_status="replayed" if forward.replayed and backward.replayed else "failed",
-            target_rule_id=rule_a.rule_id,
-            target_item_ids=(item_id,),
-            solver_version=solver.version,
-            solver_calls=2,
-            timing_ms=forward.timing_ms + backward.timing_ms,
-            phase="fidelity",
-            note="the two formalisations are logically equivalent under the shared background",
+            unsat_core=tuple(dict.fromkeys((*forward.core, *backward.core))),
+            all_input_rule_ids=inputs,
+            formula_hash=formula_hash,
+            replay_status=(
+                "replayed"
+                if forward.replayed and backward.replayed
+                else "failed"
+            ),
+            target_rule_id=target_rule_id,
+            solver_calls=calls,
+            timing_ms=timing,
+            smt2_path=forward.smt2_path,
+            note=(
+                "the two versions of this clause are logically equivalent under the "
+                "shared background"
+            ),
+            limitations=tuple(limitations),
         )
+    undecided = backward if forward.status == STATUS_UNSAT else forward
     return CheckResult(
-        query_id=query_id,
-        type="equivalence",
-        snapshot_hash=snapshot.hash(),
-        status=forward.status if forward.status != STATUS_UNSUPPORTED else backward.status,
+        **base,
+        status=undecided.status,
         disposition="unknown",
-        all_input_rule_ids=(rule_a.rule_id, rule_b.rule_id),
-        formula_hash=encoder.query.formula_hash,
-        target_rule_id=rule_a.rule_id,
-        target_item_ids=(item_id,),
-        solver_version=solver.version,
-        solver_calls=2,
-        timing_ms=forward.timing_ms + backward.timing_ms,
-        phase="fidelity",
-        note="the solver could not decide the equivalence: "
-        + (forward.reason or backward.reason),
+        all_input_rule_ids=inputs,
+        formula_hash=formula_hash,
+        target_rule_id=target_rule_id,
+        solver_calls=calls,
+        timing_ms=timing,
+        smt2_path=undecided.smt2_path,
+        note=(
+            "the solver could not decide the equivalence of the two versions: "
+            + (forward.reason or backward.reason)
+        ),
+        limitations=tuple(limitations),
     )
+
+
+def _permission_checks(session, query_id: str, set_a, set_b, terms: dict) -> tuple:
+    """Compare the permissions of the two sides by their own semantics.
+
+    A permission constrains nothing, so it is never encoded as an
+    obligation.  What has to be checked is whether the other side still
+    allows what this side permits: a model of the other side in which the
+    permitted behaviour holds.
+    """
+    calls = 0
+    timing = 0.0
+    note = ""
+    outcome = None
+    for label, own, other in (
+        ("main", set_a, set_b),
+        ("independent", set_b, set_a),
+    ):
+        for rule_id, guard, consequent in own.permissions:
+            check = session.check(
+                query_id + ":permission:" + label + ":" + rule_id,
+                extra=list(other.constraints),
+                goal=z3.And(guard, consequent),
+                terms=terms,
+            )
+            calls += 1
+            timing += check.timing_ms
+            if check.status == STATUS_UNSAT:
+                note = (
+                    "the "
+                    + label
+                    + " version permits what the other version forbids: the "
+                    + "permission "
+                    + rule_id
+                    + " has no model under the rules of the other side"
+                )
+                outcome = check
+            elif check.status != STATUS_SAT and (outcome is None or outcome.status != STATUS_UNSAT):
+                note = (
+                    "the permission "
+                    + rule_id
+                    + " could not be checked against the rules of the other side: "
+                    + check.reason
+                )
+                outcome = check
+    return note, calls, timing, outcome
+
+
+def _rule_terms(rules: Sequence[Rule], encoder: Encoder) -> dict:
+    """The terms of the rules, for the witness of a satisfiable query."""
+    terms: dict = {}
+    for rule in rules:
+        if rule.kind is not RuleKind.NORM:
+            continue
+        try:
+            guard, consequent = norm_projection(rule)
+        except ValueError:
+            continue
+        try:
+            terms[rule.rule_id + ":activation"] = encoder.rule_expr(rule, guard)
+            terms[rule.rule_id + ":consequent"] = encoder.rule_expr(rule, consequent)
+        except UnsupportedFragment:
+            continue
+    return terms
+
+
+def _all_inputs(rules_a, rules_b, background) -> tuple:
+    """Every rule and every background element that took part."""
+    out = [rule.rule_id for rule in rules_a]
+    out += [rule.rule_id for rule in rules_b]
+    out += [label for label, _ in background]
+    return tuple(out)
 
 
 def _witness(outcome) -> dict:
-    from ..core.records import Witness
+    """The mathematical witness of a satisfiable query.
 
+    The witness is the model of the solver and nothing else: the business
+    reading of a counterexample is never part of it.
+    """
     return Witness(
         assignments=dict(outcome.witness),
         described_facts=tuple(
             label + "=" + str(value) for label, value in sorted(outcome.terms.items())
         ),
     ).model_dump(mode="json")
-
-
-def z3_not(term):
-    import z3
-
-    return z3.Not(term)
-
-
-def _background_constraints(snapshot: KnowledgeSnapshot) -> list:
-    """The constraints of the shared background theory B.
-
-    One encoder carries the whole background.  The entity case
-    variables of two facts are then the same variable and the symbols of
-    two facts are the same function, so that a contradiction between two
-    facts is really a contradiction and not a statement about two
-    different objects.
-    """
-    out: list = []
-    encoder = Encoder(snapshot, rules=(), background=(), name="background")
-    for fact in snapshot.b_facts:
-        try:
-            out.append(("fact:" + fact.id, encoder.encode(fact.expr)))
-        except UnsupportedFragment:
-            continue
-    for relation in snapshot.validated_relations():
-        try:
-            out.append(
-                ("relation:" + relation.id, encoder._relation_constraint(relation))
-            )
-        except UnsupportedFragment:
-            continue
-    return out

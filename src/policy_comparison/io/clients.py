@@ -39,6 +39,16 @@ DEEPSEEK_URL = (
     "https://maas.pipechina.com.cn/openapi/v1/deepseekv4-flash/chat/completions"
 )
 
+#: The endpoint of a provider may be overridden with an environment
+#: variable.  The authorised environment uses the enterprise gateway;
+#: the engineering tests point the same client at a local server that
+#: speaks the same protocol.  The override never changes the request
+#: format, so the code under test is the production code.
+URL_ENV = {
+    "glm": "PIPELINE_GLM_URL",
+    "deepseek": "PIPELINE_DEEPSEEK_URL",
+}
+
 PROFILES = {
     "glm": {
         "url": GLM_URL,
@@ -169,6 +179,12 @@ class LLMClient:
     store: Any = None
     usage: Usage = field(default_factory=Usage)
     max_concurrent: int = 0
+    #: The model name that is really sent.  It comes from the
+    #: configuration of the role, so that the configuration and the
+    #: request can never disagree.
+    model_name: str = ""
+    #: The temperature that is really sent when a call does not state one.
+    temperature: float = 0.0
     _key: Optional[str] = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _semaphore: Optional[threading.Semaphore] = field(default=None, repr=False)
@@ -185,13 +201,26 @@ class LLMClient:
 
     @property
     def model(self) -> str:
-        return PROFILES[self.provider]["model"]
+        """The model name that the requests really carry."""
+        return self.model_name or PROFILES[self.provider]["model"]
+
+    @property
+    def endpoint(self) -> str:
+        """The URL of the chat endpoint of this provider."""
+        override = os.environ.get(URL_ENV.get(self.provider, ""), "").strip()
+        return override or PROFILES[self.provider]["url"]
 
     @property
     def available(self) -> bool:
         return bool(self._key)
 
     def request_identity(self, messages: list, temperature: float, schema: str = "") -> str:
+        """The identity of a request.
+
+        The identity carries the real model, the real temperature and the
+        real messages, so that a cached answer can only ever be replayed
+        for the very request that produced it.
+        """
         payload = {
             "provider": self.provider,
             "model": self.model,
@@ -212,7 +241,7 @@ class LLMClient:
         self,
         messages: list,
         *,
-        temperature: float = 0.0,
+        temperature: Optional[float] = None,
         schema: str = "",
         subject: str = "",
         max_retries: Optional[int] = None,
@@ -223,6 +252,8 @@ class LLMClient:
         RunStore, so the exact bytes that the model produced survive the
         run.
         """
+        if temperature is None:
+            temperature = self.temperature
         identity = self.request_identity(messages, temperature, schema)
         cache_path = self._cache_path(identity)
         if cache_path is not None and cache_path.is_file():
@@ -260,7 +291,7 @@ class LLMClient:
                 + " is not set)"
             )
         body = {
-            "model": spec["model"],
+            "model": self.model,
             "messages": messages,
             "temperature": temperature,
         }
@@ -276,7 +307,7 @@ class LLMClient:
                 if self._semaphore is not None:
                     self._semaphore.acquire()
                 try:
-                    raw = _post_json(spec["url"], body, headers, self.timeout)
+                    raw = _post_json(self.endpoint, body, headers, self.timeout)
                 finally:
                     if self._semaphore is not None:
                         self._semaphore.release()
@@ -300,7 +331,7 @@ class LLMClient:
                             "completion_tokens": int(usage.get("completion_tokens") or 0),
                             "total_tokens": int(usage.get("total_tokens") or 0),
                         },
-                        "model": spec["model"],
+                        "model": self.model,
                         "created_at": time.time(),
                     }
                     tmp = cache_path.with_suffix(".tmp")
@@ -312,7 +343,8 @@ class LLMClient:
                         {
                             "identity": identity,
                             "provider": self.provider,
-                            "model": spec["model"],
+                            "endpoint": self.endpoint,
+                            "model": self.model,
                             "temperature": temperature,
                             "schema": schema,
                             "messages": messages,
@@ -325,7 +357,7 @@ class LLMClient:
                     "identity": identity,
                     "replayed": False,
                     "usage": usage,
-                    "model": spec["model"],
+                    "model": self.model,
                 }
             except Exception as exc:  # noqa: BLE001 - the error must be visible
                 last_error = type(exc).__name__ + ": " + str(exc)[:400]
@@ -343,7 +375,7 @@ class LLMClient:
             self.usage.failures += 1
             self.usage.seconds += time.perf_counter() - started
         raise GatewayUnavailable(
-            "gateway " + spec["url"] + " failed after " + str(retries) + " attempts: " + last_error
+            "gateway " + self.endpoint + " failed after " + str(retries) + " attempts: " + last_error
         )
 
 
@@ -388,6 +420,7 @@ class SemanticClient:
     calls: int = 0
     failures: int = 0
     last_model: str = ""
+    store: Any = None
 
     def __post_init__(self) -> None:
         self.endpoint = (self.endpoint or os.environ.get(ENDPOINT_ENV) or DEFAULT_ENDPOINT).rstrip("/")
@@ -516,10 +549,17 @@ class SemanticClient:
             },
             method="POST",
         )
+        request_id = hashlib.sha256(canonical_json(payload["rows"]).encode("utf-8")).hexdigest()
+        if self.store is not None:
+            self.store.write_artifact("semantic", request_id + ".input.json", {
+                "endpoint": self.endpoint, "rows": payload["rows"], "channel": payload["instruction"],
+            })
         try:
             with urllib.request.urlopen(request, timeout=self.timeout, context=ssl_context()) as response:
                 raw = response.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
+            if self.store is not None:
+                self.store.event("semantic.error", request_id, {"status": exc.code})
             self.failures += 1
             detail = ""
             try:
@@ -530,10 +570,14 @@ class SemanticClient:
                 "the semantic service returned HTTP " + str(exc.code) + ": " + detail
             ) from exc
         except Exception as exc:  # noqa: BLE001
+            if self.store is not None:
+                self.store.event("semantic.error", request_id, {"error": type(exc).__name__ + ": " + str(exc)})
             self.failures += 1
             raise SemanticServiceUnavailable(
                 "the semantic service is unreachable: " + type(exc).__name__ + ": " + str(exc)
             ) from exc
+        if self.store is not None:
+            self.store.write_artifact("semantic", request_id + ".response.json", {"raw": raw})
         rows: list = []
         for line in raw.splitlines():
             line = line.strip()
@@ -541,8 +585,10 @@ class SemanticClient:
                 continue
             try:
                 rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise SemanticServiceUnavailable("the semantic service returned malformed NDJSON") from exc
+        if not rows:
+            raise SemanticServiceUnavailable("the semantic service returned no ranking records")
         return rows
 
 

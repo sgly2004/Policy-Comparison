@@ -144,6 +144,14 @@ class RunConfig(BaseModel):
     domain: DomainSettings = Field(default_factory=DomainSettings)
     #: the number of parallel model calls
     concurrency: int = 8
+    #: The directory of the raw model responses.  When it is empty every
+    #: run has its own cache and nothing is shared.  When it is set, the
+    #: responses are shared by every run, keyed by the full request
+    #: identity: a new run that changes the code reuses the raw answers
+    #: of the old run, and every reuse is marked as a replay.  The
+    #: compiled rules, the normalisation, the solving and the report are
+    #: always recomputed.
+    cache_root: str = ""
     #: the maximum number of items of the development preflight
     preflight_items: int = 16
     notes: str = ""

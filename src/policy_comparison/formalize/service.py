@@ -39,11 +39,16 @@ class Formalizer:
         self,
         client: LLMClient,
         *,
-        max_attempts: int = 3,
+        max_attempts: int = 4,
+        model_name: Optional[str] = None,
+        temperature: Optional[float] = None,
         store: Any = None,
         role: str = "A",
     ) -> None:
         self.client = client
+        if model_name is not None:
+            self.client.model_name = model_name
+        self.temperature = temperature if temperature is not None else getattr(client, "temperature", 0.0)
         self.max_attempts = max_attempts
         self.store = store
         self.role = role
@@ -65,6 +70,7 @@ class Formalizer:
         context = list(context_lines)
         if registry_hint:
             context = context + _hint_lines(registry_hint)
+        request_settings = {"model": self.client.model, "temperature": self.temperature}
         errors: list = []
         bundle: Optional[LocalBundle] = None
         attempt_records: list = []
@@ -76,41 +82,37 @@ class Formalizer:
             try:
                 result = self.client.chat(
                     messages,
-                    temperature=0.0,
+                    temperature=self.temperature,
                     schema=LOCAL_SCHEMA_VERSION,
                     subject=clause.item_id + "." + role,
                 )
             except GatewayUnavailable as exc:
-                attempt_records.append({"attempt": attempt, "error": str(exc)})
+                attempt_records.append({**request_settings, "attempt": attempt, "error": str(exc)})
                 if self.store is not None:
                     self.store.event(
                         "formalize.error",
                         clause.item_id + "." + role,
-                        {"attempt": attempt, "error": str(exc)},
+                        {**request_settings, "attempt": attempt, "error": str(exc)},
                     )
                 errors = [str(exc)]
                 break
             parsed = result.get("parsed")
-            if not isinstance(parsed, dict):
+            if isinstance(parsed, dict):
+                bundle, errors = compile_bundle(clause, parsed, role=role)
+            else:
                 errors = ["the answer is not a JSON object"]
-                attempt_records.append(
-                    {"attempt": attempt, "error": "not a JSON object", "raw": result.get("answer", "")[:400]}
-                )
-                continue
-            bundle, compile_errors = compile_bundle(clause, parsed, role=role)
             attempt_records.append(
                 {
+                    **request_settings,
                     "attempt": attempt,
-                    "errors": compile_errors,
+                    "errors": errors,
                     "replayed": result.get("replayed", False),
                     "identity": result.get("identity", ""),
                     "usage": result.get("usage", {}),
                 }
             )
-            if not compile_errors:
-                errors = []
+            if not errors:
                 break
-            errors = compile_errors
         elapsed = (time.perf_counter() - started) * 1000.0
         if bundle is None:
             bundle = LocalBundle(
@@ -128,31 +130,25 @@ class Formalizer:
                 error="; ".join(errors[:5]),
                 elapsed_ms=elapsed,
             )
-        else:
-            status = bundle.status
-            if errors:
-                if status == "complete":
-                    status = "partial"
-                bundle = bundle.model_copy(
-                    update={
-                        "status": status,
-                        "unresolved": tuple(list(bundle.unresolved) + [str(e) for e in errors[:20]]),
-                        "attempts": len(attempt_records),
-                        "error": "; ".join(errors[:5]),
-                        "elapsed_ms": elapsed,
-                        "model": self.client.model,
-                        "prompt_hash": prompt_hash(),
-                    }
-                )
-            else:
-                bundle = bundle.model_copy(
-                    update={
-                        "attempts": len(attempt_records),
-                        "elapsed_ms": elapsed,
-                        "model": self.client.model,
-                        "prompt_hash": prompt_hash(),
-                    }
-                )
+        elif errors:
+            bundle = bundle.model_copy(update={
+                "status": "partial" if bundle.status == "complete" else bundle.status,
+                "unresolved": tuple(dict.fromkeys((*bundle.unresolved, *errors[:20]))),
+                "error": "; ".join(errors[:5]),
+            })
+        bundle = bundle.model_copy(update={
+            "attempts": len(attempt_records),
+            "elapsed_ms": elapsed,
+            "model": self.client.model,
+            "prompt_hash": prompt_hash(),
+            "usage": {
+                **request_settings,
+                "attempts": len(attempt_records),
+                "max_attempts": self.max_attempts,
+                "prompt_hash": prompt_hash(),
+                "request_identities": [record["identity"] for record in attempt_records if record.get("identity")],
+            },
+        })
         self.attempts.append({"item_id": clause.item_id, "role": role, "attempts": attempt_records})
         if self.store is not None:
             # The bundle and its attempts are written exactly once, here.
@@ -201,6 +197,7 @@ def _hint_lines(hint: Sequence[dict]) -> list:
             + name
             + " ("
             + kind
+            + (", " + str(entry["returns"]) if entry.get("returns") else "")
             + (": " + definition if definition else "")
             + ")"
         )

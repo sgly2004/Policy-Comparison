@@ -17,7 +17,12 @@ from typing import Any, Optional
 
 #: Version of the local bundle schema.  A change here invalidates the
 #: stored formalisations and forces a new run.
-LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.1"
+#:
+#: 2.2 adds the explicit declaration of a definition (defined_symbol and
+#: direction), the concept an entity binder ranges over (concept) and the
+#: biconditional operator (iff).  The formula is the only semantic source,
+#: so activation, consequent and exceptions are projections of it.
+LOCAL_SCHEMA_VERSION = "pc-local-bundle/2.2"
 
 #: The kinds of concept a clause may introduce.
 CONCEPT_KINDS = (
@@ -49,6 +54,10 @@ VALUE_TYPES = (
 )
 
 #: The operators of the formula AST.
+#:
+#: "iff" is the biconditional.  It is not a node of the typed AST: the
+#: compiler desugars it into and(implies(A, B), implies(B, A)), so the
+#: solver never sees an operator it cannot encode.
 OPERATORS = (
     "lit",
     "var",
@@ -57,6 +66,7 @@ OPERATORS = (
     "and",
     "or",
     "implies",
+    "iff",
     "eq",
     "lt",
     "le",
@@ -183,15 +193,54 @@ LOCAL_BUNDLE_SCHEMA: dict = {
                                         "is not stated in the text."
                                     ),
                                 },
+                                "concept": {
+                                    "type": "string",
+                                    "description": (
+                                        "The id of the concept this binder "
+                                        "ranges over.  Required for entity "
+                                        "typed binders: the solver groups the "
+                                        "case variables by this concept and "
+                                        "never by the name of the variable."
+                                    ),
+                                },
                             },
                         },
                     },
-                    "formula": {"$ref": "#/$defs/node"},
+                    "formula": {
+                        "$ref": "#/$defs/node",
+                        "description": (
+                            "The only semantic source of the rule.  The "
+                            "activation, the consequent and the exceptions "
+                            "are projections of this node."
+                        ),
+                    },
+                    "defined_symbol": {
+                        "type": "string",
+                        "description": (
+                            "The id of the concept this rule defines.  "
+                            "Required for a definition rule: a definition "
+                            "that does not say what it defines is not a "
+                            "definition."
+                        ),
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["equivalent", "implies", "disjoint"],
+                        "description": (
+                            "The direction of a definition rule: equivalent "
+                            "(the symbol holds exactly when the formula "
+                            "holds), implies (the symbol implies the formula, "
+                            "the converse is not asserted) or disjoint (the "
+                            "symbol and the formula exclude each other)."
+                        ),
+                    },
                     "activation": {
                         "$ref": "#/$defs/node",
                         "description": (
                             "The guard of a norm rule: scope and condition. "
-                            "Null for non norm rules."
+                            "Null for non norm rules.  It is derived from "
+                            "the formula; when it is stated it has to agree "
+                            "with the formula."
                         ),
                     },
                     "scope": {"$ref": "#/$defs/node"},

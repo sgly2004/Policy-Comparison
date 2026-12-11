@@ -6,3 +6,8 @@ z3-solver==4.13.4.0
 numpy==2.2.1
 httpx==0.28.1
 typer==0.15.1
+# typer 0.15.1 calls click's Parameter.make_metavar() with the old
+# signature; click 8.2+ removed the positional context argument and the
+# CLI crashes with TypeError on start-up.  click is pinned to the last
+# release of the 8.1 series that typer 0.15.1 supports.
+click==8.1.8

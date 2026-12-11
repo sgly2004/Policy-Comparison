@@ -22,7 +22,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 from ..core.records import content_hash
 from ..core.source import AtomicClause, DocumentRecord
@@ -370,12 +370,21 @@ class CorpusReader:
                 if str(x).strip()
             ),
             thresholds=tuple(
-                str(x) for x in (regulation.get("thresholds") or []) if str(x).strip()
+                text
+                for text in (
+                    _threshold_text(x) for x in (regulation.get("thresholds") or [])
+                )
+                if text.strip()
             ),
             exceptions=tuple(
-                str(x)
-                for x in ((regulation.get("exceptions") or {}).get("general_exceptions") or [])
-                if str(x).strip()
+                text
+                for text in (
+                    _threshold_text(x)
+                    for x in (
+                        (regulation.get("exceptions") or {}).get("general_exceptions") or []
+                    )
+                )
+                if text.strip()
             ),
             penalties=tuple(
                 str(x) for x in (regulation.get("penalties") or []) if str(x).strip()
@@ -392,6 +401,39 @@ def _sha256(text: str) -> str:
     import hashlib
 
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _threshold_text(raw: Any) -> str:
+    """The readable text of one threshold or one exception.
+
+    The extraction stores a threshold as an object with a metric, a
+    value, a unit, a comparison and a condition.  The raw representation
+    of that object is a Python dict, and a dict in a prompt is noise:
+    the model has to read a data structure instead of a threshold.  The
+    object is therefore rendered as one line of text that keeps every
+    part of it, so that nothing of the original is lost on the way into
+    the request.
+    """
+    if not isinstance(raw, dict):
+        return str(raw)
+    parts: list = []
+    metric = str(raw.get("metric") or "").strip()
+    comparison = str(raw.get("comparison") or "").strip()
+    value = raw.get("value")
+    unit = str(raw.get("unit") or "").strip()
+    condition = str(raw.get("condition") or "").strip()
+    if metric:
+        parts.append(metric)
+    if comparison:
+        parts.append(comparison)
+    if value is not None and str(value).strip():
+        parts.append(str(value).strip())
+    if unit:
+        parts.append(unit)
+    text = " ".join(parts)
+    if condition:
+        text = (text + " (" + condition + ")").strip()
+    return text
 
 # ----------------------------------------------------------------- context
 

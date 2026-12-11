@@ -13,6 +13,7 @@ pipeline executed, the report says what it found.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -30,7 +31,14 @@ app = typer.Typer(add_completion=False, help="Policy-Comparison V2 pipeline")
 
 
 def _source_state() -> dict:
-    """The provenance of the source tree: the commit and the dirty diff."""
+    """The identity of the source tree: the commit and the content diff.
+
+    The identity of a run contains the content of the change, not only
+    the names of the changed files: a file whose content changed and a
+    file that was only renamed have to be two different identities.
+    An untracked file is therefore read and hashed, because git does not
+    report its content in the diff.
+    """
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30
@@ -38,16 +46,32 @@ def _source_state() -> dict:
         diff = subprocess.run(
             ["git", "diff", "HEAD"], capture_output=True, text=True, timeout=60
         ).stdout
-        dirty = subprocess.run(
-            ["git", "status", "--porcelain"], capture_output=True, text=True, timeout=30
+        porcelain = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=all", "-z"],
+            capture_output=True, text=True, timeout=30, check=True
         ).stdout
+        parts = [diff]
+        status_records = [row for row in porcelain.split("\0") if row]
+        untracked = 0
+        for row in status_records:
+            parts.append(row)
+            if row.startswith("?? "):
+                untracked += 1
+                path = Path(row[3:])
+                parts.append(hashlib.sha256(path.read_bytes()).hexdigest())
         return {
             "source_commit": commit,
-            "dirty_diff_hash": content_hash(diff + dirty),
-            "dirty_files": len([line for line in dirty.splitlines() if line.strip()]),
+            "dirty_diff_hash": content_hash(chr(10).join(parts)),
+            "dirty_files": len(status_records),
+            "untracked_files": untracked,
         }
     except Exception as exc:  # noqa: BLE001 - the provenance is best effort
-        return {"source_commit": "unknown", "dirty_diff_hash": "", "dirty_files": 0}
+        return {
+            "source_commit": "unknown",
+            "dirty_diff_hash": "",
+            "dirty_files": 0,
+            "untracked_files": 0,
+        }
 
 
 def _fingerprint(config: RunConfig) -> Fingerprint:
@@ -163,7 +187,9 @@ def run(
     pipeline = Pipeline(run_config, store, data_root=root)
     result = pipeline.run(stages=stages)
     typer.echo(json.dumps(result, ensure_ascii=False))
-    raise typer.Exit(0)
+    # A blocked stage is not a successful run: the exit code says that
+    # the pipeline executed, and the status says whether it could.
+    raise typer.Exit(0 if result.get("status") != "blocked" else 3)
 
 
 @app.command()
@@ -192,7 +218,7 @@ def resume(
     )
     result = pipeline.run(stages=stages)
     typer.echo(json.dumps(result, ensure_ascii=False))
-    raise typer.Exit(0)
+    raise typer.Exit(0 if result.get("status") != "blocked" else 3)
 
 
 @app.command()
@@ -203,11 +229,10 @@ def report(
     """Print the summary of a finished run."""
     directory = Path(run_dir)
     store = RunStore(directory, create=False)
-    path = directory / "reports" / "report.json"
-    if not path.is_file():
+    payload = store.read_artifact("reports", "report.json")
+    if payload is None:
         typer.echo(json.dumps({"error": "the run has no report"}, ensure_ascii=False))
         raise typer.Exit(2)
-    payload = json.loads(path.read_text(encoding="utf-8"))
     summary = payload.get("summary", {})
     if out:
         Path(out).write_text(

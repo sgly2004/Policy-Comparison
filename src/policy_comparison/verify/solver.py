@@ -29,6 +29,8 @@ from typing import Optional, Sequence
 
 import z3
 
+from ..io.run_store import atomic_write_text
+
 #: Fixed solver parameters.
 FIXED_PARAMETERS = {"smt.random_seed": 0, "unsat_core": True}
 
@@ -174,7 +176,7 @@ class SolverSession:
                     witness=witness,
                     replayed=replayed,
                     timing_ms=elapsed,
-                    smt2_path=self._write_smt2(query_name, extra, goal),
+                    smt2_path=self._write_smt2(extra, goal),
                     solver_version=self.backend.version,
                     assumptions=tuple(list(local_trackers) + list(self.trackers)),
                     terms=self._truths(model, terms or {}),
@@ -189,7 +191,7 @@ class SolverSession:
                     core=core,
                     replayed=replayed,
                     timing_ms=elapsed,
-                    smt2_path=self._write_smt2(query_name, extra, goal),
+                    smt2_path=self._write_smt2(extra, goal),
                     solver_version=self.backend.version,
                     assumptions=tuple(list(local_trackers) + list(self.trackers)),
                 )
@@ -200,7 +202,7 @@ class SolverSession:
                 status=status,
                 reason=reason,
                 timing_ms=elapsed,
-                smt2_path=self._write_smt2(query_name, extra, goal),
+                smt2_path=self._write_smt2(extra, goal),
                 solver_version=self.backend.version,
                 assumptions=tuple(list(local_trackers) + list(self.trackers)),
             )
@@ -314,24 +316,21 @@ class SolverSession:
             solver.add(goal)
         return solver.check() == z3.unsat
 
-    def _write_smt2(self, query_name: str, extra: Sequence, goal) -> str:
+    def _write_smt2(self, extra: Sequence, goal) -> str:
         if not self.backend.keep_smt2 or self.backend.artifact_dir is None:
             return ""
         try:
             self.backend.artifact_dir.mkdir(parents=True, exist_ok=True)
-            digest = hashlib.sha256(query_name.encode("utf-8")).hexdigest()[:16]
-            path = self.backend.artifact_dir / (digest + ".smt2")
             solver = self.backend._new_solver()
-            for _, term in self.trackers.items():
-                solver.add(term)
-            for _, term in extra:
-                solver.add(term)
+            solver.add(*self.assumptions.values())
+            solver.add(*(term for _, term in extra))
             if goal is not None:
                 solver.add(goal)
-            path.write_text(
-                "(set-option :timeout " + str(self.backend.timeout_ms) + ")\n" + solver.to_smt2(),
-                encoding="utf-8",
-            )
+            smt2 = "(set-option :timeout " + str(self.backend.timeout_ms) + ")\n" + solver.to_smt2()
+            digest = hashlib.sha256(smt2.encode("utf-8")).hexdigest()
+            path = self.backend.artifact_dir / (digest + ".smt2")
+            if not path.is_file():
+                atomic_write_text(path, smt2)
             return str(path)
         except OSError:
             return ""

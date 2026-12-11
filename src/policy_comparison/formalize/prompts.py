@@ -24,10 +24,12 @@ Two rules dominate the prompt:
 """
 from __future__ import annotations
 
+import json
+
 from .schema import LOCAL_SCHEMA_VERSION, LOCAL_BUNDLE_SCHEMA
 
 #: Version of the prompt.  Bumping it invalidates the cached answers.
-FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.1"
+FORMALIZER_PROMPT_VERSION = "pc-formalizer/2.2"
 
 #: The system prompt.  It is fixed for the whole run and its hash is part
 #: of the run fingerprint.
@@ -42,16 +44,16 @@ FORMALIZER_SYSTEM = """你是企业制度条款的形式化器。你把一条已
 概念规则：
 5. 参数化。动作写成 Approve(actor, object)，不要为每一种“总经理审批采购项目”造一个新原子。属性写成 Amount(x) > 1000000（单位元），不要造“金额大于100万”这样的谓词。
 6. 数值与单位分离：数值写进 lit 节点并带 unit，单位用原文的单位（万元/元/天/%等）。
-7. 组合式定义：能用基础谓词组合表达的定义就组合表达；原文没有给出定义的概念不要臆造定义。
+7. 组合式定义：能用基础谓词组合表达的定义就组合表达；原文没有给出定义的概念不要臆造定义。定义规则须指明 defined_symbol 和 direction。比如 Major(x) 与 Procurement(x) ∧ Amount(x) > 100 万元双向等价，用 iff，direction 为 equivalent；仅表达单向包含用 implies。
 8. 同名不同义要分开建概念；一个条款内同名但定义不同的概念必须给不同的 id。
 
 规则规则：
 9. 条件、行为、例外、期限、阈值、多个义务全部直接编码进公式，不要单独列出来。
-10. 模态必须区分：O=义务（应当做），F=禁止（不得做），P=许可（可以做），C=构成性定义。许可不等于义务。
+10. 模态必须区分：O=义务（应当做），F=禁止（不得做），P=许可（可以做），C=构成性定义。许可不等于义务。实体变量的 binder 须用 concept 指明取值类型对应的局部概念 ID。
 11. 义务型规则的 formula 写成 implies(activation, consequent)：activation 是 scope 与 condition 的合取，consequent 是必须发生的事。
-12. 例外写进 exceptions 数组，每个例外是一个条件；例外成立时该义务不适用。
+12. 在公式的 guard 中用 and(条件, not(例外)) 排除例外。只输出一份公式，不重复输出 activation、condition、consequent 或 exceptions。
 13. 多条义务要拆成多条 rule，不要合并成一条；条件不同就不能合并。
-14. 方向不能反：只有当 A 时才必须 B，写成 implies(A, B)；无条件的必须做，写成 implies(true, B)；A 时不得 B，写成 implies(A, not B)。
+14. 方向不能反：A 时必须做 B，写成 implies(A, B)；无条件的必须做，写成 implies(true, B)；A 时不得 B，写成 implies(A, not B)。只有当 A 时才可做 B，应保留 A 是 B 的必要条件。
 
 输出前自检：每条 rule 的公式里引用的概念 id 都必须在 concepts 里出现；每个 quote 都能在原文里逐字找到；没有凭空增加原文没有的主体、金额、天数或条件。"""
 
@@ -144,7 +146,7 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "O",
       "name": "100万元以上货物服务必须公开招标",
-      "binders": [{"name": "x", "type": "entity_type"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
       "formula": {"op": "implies", "args": [
         {"op": "gt", "args": [
           {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
@@ -152,13 +154,6 @@ thresholds: 100万元
         ]},
         {"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]}
       ]},
-      "activation": {"op": "gt", "args": [
-        {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
-        {"op": "lit", "value": 1000000, "unit": "元", "type": "rational"}
-      ]},
-      "condition": null,
-      "consequent": {"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]},
-      "exceptions": [],
       "validity": "",
       "unresolved": [],
       "evidence": [{"quote": "采购金额在100万元以上的货物和服务项目，应当采用公开招标方式采购。"}]
@@ -168,21 +163,14 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "P",
       "name": "100万元以下可以采用非公开方式",
-      "binders": [{"name": "x", "type": "entity_type"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
       "formula": {"op": "implies", "args": [
-        {"op": "le", "args": [
+        {"op": "lt", "args": [
           {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
           {"op": "lit", "value": 1000000, "unit": "元", "type": "rational"}
         ]},
         {"op": "apply", "symbol": "c3", "args": [{"op": "var", "name": "x"}]}
       ]},
-      "activation": {"op": "le", "args": [
-        {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
-        {"op": "lit", "value": 1000000, "unit": "元", "type": "rational"}
-      ]},
-      "condition": null,
-      "consequent": {"op": "apply", "symbol": "c3", "args": [{"op": "var", "name": "x"}]},
-      "exceptions": [],
       "validity": "",
       "unresolved": [],
       "evidence": [{"quote": "金额低于100万元的，可以采用竞争性谈判、询价或者单一来源采购。"}]
@@ -192,15 +180,11 @@ thresholds: 100万元
       "kind": "norm",
       "modality": "O",
       "name": "单一来源采购须说明理由并报批",
-      "binders": [{"name": "x", "type": "entity_type"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
       "formula": {"op": "implies", "args": [
         {"op": "apply", "symbol": "c3", "args": [{"op": "var", "name": "x"}]},
         {"op": "apply", "symbol": "c4", "args": [{"op": "var", "name": "x"}]}
       ]},
-      "activation": {"op": "apply", "symbol": "c3", "args": [{"op": "var", "name": "x"}]},
-      "condition": null,
-      "consequent": {"op": "apply", "symbol": "c4", "args": [{"op": "var", "name": "x"}]},
-      "exceptions": [],
       "validity": "",
       "unresolved": [],
       "evidence": [{"quote": "采用单一来源采购的，应当在采购实施前说明理由并报批。"}]
@@ -269,15 +253,11 @@ prohibited_actions: 擅自变更采购方式
       "kind": "norm",
       "modality": "O",
       "name": "各部门应当严格执行本制度",
-      "binders": [{"name": "x", "type": "entity_type"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
       "formula": {"op": "implies", "args": [
         {"op": "lit", "value": true, "type": "bool"},
         {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]}
       ]},
-      "activation": {"op": "lit", "value": true, "type": "bool"},
-      "condition": null,
-      "consequent": {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
-      "exceptions": [],
       "validity": "",
       "unresolved": [],
       "evidence": [{"quote": "各部门应当严格执行本制度"}]
@@ -287,19 +267,56 @@ prohibited_actions: 擅自变更采购方式
       "kind": "norm",
       "modality": "F",
       "name": "不得擅自变更采购方式",
-      "binders": [{"name": "x", "type": "entity_type"}],
+      "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
       "formula": {"op": "implies", "args": [
         {"op": "lit", "value": true, "type": "bool"},
         {"op": "not", "args": [{"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]}]}
       ]},
-      "activation": {"op": "lit", "value": true, "type": "bool"},
-      "condition": null,
-      "consequent": {"op": "not", "args": [{"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]}]},
-      "exceptions": [],
       "validity": "",
       "unresolved": [],
       "evidence": [{"quote": "不得擅自变更采购方式"}]
     }
+  ],
+  "unresolved": []
+}""",
+    },
+    {
+        "role": "user",
+        "content": """条款信息：
+original_text:
+本办法所称重大采购项目，是指金额超过100万元的采购项目。
+
+请输出 JSON。""",
+    },
+    {
+        "role": "assistant",
+        "content": """{
+  "status": "complete",
+  "concepts": [
+    {"id": "c0", "kind": "entity_type", "name": "采购项目", "definition": "采购活动所涉及的项目",
+     "signature": {"params": [{"name": "x", "type": "entity_type"}], "returns": "bool"},
+     "evidence": [{"quote": "采购项目"}]},
+    {"id": "c1", "kind": "predicate", "name": "重大采购项目", "definition": "金额超过100万元的采购项目",
+     "signature": {"params": [{"name": "x", "type": "entity_type"}], "returns": "bool"},
+     "evidence": [{"quote": "重大采购项目"}]},
+    {"id": "c2", "kind": "attribute", "name": "采购项目金额", "definition": "采购项目的金额",
+     "signature": {"params": [{"name": "x", "type": "entity_type"}], "returns": "rational"},
+     "evidence": [{"quote": "金额超过100万元"}]}
+  ],
+  "rules": [
+    {"id": "r0", "kind": "definition", "modality": "C", "defined_symbol": "c1",
+     "direction": "equivalent", "binders": [{"name": "x", "type": "entity_type", "concept": "c0"}],
+     "formula": {"op": "iff", "args": [
+       {"op": "apply", "symbol": "c1", "args": [{"op": "var", "name": "x"}]},
+       {"op": "and", "args": [
+         {"op": "apply", "symbol": "c0", "args": [{"op": "var", "name": "x"}]},
+         {"op": "gt", "args": [
+           {"op": "apply", "symbol": "c2", "args": [{"op": "var", "name": "x"}]},
+           {"op": "lit", "type": "rational", "value": 100, "unit": "万元"}
+         ]}
+       ]}
+     ]},
+     "evidence": [{"quote": "本办法所称重大采购项目，是指金额超过100万元的采购项目。"}]}
   ],
   "unresolved": []
 }""",
@@ -321,19 +338,10 @@ def build_user_prompt(clause, context_lines: list = ()) -> str:
     obligations that the extraction already produced.  Nothing new is
     asked of the model: it formalises what is already there.
     """
-    lines = []
-    lines.append("条款信息：")
-    lines.append("item_id: " + clause.item_id)
-    lines.append("side: " + clause.side.value)
-    if clause.article_path:
-        lines.append("chapter_path: " + " / ".join(clause.article_path))
-    if clause.doc_title:
-        lines.append("document: " + clause.doc_title)
-    lines.append("original_text:")
-    lines.append(clause.text)
-    lines.append("")
-    for line in context_lines:
-        lines.append(line)
+    lines = ["条款信息：", "item_id: " + clause.item_id, "side: " + clause.side.value]
+    lines.extend(("original_text:", clause.text, ""))
+    lines.append("original_text 是唯一权威来源。摘要和义务等字段只是同一次抽取得到的提示。")
+    lines.extend(clause.context_lines(context_lines))
     lines.append("")
     lines.append("请输出 JSON。")
     return "\n".join(lines)
@@ -341,7 +349,8 @@ def build_user_prompt(clause, context_lines: list = ()) -> str:
 
 def build_messages(clause, context_lines: list = ()) -> list:
     """The full message list of one formalisation call."""
-    messages = [{"role": "system", "content": FORMALIZER_SYSTEM}]
+    schema = json.dumps(LOCAL_BUNDLE_SCHEMA, ensure_ascii=False, separators=(",", ":"))
+    messages = [{"role": "system", "content": FORMALIZER_SYSTEM + "\n\nJSON Schema:\n" + schema}]
     messages.extend(FORMALIZER_FEWSHOT)
     messages.append({"role": "user", "content": build_user_prompt(clause, context_lines)})
     return messages

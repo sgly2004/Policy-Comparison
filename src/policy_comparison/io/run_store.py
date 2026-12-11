@@ -19,6 +19,7 @@ process that no longer owns the run write into it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -31,7 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from ..core.records import canonical_json, content_hash
+from ..core.records import (
+    CheckResult,
+    KnowledgeSnapshot,
+    LocalBundle,
+    canonical_json,
+    content_hash,
+)
 
 
 class RunStoreError(RuntimeError):
@@ -124,14 +131,19 @@ def atomic_write_json(path: Path, payload: Any) -> str:
 class Fingerprint:
     """The identity of a run.  A resume requires an exact match.
 
-    The identity and the provenance are two different things.  The
-    identity -- the input, the configuration, the models, the prompts,
-    the schema, the encoder and the split -- decides whether a run may
-    be resumed: a run that was produced with another identity is a
-    different run.  The provenance -- the commit and the dirty diff of
-    the working tree -- says where the run was produced; it is recorded
-    with the run and it never blocks a resume, because the working tree
-    of a later session is expected to move on.
+    The identity is everything that can change a result: the frozen
+    input, the configuration, the models, the prompts, the schema, the
+    encoder, the split and the source tree the run was produced from.
+
+    The source tree is part of the identity, not only of the provenance.
+    A change of the implementation changes the result, so a run that
+    was produced by another implementation is a different run and may
+    not be resumed: the stages of the old run would be reused for a new
+    implementation, and the reuse would silently mix two semantics.
+
+    The raw model answers may still be shared between two runs.  That is
+    a property of the request identity, not of the run identity, and
+    every reuse is recorded as a replay.
     """
 
     source_commit: str = ""
@@ -153,6 +165,8 @@ class Fingerprint:
         "schema_version",
         "encoder",
         "split",
+        "source_commit",
+        "dirty_diff_hash",
     )
 
     def to_dict(self) -> dict:
@@ -400,21 +414,33 @@ class RunStore:
     def check_fingerprint(self, fingerprint: Fingerprint) -> None:
         """Raise when the run cannot be resumed with this fingerprint.
 
-        The identity is strict.  The provenance is not: a different
-        commit or a different dirty diff only says that the tree moved
-        on, so the difference is recorded and the resume continues.
+        The identity is strict.  A different source tree is a different
+        identity: the stages of the old run were produced by another
+        implementation and may not be reused for this one.  The
+        difference is recorded before the refusal, so that the reason of
+        the refusal is part of the evidence of the old run.
         """
         stored = self.fingerprint()
         if stored.identity_hash() != fingerprint.identity_hash():
-            raise FingerprintMismatch(
-                "run " + self.run_id() + " was produced with a different identity; "
-                "start a new run instead of resuming it"
-            )
-        if stored.provenance() != fingerprint.provenance():
-            change = {"before": stored.provenance(), "after": fingerprint.provenance()}
-            self.set_meta("fingerprint_provenance_change", canonical_json(change))
+            difference = {
+                field: {
+                    "stored": stored.to_dict().get(field),
+                    "given": fingerprint.to_dict().get(field),
+                }
+                for field in Fingerprint.IDENTITY_FIELDS
+                if stored.to_dict().get(field) != fingerprint.to_dict().get(field)
+            }
             if self._owns_lease:
-                self.event("fingerprint.provenance_changed", self.run_id(), change)
+                self.event(
+                    "fingerprint.mismatch",
+                    self.run_id(),
+                    {"difference": difference},
+                )
+            raise FingerprintMismatch(
+                "run " + self.run_id() + " was produced with a different identity "
+                + json.dumps(difference, ensure_ascii=False)
+                + "; start a new run instead of resuming it"
+            )
 
     def set_fingerprint_manifest(self, manifest_hash: str) -> None:
         """Record the manifest hash of the frozen input in the identity."""
@@ -665,8 +691,25 @@ class RunStore:
     def verify_run(self) -> dict:
         """Recompute the integrity of the run from the raw artefacts.
 
-        The verification never trusts the summary: it re-reads the stored
-        artefacts, re-hashes them and compares the hashes with the index.
+        The verification never trusts the summary.  It re-reads the
+        stored artefacts, re-hashes them and compares the hashes with
+        the index, and then it rebuilds the expected sets of the run
+        from the frozen manifest and checks that the run really
+        produced them:
+
+        * every frozen item has a terminal formalisation on both sides,
+          and the failed ones are counted in the denominator instead of
+          being dropped;
+        * every check result has a solver call, a solver version and a
+          stored SMT-LIB file, and the SMT-LIB file is solved again to
+          confirm the recorded status;
+        * the three snapshots hash to the values the report claims;
+        * the accepted patches are audited against the snapshot
+          revisions;
+        * the report carries the fields the contract requires.
+
+        A missing piece of evidence is a problem, and the caller has to
+        exit non-zero.
         """
         problems: list = []
         checked = 0
@@ -683,14 +726,268 @@ class RunStore:
         sequences = [e["seq"] for e in events]
         if sequences != list(range(1, len(sequences) + 1)):
             problems.append("the event log has a gap")
+        detail = self._verify_content(problems)
         return {
             "run_id": self.run_id(),
             "artifacts_checked": checked,
             "events": len(events),
             "steps": self.steps(),
+            "detail": detail,
             "problems": problems,
             "ok": not problems,
         }
+
+    # -- the deep verification ------------------------------------------
+
+    def _verify_content(self, problems: list) -> dict:
+        """Rebuild the expected sets of the run and compare them."""
+        detail: dict = {
+            "expected_items": 0,
+            "formalised_a": 0,
+            "formalised_b": 0,
+            "failed_a": 0,
+            "failed_b": 0,
+            "checks": 0,
+            "solver_calls": 0,
+            "recomputed": 0,
+            "requests": 0,
+            "snapshots": {},
+            "patches": 0,
+            "report_present": False,
+        }
+        domain = self.read_artifact("freeze", "domain.json")
+        if not domain:
+            if self.meta("config"):
+                problems.append("the run has no frozen domain")
+            # A store without a frozen domain is not a run of the
+            # pipeline; there is no expected set to rebuild.
+            return detail
+        expected = list(domain.get("item_ids") or [])
+        detail["expected_items"] = len(expected)
+        if not expected:
+            problems.append("the frozen domain contains no item")
+        expected_set = set(expected)
+
+        external_items: set = set()
+        for role, key in (("A", "formalised_a"), ("B", "formalised_b")):
+            payload = self.read_artifact("formalize", "bundles." + role + ".json")
+            if payload is None:
+                problems.append("the formalisation of role " + role + " is missing")
+                continue
+            seen: set = set()
+            failed = 0
+            for item in payload:
+                try:
+                    bundle = LocalBundle.model_validate(item)
+                except Exception:  # noqa: BLE001 - a broken record is a problem
+                    problems.append("a bundle of role " + role + " cannot be read")
+                    continue
+                seen.add(bundle.item_id)
+                if role == "A" and bundle.side.value == "external":
+                    external_items.add(bundle.item_id)
+                if bundle.status == "failed":
+                    failed += 1
+            detail[key] = len(seen)
+            if role == "A":
+                detail["failed_a"] = failed
+            else:
+                detail["failed_b"] = failed
+            if failed == len(expected_set) and expected_set:
+                problems.append("all frozen items failed for role " + role)
+            if len(payload) != len(seen):
+                problems.append("formalisation has duplicate or invalid terminal records for role " + role)
+            missing = sorted(expected_set - seen)
+            extra = sorted(seen - expected_set)
+            if missing:
+                problems.append(
+                    "role "
+                    + role
+                    + " has no formalisation for "
+                    + str(len(missing))
+                    + " frozen items: "
+                    + ", ".join(missing[:5])
+                )
+            if extra:
+                problems.append(
+                    "role " + role + " formalised items that are not in the frozen domain: "
+                    + ", ".join(extra[:5])
+                )
+
+        # -- the check results and their solver evidence ---------------
+        for name in (
+            "equivalence.F0.json",
+            "equivalence.Ff.json",
+            "equivalence.Ffinal.json",
+            "compliance.C0.json",
+            "compliance.Cfinal.json",
+        ):
+            payload = self.read_artifact("verify", name)
+            if not payload:
+                problems.append("missing or empty verification checkpoint: " + name)
+                continue
+            target_items = {item_id for row in payload for item_id in row.get("target_item_ids", [])}
+            expected_targets = expected_set if name.startswith("equivalence") else external_items
+            if target_items != expected_targets:
+                problems.append("verification checkpoint does not cover the expected items: " + name)
+            for item in payload:
+                try:
+                    result = CheckResult.model_validate(item)
+                except Exception:  # noqa: BLE001
+                    problems.append("a check result of " + name + " cannot be read")
+                    continue
+                detail["checks"] += 1
+                detail["solver_calls"] += int(result.solver_calls or 0)
+                if not result.solver_version:
+                    problems.append(
+                        "the check " + result.query_id + " has no solver version"
+                    )
+                if result.status in ("sat", "unsat"):
+                    if not result.smt2_path:
+                        problems.append(
+                            "the check " + result.query_id + " has no stored SMT-LIB file"
+                        )
+                        continue
+                    path = Path(result.smt2_path)
+                    if not path.is_file():
+                        problems.append(
+                            "the SMT-LIB file of the check " + result.query_id + " is missing"
+                        )
+                        continue
+                    if len(path.stem) == 64 and hashlib.sha256(path.read_bytes()).hexdigest() != path.stem:
+                        problems.append("the SMT-LIB file of the check " + result.query_id + " has changed")
+                        continue
+                    if result.replay_status != "replayed":
+                        problems.append("the check " + result.query_id + " has no successful replay")
+                    verdict = _solve_again(path)
+                    if verdict is None:
+                        problems.append(
+                            "the SMT-LIB file of the check "
+                            + result.query_id
+                            + " could not be solved again"
+                        )
+                        continue
+                    detail["recomputed"] += 1
+                    if verdict != result.status:
+                        problems.append(
+                            "the check "
+                            + result.query_id
+                            + " is recorded as "
+                            + result.status
+                            + " but its SMT-LIB file solves to "
+                            + verdict
+                        )
+                    if result.status == "sat" and result.witness is None:
+                        problems.append(
+                            "the check " + result.query_id + " is sat but has no witness"
+                        )
+                    if result.status == "unsat" and not result.unsat_core:
+                        problems.append(
+                            "the check "
+                            + result.query_id
+                            + " is unsat but has no unsat core"
+                        )
+
+        if not detail["solver_calls"]:
+            problems.append("the run records no actual solver calls")
+
+        # -- the snapshots ----------------------------------------------
+        for name in ("K0", "Kf", "Kfinal"):
+            payload = self.read_artifact("snapshot", name + ".json")
+            if payload is None:
+                problems.append("missing snapshot: " + name)
+                continue
+            try:
+                snapshot = KnowledgeSnapshot.model_validate(payload)
+            except Exception:  # noqa: BLE001
+                problems.append("the snapshot " + name + " cannot be read")
+                continue
+            detail["snapshots"][name] = snapshot.hash()
+
+        # -- the patches ------------------------------------------------
+        patch_index = [
+            record
+            for record in self.artifact_index()
+            if record["artifact_id"].startswith("optimize/patch.")
+        ]
+        detail["patches"] = len(patch_index)
+        for record in patch_index:
+            path = Path(record["path"])
+            if not path.is_file():
+                continue
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            status = str(payload.get("status") or "")
+            if status == "accepted":
+                snapshot = payload.get("snapshot")
+                if not snapshot:
+                    problems.append(
+                        "the accepted patch " + str(payload.get("patch_id")) + " has no snapshot"
+                    )
+                    continue
+                try:
+                    revised = KnowledgeSnapshot.model_validate(snapshot)
+                except Exception:  # noqa: BLE001
+                    problems.append(
+                        "the snapshot of the accepted patch "
+                        + str(payload.get("patch_id"))
+                        + " cannot be read"
+                    )
+                    continue
+                if revised.parent_hash == revised.hash():
+                    problems.append(
+                        "the accepted patch "
+                        + str(payload.get("patch_id"))
+                        + " did not change the knowledge base"
+                    )
+
+        # -- the report -------------------------------------------------
+        report = self.read_artifact("reports", "report.json")
+        if report is None:
+            problems.append("the run has no report")
+        else:
+            detail["report_present"] = True
+            for field in ("summary", "checkpoints", "review_packet"):
+                if field not in report:
+                    problems.append("the report has no " + field)
+            packet = report.get("review_packet")
+            if not isinstance(packet, list):
+                problems.append("the review packet of the report is not a list")
+
+        # -- the requests ------------------------------------------------
+        detail["requests"] = len(
+            [
+                record
+                for record in self.artifact_index()
+                if record["kind"] == "request"
+            ]
+        )
+        return detail
+
+
+def _solve_again(path: Path) -> Optional[str]:
+    """Solve a stored SMT-LIB file again and report its verdict.
+
+    The verdict is the one of the original query, so a file that was
+    tampered with, truncated or written for another query is detected.
+    A file that Z3 cannot read is reported as None, and the caller
+    turns that into a problem: an unreadable query is not evidence.
+    """
+    try:
+        import z3
+
+        solver = z3.Solver()
+        solver.set("timeout", 30000)
+        solver.from_file(str(path))
+        result = solver.check()
+    except Exception:  # noqa: BLE001 - an unreadable file is not evidence
+        return None
+    if result == z3.sat:
+        return "sat"
+    if result == z3.unsat:
+        return "unsat"
+    return None
 
 
 def open_run(run_dir: Path, fingerprint: Fingerprint) -> RunStore:

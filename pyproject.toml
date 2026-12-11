@@ -14,6 +14,9 @@ dependencies = [
   "numpy==2.2.1",
   "httpx==0.28.1",
   "typer==0.15.1",
+  # pinned: click 8.2+ removed the positional argument of
+  # Parameter.make_metavar() that typer 0.15.1 still uses.
+  "click==8.1.8",
   "pyyaml==6.0.2",
 ]
 

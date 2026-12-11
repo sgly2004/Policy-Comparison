@@ -21,10 +21,66 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from .config import RunConfig
-from .core.records import CheckResult, KnowledgeSnapshot, LocalBundle, content_hash
+from .core.records import (
+    CheckResult,
+    DiagnosticIssue,
+    KnowledgeSnapshot,
+    LocalBundle,
+    OptimizationRound,
+    content_hash,
+    to_jsonable,
+)
 from .core.source import AtomicClause
+from .core.types import Side
+from .io.clients import GatewayUnavailable, SemanticServiceUnavailable
 from .io.corpus import ContextResolver, CorpusReader, FrozenDomain, freeze_corpus
 from .io.run_store import Fingerprint, RunStore
+
+
+#: The four states of a stage.  A stage that returned normally is not
+#: automatically complete: the state says what the stage really did.
+STAGE_EXECUTED = "executed"
+STAGE_COMPLETE = "complete"
+STAGE_PARTIAL = "partial"
+STAGE_BLOCKED = "blocked"
+
+
+def _blocked_reason(detail: dict) -> str:
+    """Why a stage was blocked, in the words of the stage itself."""
+    detail = detail or {}
+    for field in ("reason", "error", "state"):
+        value = str(detail.get(field) or "").strip()
+        if value:
+            return value
+    failures = detail.get("status_counts") or detail.get("status") or {}
+    if isinstance(failures, dict):
+        failed = int(failures.get("failed") or 0)
+        if failed:
+            return str(failed) + " items could not be processed"
+    return "the stage could not do its work"
+
+
+def _stage_status(name: str, detail: dict) -> str:
+    """The state of a stage, from what the stage reports.
+
+    A stage that returns normally is *executed*.  It is *complete* when
+    every item it had to handle was handled, *partial* when some of
+    them failed, and *blocked* when the stage could not do its work at
+    all -- for instance when every model call failed or when a backend
+    that the stage needs was unreachable.  A blocked stage is never
+    reported as a success, and a partial stage never hides its missing
+    part.
+    """
+    stated = str((detail or {}).get("status") or "").strip()
+    if stated in (STAGE_EXECUTED, STAGE_COMPLETE, STAGE_PARTIAL, STAGE_BLOCKED):
+        return stated
+    failed = int((detail or {}).get("failed") or 0)
+    items = int((detail or {}).get("items") or 0)
+    if items and failed >= items:
+        return STAGE_BLOCKED
+    if failed:
+        return STAGE_PARTIAL
+    return STAGE_COMPLETE
 
 
 @dataclass
@@ -89,6 +145,9 @@ class Pipeline:
         self.sensitivity_outcomes: list = []
         self.stage_results: list = []
         self._clients: dict = {}
+        #: the stage whose failure blocks the stages that depend on it
+        self._blocked_by: str = ""
+        self._blocked_reason: str = ""
 
     # -- infrastructure -------------------------------------------------
 
@@ -108,8 +167,17 @@ class Pipeline:
             "judge": self.config.judge,
         }[role]
         cache_dir = str(self.store.run_dir / "cache" / role)
+        if self.config.cache_root:
+            # A shared cache is keyed by the full request identity, so a
+            # response of an earlier run is only reused for the very
+            # request that produced it.  The reuse is recorded as a
+            # replay; the compilation, the normalisation, the solving
+            # and the report are always done again.
+            cache_dir = str(Path(self.config.cache_root) / role)
         client = LLMClient(
             provider=settings.provider,
+            model_name=settings.model_name,
+            temperature=settings.temperature,
             timeout=settings.timeout,
             attempts=settings.attempts,
             cache_dir=cache_dir,
@@ -121,11 +189,40 @@ class Pipeline:
     def _fingerprint(self, payload: dict) -> str:
         return content_hash(payload)
 
+    def _blocked_stage(self, name: str) -> Optional[StageResult]:
+        """The result of a stage that cannot run because a stage before it failed.
+
+        A stage whose predecessor was blocked is blocked as well.  The
+        pipeline must not continue with an empty knowledge base and
+        report the result of the later stages as if they were a real
+        answer.
+        """
+        if not self._blocked_by:
+            return None
+        reason = (
+            "the stage "
+            + self._blocked_by
+            + " was blocked"
+            + (": " + self._blocked_reason if self._blocked_reason else "")
+        )
+        self.store.event("stage.blocked", name, {"blocked_by": self._blocked_by})
+        result = StageResult(
+            name=name,
+            status=STAGE_BLOCKED,
+            detail={"blocked_by": self._blocked_by},
+            error=reason,
+        )
+        self.stage_results.append(result)
+        return result
+
     def _run_stage(self, name: str, fingerprint: str, body: Callable) -> StageResult:
         """Run one stage, unless it is already done with the same identity."""
+        blocked = self._blocked_stage(name)
+        if blocked is not None:
+            return blocked
         stored = self.store.step_fingerprint(name)
         status = self.store.step_status(name)
-        if status == "done" and stored == fingerprint and self._restore_stage(name):
+        if status == STAGE_COMPLETE and stored == fingerprint and self._restore_stage(name):
             result = StageResult(
                 name=name,
                 status="reused",
@@ -139,6 +236,8 @@ class Pipeline:
         self.store.start_step(name, fingerprint=fingerprint)
         try:
             detail = body() or {}
+        except (GatewayUnavailable, SemanticServiceUnavailable) as exc:
+            detail = {"status": STAGE_BLOCKED, "reason": type(exc).__name__ + ": " + str(exc)}
         except Exception as exc:  # noqa: BLE001 - the failure is recorded
             elapsed = time.perf_counter() - started
             self.store.finish_step(name, status="failed", detail=str(exc)[:400])
@@ -153,14 +252,20 @@ class Pipeline:
             self.store.event("stage.failed", name, {"error": result.error})
             raise
         elapsed = time.perf_counter() - started
-        self.store.finish_step(name, status="done", detail=json.dumps(detail)[:400])
+        status = _stage_status(name, detail)
+        self.store.finish_step(name, status=status, detail=json.dumps(detail)[:400])
         result = StageResult(
             name=name,
-            status="done",
+            status=status,
             fingerprint=fingerprint,
             elapsed_s=elapsed,
             detail=detail,
         )
+        if status == STAGE_BLOCKED:
+            # A blocked stage is a real stop for the stages that depend
+            # on it.  The reason is kept, and the run reports the block.
+            self._blocked_by = name
+            self._blocked_reason = _blocked_reason(detail)
         self.stage_results.append(result)
         self.store.event("stage.done", name, {"elapsed_s": round(elapsed, 2), "detail": detail})
         return result
@@ -195,15 +300,19 @@ class Pipeline:
                 return True
             if name == "formalize_a":
                 self.bundles_a = self._restore_bundles("A")
-                return bool(self.bundles_a)
+                return self._bundles_usable(self.bundles_a)
             if name == "formalize_b":
                 self.bundles_b = self._restore_bundles("B")
-                return bool(self.bundles_b)
+                return self._bundles_usable(self.bundles_b)
             if name == "canonicalize":
                 payload = self.store.read_artifact("snapshot", "K0.json")
                 if payload is None:
                     return False
                 self.snapshot_k0 = KnowledgeSnapshot.model_validate(payload)
+                # The canonicaliser is a dependency of the equivalence
+                # stage: without it the resumed run would raise an
+                # AttributeError instead of continuing.
+                self.canonicalizer = self._build_canonicalizer()
                 return True
             if name == "verify_equivalence":
                 payload = self.store.read_artifact("verify", "equivalence.F0.json")
@@ -216,12 +325,15 @@ class Pipeline:
                     from .canonicalize.service import Alignment
 
                     self.alignment = Alignment.from_dict(alignment)
+                self.issues = self._restore_issues("fidelity")
                 return True
             if name == "optimize_fidelity":
                 payload = self.store.read_artifact("snapshot", "Kf.json")
                 if payload is None:
                     return False
                 self.snapshot_kf = KnowledgeSnapshot.model_validate(payload)
+                self.patches.extend(self._restore_patches("fidelity"))
+                self.rounds.extend(self._restore_rounds("fidelity"))
                 return True
             if name == "verify_equivalence_final":
                 payload = self.store.read_artifact("verify", "equivalence.Ff.json")
@@ -235,14 +347,21 @@ class Pipeline:
                     return False
                 self.compliance_results = [CheckResult.model_validate(r) for r in payload]
                 self.compliance_c0 = list(self.compliance_results)
+                self.issues.extend(self._restore_issues("compliance"))
                 return True
             if name == "optimize_compliance":
                 payload = self.store.read_artifact("snapshot", "Kfinal.json")
                 if payload is None:
                     return False
                 self.snapshot_kfinal = KnowledgeSnapshot.model_validate(payload)
+                self.patches.extend(self._restore_patches("compliance"))
+                self.rounds.extend(self._restore_rounds("compliance"))
                 return True
             if name == "verify_final":
+                fidelity = self.store.read_artifact("verify", "equivalence.Ffinal.json")
+                if fidelity is None:
+                    return False
+                self.equivalence_results = [CheckResult.model_validate(r) for r in fidelity]
                 payload = self.store.read_artifact("verify", "compliance.Cfinal.json")
                 if payload is None:
                     return False
@@ -254,12 +373,63 @@ class Pipeline:
             return False
         return True
 
+    def _restore_issues(self, phase: str) -> list:
+        """The diagnostic issues of one phase, read back from the store."""
+        payload = self.store.read_artifact("verify", "issues." + phase + ".json")
+        if not payload:
+            return []
+        out = []
+        for item in payload:
+            try:
+                out.append(DiagnosticIssue.model_validate(item))
+            except Exception:  # noqa: BLE001 - a broken record is skipped
+                continue
+        return out
+
+    def _restore_patches(self, phase: str) -> list:
+        """The decisions of one phase, read back from the store.
+
+        The optimiser produces a decision per issue.  A decision is not
+        a pydantic model but a dataclass, so it is restored in its
+        serialised form and the report writes it with the same
+        contract.
+        """
+        payload = self.store.read_artifact("optimize", "decisions." + phase + ".json")
+        if not payload:
+            return []
+        return [to_jsonable(item) for item in payload]
+
+    def _restore_rounds(self, phase: str) -> list:
+        """The rounds of one phase, read back from the store."""
+        payload = self.store.read_artifact("optimize", "rounds." + phase + ".json")
+        if not payload:
+            return []
+        out = []
+        for item in payload:
+            try:
+                out.append(OptimizationRound.model_validate(item))
+            except Exception:  # noqa: BLE001 - a broken record is skipped
+                continue
+        return out
+
     def _restore_bundles(self, role: str) -> list:
         """Read the bundles of one role back from the store."""
         payload = self.store.read_artifact("formalize", "bundles." + role + ".json")
         if payload is None:
             return []
         return [LocalBundle.model_validate(item) for item in payload]
+
+    @staticmethod
+    def _bundles_usable(bundles: Sequence) -> bool:
+        """Can the stage of these bundles be reused as it is?
+
+        A bundle that failed because the service was interrupted is not
+        a result: the stage has to run again, and only the failed
+        clauses are asked a second time.
+        """
+        if not bundles:
+            return False
+        return all(bundle.status != "failed" for bundle in bundles)
 
     @staticmethod
     def _bundles_hash(bundles: Sequence) -> str:
@@ -301,6 +471,24 @@ class Pipeline:
             "documents": len(domain.documents),
         }
 
+    @staticmethod
+    def _clauses_to_attempt(clauses: Sequence, existing: Sequence) -> list:
+        """The clauses of a role that still have to be formalised.
+
+        A clause whose formalisation failed because the service was
+        interrupted has to be attempted again; a clause that was
+        formalised is never asked a second time, so that a resumed run
+        does not repeat the calls that already succeeded.  The failure
+        of a service must never be silently turned into a result.
+        """
+        done = {bundle.item_id: bundle for bundle in existing}
+        out = []
+        for clause in clauses:
+            bundle = done.get(clause.item_id)
+            if bundle is None or bundle.status == "failed":
+                out.append(clause)
+        return out
+
     def stage_formalize(self, role: str, registry_hint=None) -> dict:
         """Formalise every clause in one role.
 
@@ -317,26 +505,42 @@ class Pipeline:
         from .formalize.service import Formalizer
 
         client = self.client(role)
-        formalizer = Formalizer(client, max_attempts=3, store=self.store, role=role)
+        settings = {"A": self.config.role_a, "B": self.config.role_b}[role]
+        formalizer = Formalizer(
+            client,
+            max_attempts=settings.attempts,
+            store=self.store,
+            role=role,
+        )
         texts = {clause.item_id: clause.text for clause in self.clauses}
         resolver = ContextResolver(self.clauses)
         registry = registry_hint if registry_hint is not None else self.registry_hint()
         bundles: list = []
 
         def work(clause: AtomicClause) -> LocalBundle:
-            context = resolver.resolve(clause).lines()
             bundle = formalizer.formalize(
                 clause,
                 role=role,
-                context_lines=context,
+                context_lines=resolver.resolve(clause).lines(),
                 registry_hint=self._hint_for(clause, registry),
             )
             return bundle
 
         workers = max(1, int(self.config.concurrency))
+        existing = list(self.bundles_a) if role == "A" else list(self.bundles_b)
+        todo = self._clauses_to_attempt(self.clauses, existing)
+        fresh: list = []
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for bundle in pool.map(work, self.clauses):
-                bundles.append(bundle)
+            for bundle in pool.map(work, todo):
+                fresh.append(bundle)
+        done = {bundle.item_id: bundle for bundle in existing}
+        for bundle in fresh:
+            done[bundle.item_id] = bundle
+        bundles = [
+            done[clause.item_id]
+            for clause in self.clauses
+            if clause.item_id in done
+        ]
         if role == "A":
             self.bundles_a = bundles
         else:
@@ -353,10 +557,21 @@ class Pipeline:
         counts: dict = {}
         for bundle in bundles:
             counts[bundle.status] = counts.get(bundle.status, 0) + 1
+        failed = counts.get("failed", 0)
+        # A stage whose every item failed is blocked, not complete: an
+        # empty result is never a successful formalisation.
+        if not bundles or failed >= len(bundles):
+            state = STAGE_BLOCKED
+        elif failed:
+            state = STAGE_PARTIAL
+        else:
+            state = STAGE_COMPLETE
         return {
             "role": role,
             "items": len(bundles),
-            "status": counts,
+            "failed": failed,
+            "status_counts": counts,
+            "state": state,
             "concepts": sum(len(b.concepts) for b in bundles),
             "rules": sum(len(b.rules) for b in bundles),
             "usage": client.usage.to_dict(),
@@ -427,26 +642,30 @@ class Pipeline:
             }
         )
 
-    def stage_canonicalize(self) -> dict:
+    def _build_canonicalizer(self):
+        """The canonicaliser of this run.
+
+        The relation between two symbols that both carry a formal
+        definition is decided with the solver.  The checker itself
+        belongs to M2 (canonicalize.relations.Z3RelationChecker) and
+        installs itself into the reconciler, so that the production
+        path really computes the relation and never only trusts the
+        model.  The canonicaliser is given the solver timeout of this
+        run, and the checker that it really uses is recorded in the
+        provenance of the snapshot.
+        """
         from .canonicalize.candidates import CandidateGenerator
         from .canonicalize.judge import RelationJudge
         from .canonicalize.reconcile import Reconciler
         from .canonicalize.service import Canonicalizer
-        from .io.clients import SemanticClient, ensure_semantic_endpoint
+        from .io.clients import SemanticClient
 
-        endpoint = ensure_semantic_endpoint()
-        self.store.event("encoder.health", "semantic", endpoint)
-        if not endpoint.get("available"):
-            self.store.event(
-                "encoder.unavailable",
-                "semantic",
-                {"status": endpoint},
-            )
         semantic = SemanticClient(
             endpoint=self.config.encoder.endpoint,
             timeout=self.config.encoder.timeout,
             max_pool=self.config.encoder.max_pool,
             max_queries=self.config.encoder.max_queries,
+            store=self.store,
         )
         generator = CandidateGenerator(
             top_k=self.config.encoder.top_k,
@@ -463,14 +682,61 @@ class Pipeline:
         )
         reconciler = Reconciler(store=self.store)
         canonicalizer = Canonicalizer(
-            generator=generator, judge=judge, reconciler=reconciler, store=self.store
+            generator=generator,
+            judge=judge,
+            reconciler=reconciler,
+            store=self.store,
+            solver_timeout_ms=self.config.solver.timeout_ms,
         )
+        # The mathematical relation between two defined symbols has to
+        # be computed with the real solver.  The checker is installed
+        # by the canonicaliser when it starts, but a run must never
+        # claim a normalisation that was decided by the model alone, so
+        # the production path states the requirement here.
+        self._relation_checker_required = True
+        return canonicalizer
+
+    def _assert_relation_checker(self, canonicalizer) -> None:
+        """The normalisation really used the solver.
+
+        A canonicaliser that runs without a relation checker decides
+        every relation between two defined symbols with the model
+        alone.  That is not the contract, so the run says so instead of
+        producing a normal result that claims more than it did.
+        """
+        checker = getattr(canonicalizer.reconciler, "relation_checker", None)
+        if checker is None:
+            raise RuntimeError(
+                "the canonicaliser has no relation checker; the relation between "
+                "two defined symbols would be decided by the model alone"
+            )
+        self.store.event(
+            "m2.relation_checker",
+            type(checker).__name__,
+            {"checker": type(checker).__name__},
+        )
+
+    def stage_canonicalize(self) -> dict:
+        from .io.clients import ensure_semantic_endpoint
+
+        endpoint = ensure_semantic_endpoint()
+        self.store.event("encoder.health", "semantic", endpoint)
+        if not endpoint.get("available"):
+            self.store.event(
+                "encoder.unavailable",
+                "semantic",
+                {"status": endpoint},
+            )
+        canonicalizer = self._build_canonicalizer()
         texts = {clause.item_id: clause.text for clause in self.clauses}
         snapshot = canonicalizer.build(
             self.bundles_a,
             source_manifest_hash=self.domain.manifest_hash if self.domain else "",
             texts=texts,
         )
+        # The canonicaliser installs the solver based relation checker
+        # when it starts; the run states that it really used one.
+        self._assert_relation_checker(canonicalizer)
         self.canonicalizer = canonicalizer
         self.snapshot_k0 = snapshot
         return {
@@ -497,7 +763,22 @@ class Pipeline:
                 store=self.store,
                 artifact_dir=self.store.run_dir / "solver",
             )
+        self._verifier_instance.external_items = {
+            bundle.item_id: bundle.status
+            for bundle in self.bundles_a
+            if bundle.side is Side.EXTERNAL
+        }
         return self._verifier_instance
+
+    def _check_fidelity(self, snapshot: KnowledgeSnapshot, artifact_name: str) -> list:
+        verifier = self._verifier()
+        verifier.set_role_a(self.bundles_a)
+        if self.alignment is None or self.alignment.snapshot_hash != snapshot.hash():
+            texts = {clause.item_id: clause.text for clause in self.clauses}
+            self.alignment = self.canonicalizer.extend_readonly(snapshot, self.bundles_b, texts=texts)
+        return verifier.check_equivalence(
+            snapshot, self.bundles_b, mapping=self.alignment.mapping, artifact_name=artifact_name,
+        )
 
     def stage_verify_equivalence(self) -> dict:
         """M3.1: the equivalence of the two independent formalisations.
@@ -506,17 +787,7 @@ class Pipeline:
         optimisation loop and long before the first compliance check.
         """
         verifier = self._verifier()
-        verifier.set_role_a(self.bundles_a)
-        texts = {clause.item_id: clause.text for clause in self.clauses}
-        self.alignment = self.canonicalizer.extend_readonly(
-            self.snapshot_k0, self.bundles_b, texts=texts
-        )
-        self.equivalence_results = verifier.check_equivalence(
-            self.snapshot_k0,
-            self.bundles_b,
-            mapping=self.alignment.mapping,
-            artifact_name="equivalence.F0.json",
-        )
+        self.equivalence_results = self._check_fidelity(self.snapshot_k0, "equivalence.F0.json")
         self.equivalence_f0 = list(self.equivalence_results)
         self.issues = verifier.collect_issues(
             self.equivalence_results, [], phase="fidelity"
@@ -556,14 +827,12 @@ class Pipeline:
         independent formalisations are compared again on the revised
         snapshot.  The result is never taken from the earlier run.
         """
-        verifier = self._verifier()
         snapshot = self.snapshot_kf or self.snapshot_k0
-        results = verifier.check_equivalence(
-            snapshot,
-            self.bundles_b,
-            mapping=self.alignment.mapping if self.alignment else {},
-            artifact_name="equivalence.Ff.json",
-        )
+        if snapshot.hash() == self.snapshot_k0.hash():
+            results = self.equivalence_f0
+            self.store.write_artifact("verify", "equivalence.Ff.json", to_jsonable(results))
+        else:
+            results = self._check_fidelity(snapshot, "equivalence.Ff.json")
         self.equivalence_ff = list(results)
         return {
             "equivalence": len(results),
@@ -579,9 +848,14 @@ class Pipeline:
         """
         verifier = self._verifier()
         snapshot = self.snapshot_kfinal or self.snapshot_kf or self.snapshot_k0
-        results = verifier.check_compliance(
-            snapshot, artifact_name="compliance.Cfinal.json"
-        )
+        if self.snapshot_kf and snapshot.hash() == self.snapshot_kf.hash():
+            self.equivalence_results = self.equivalence_ff
+            self.store.write_artifact("verify", "equivalence.Ffinal.json", to_jsonable(self.equivalence_results))
+            results = self.compliance_c0
+            self.store.write_artifact("verify", "compliance.Cfinal.json", to_jsonable(results))
+        else:
+            self.equivalence_results = self._check_fidelity(snapshot, "equivalence.Ffinal.json")
+            results = verifier.check_compliance(snapshot, artifact_name="compliance.Cfinal.json")
         self.compliance_cfinal = list(results)
         self.compliance_results = list(results)
         return {
@@ -614,18 +888,41 @@ class Pipeline:
             max_combinations=self.config.optimizer.max_joint_combinations,
             store=self.store,
         )
-        outcomes = sensitivity.analyse(snapshot, snapshot.pending_semantics, previous, verifier=verifier)
-        self.sensitivity_outcomes = list(outcomes)
+        pending_bindings = self.alignment.pending if self.alignment and phase == "fidelity" else ()
+        outcomes = sensitivity.analyse(
+            snapshot,
+            snapshot.pending_semantics,
+            previous,
+            verifier=verifier,
+            phase=phase,
+            alignment_pending=pending_bindings,
+        )
+        self.sensitivity_outcomes.extend(outcomes)
         new_snapshot, decisions, checks = optimizer.run_round(
             snapshot,
             issues,
             phase=phase,
             clauses=self.clauses,
             verifier=verifier,
+            sensitivity=outcomes,
             previous_results=previous,
+            alignment_pending=pending_bindings,
         )
         self.patches.extend(decisions)
         self.rounds.extend(checks)
+        # The decisions and the rounds of the phase are written, so that
+        # a resumed run restores them instead of losing the record of
+        # what the phase really did.
+        self.store.write_artifact(
+            "optimize",
+            "decisions." + phase + ".json",
+            [to_jsonable(decision) for decision in decisions],
+        )
+        self.store.write_artifact(
+            "optimize",
+            "rounds." + phase + ".json",
+            [round.model_dump(mode="json") for round in checks],
+        )
         if phase == "fidelity":
             self.snapshot_kf = new_snapshot
         else:
@@ -679,6 +976,10 @@ class Pipeline:
             patches=self.patches,
             rounds=self.rounds,
         )
+        # The report is written with the same contract as every other
+        # artefact, so that a dataclass of the optimiser can never
+        # crash it.
+        report = to_jsonable(report)
         self.store.write_artifact("reports", "report.json", report)
         lines = "\n".join(
             json.dumps(record, ensure_ascii=False) for record in report["review_packet"]
@@ -687,7 +988,7 @@ class Pipeline:
 
         atomic_write_text(self.store.run_dir / "reports" / "review_packet.jsonl", lines)
         self.store.write_artifact(
-            "reports", "correspondence.json", correspondence
+            "reports", "correspondence.json", report["correspondence"]
         )
         return {
             "report": str(self.store.run_dir / "reports" / "report.json"),
@@ -849,11 +1150,31 @@ class Pipeline:
             )
             self._run_stage("report", fp, self.stage_report)
 
+        states = [r.status for r in self.stage_results]
+        if STAGE_BLOCKED in states:
+            overall = STAGE_BLOCKED
+        elif STAGE_PARTIAL in states:
+            overall = STAGE_PARTIAL
+        else:
+            overall = STAGE_COMPLETE
         return {
             "run_id": self.store.run_id(),
+            "status": overall,
             "elapsed_s": round(time.perf_counter() - started, 2),
             "stages": [r.to_dict() for r in self.stage_results],
+            "usage": self._usage_summary(),
         }
+
+    def _usage_summary(self) -> dict:
+        """The real cost of the run, per role.
+
+        The numbers come from the clients themselves, so a replayed
+        answer and a fresh answer are counted apart.
+        """
+        out: dict = {}
+        for role, client in self._clients.items():
+            out[role] = client.usage.to_dict()
+        return out
 
     @staticmethod
     def _prompt_hash() -> str:

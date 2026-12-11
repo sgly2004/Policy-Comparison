@@ -359,7 +359,45 @@ def test_a_permission_that_the_internal_system_forbids_is_restricted():
     assert results[0].status == "unsat"
 
 
-def test_a_target_that_can_never_be_activated_is_not_applicable():
+def test_a_target_that_the_background_empties_is_not_applicable():
+    """The activation is empty in the background alone.
+
+    The background states that no project is a procurement project, so
+    the activation of the target can never hold.  The target itself does
+    not apply, and the two reasons are kept apart: this is not the
+    internal system rejecting an applicable scenario.
+    """
+    concepts = (
+        _concept("K:p", "采购项目"),
+        _concept("K:approve", "审批"),
+    )
+    facts = (
+        Fact(id="bg1", expr=NotExpr(args=(_apply("K:p"),), type=BOOL_TYPE)),
+    )
+    external = (
+        _rule(
+            "i1|external|r0",
+            side=Side.EXTERNAL,
+            activation=_apply("K:p"),
+            consequent=_apply("K:approve"),
+        ),
+    )
+    results = check_compliance(
+        _snapshot(concepts=concepts, facts=facts, e_norms=external),
+        solver=_solver(),
+    )
+    assert results[0].disposition == "not_applicable"
+    assert results[0].status == "unsat"
+
+
+def test_the_internal_rules_that_exclude_the_applicable_scenario_are_a_finding():
+    """The activation holds in the background but not with the internal rules.
+
+    The internal system forbids the split, so every applicable scenario
+    is excluded by the internal system.  That is a finding about the
+    internal system, and it is NOT the same as a target that does not
+    apply: the two reasons are decided separately.
+    """
     concepts = (
         _concept("K:p", "采购项目"),
         _concept("K:split", "拆分采购"),
@@ -387,8 +425,11 @@ def test_a_target_that_can_never_be_activated_is_not_applicable():
         _snapshot(concepts=concepts, i_norms=internal, e_norms=external),
         solver=_solver(),
     )
-    assert results[0].disposition == "not_applicable"
+    assert results[0].disposition == "excluded_by_internal"
     assert results[0].status == "unsat"
+    # the rule that takes part is recorded, not only the target
+    assert "i1|internal|r0" in results[0].all_input_rule_ids
+    assert "i1|external|r0" in results[0].all_input_rule_ids
 
 
 def test_an_inconsistent_background_is_reported_and_not_covered():

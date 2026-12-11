@@ -9,8 +9,10 @@ that a stage consumed exactly the output of the previous stage.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
+from enum import Enum
 from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,6 +50,37 @@ def canonical_json(obj: Any) -> str:
 def content_hash(obj: Any) -> str:
     """SHA-256 of the canonical JSON encoding."""
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+def to_jsonable(obj: Any) -> Any:
+    """The one serialisation contract of the whole system.
+
+    Every record that leaves a module is a pydantic model, a dataclass
+    with a to_dict method, or a plain container of those.  The report,
+    the review packet and the artefacts of the run all use this
+    function, so that a dataclass can never crash the report and a
+    pydantic model is never written twice in two different shapes.
+
+    The contract is explicit: a pydantic model is dumped in JSON mode,
+    a dataclass uses its own to_dict, a mapping is copied key by key, a
+    sequence becomes a list and everything else is written as its text.
+    """
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if isinstance(obj, BaseModel):
+        return obj.model_dump(mode="json")
+    if isinstance(obj, dict):
+        return {str(key): to_jsonable(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return [to_jsonable(value) for value in obj]
+    to_dict = getattr(obj, "to_dict", None)
+    if callable(to_dict):
+        return to_jsonable(to_dict())
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return to_jsonable(dataclasses.asdict(obj))
+    if isinstance(obj, Enum):
+        return obj.value
+    return str(obj)
 
 
 def text_hash(text: str) -> str:

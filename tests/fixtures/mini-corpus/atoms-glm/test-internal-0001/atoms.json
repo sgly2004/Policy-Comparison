@@ -1,0 +1,32 @@
+{
+  "rows": [
+    {
+      "id": "test-internal-0001:pro0001:entry0001:atom0000",
+      "source_text": "## 第一章 总则\n\n### 第一条\n测试单位应当严格按照测试管理制度办理测试申请。\n",
+      "source_sha256": "sha-test-internal-0001-test-internal-0001:pro0001:entry0001:atom0000",
+      "regulation": {
+        "node_path": "第一章 / 第一条",
+        "description": {
+          "brief_summary": "测试申请的办理义务。"
+        },
+        "requirements": {
+          "mandatory_obligations": [
+            "测试单位应当严格按照测试管理制度办理测试申请。"
+          ],
+          "prohibited_actions": [],
+          "conditional_requirements": [],
+          "timeline_requirements": []
+        },
+        "thresholds": [],
+        "exceptions": {
+          "general_exceptions": []
+        },
+        "penalties": [],
+        "enforcement_authority": "测试管理办公室",
+        "scope": {
+          "what_it_covers": "测试申请的办理"
+        }
+      }
+    }
+  ]
+}

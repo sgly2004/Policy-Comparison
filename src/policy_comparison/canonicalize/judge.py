@@ -23,20 +23,22 @@ else stays a pending semantic.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
 from ..core.records import LocalConcept
 from ..core.types import RelationKind, SourceRef
 from ..io.clients import LLMClient
+from ..core.records import content_hash
 
-JUDGE_PROMPT_VERSION = "pc-judge/2.1"
+JUDGE_PROMPT_VERSION = "pc-judge/2.2"
 
 JUDGE_SYSTEM = """你是业务概念关系判定器。你看到一组候选概念，它们来自不同制度条款，可能同义、可能同名异义、也可能毫无关系。
 
 绝对规则：
 1. 只输出 JSON，不要输出解释或 Markdown 代码块。
-2. 对每一对候选给出且只给出一种关系：equivalent（无条件等价）、subclass（子类，lhs 是 rhs 的子类）、implies（单向蕴含，lhs 蕴含 rhs）、disjoint（互斥）、related（仅相关）、unknown（无法判定）。
+2. 只判定 candidate_pairs 里的概念对；无法确定的对可省略，系统会保留为未决。每对最多输出一种关系：equivalent（无条件等价）、subclass（子类，lhs 是 rhs 的子类）、implies（单向蕴含，lhs 蕴含 rhs）、disjoint（互斥）、related（仅相关）、unknown（无法判定）。
 3. equivalent 的条件：语义完全相同、参数含义一致、适用范围一致、没有条件或例外。同名不同义绝不能判为 equivalent。单向蕴含绝不能判为 equivalent。
 4. 每一个非 unknown 的判断都必须给出 evidence_quote：原文中的精确片段。引用不存在的片段会让整个判断作废。
 5. 每一对都要给出 reason：一句话说明区分依据；如果判为 unrelated 或 unknown，也要说明为什么不能确定。
@@ -171,20 +173,24 @@ class RelationJudge:
         concepts: dict,
         texts: dict,
     ) -> list:
-        """Judge every cluster and return the flat list of judgements."""
-        out: list = []
-        for cluster in clusters:
-            members = [concepts[member] for member in cluster if member in concepts]
-            if len(members) < 2:
-                continue
-            batch = self.judge_cluster(cluster[0], members, texts)
-            out.extend(batch.judgements)
-        return out
+        """Judge the actual retrieval edges in bounded batches."""
+        pairs = sorted({pair for cluster in clusters for pair in cluster})
+        if not pairs:
+            return []
+        size = min(24, max(1, self.cluster_size // 2))
+        chunks = [pairs[start : start + size] for start in range(0, len(pairs), size)]
+        def classify(chunk):
+            member_ids = sorted({key for pair in chunk for key in pair})
+            batch_id = content_hash(chunk)[:20]
+            return self.judge_cluster(batch_id, [concepts[key] for key in member_ids], texts, chunk)
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as executor:
+            return [row for batch in executor.map(classify, chunks) for row in batch.judgements]
 
-    def judge_cluster(self, cluster_id: str, members: Sequence, texts: dict) -> JudgementBatch:
+    def judge_cluster(self, cluster_id: str, members: Sequence, texts: dict, candidate_pairs: Sequence) -> JudgementBatch:
         payload = {
             "cluster_id": cluster_id,
             "concepts": [_concept_block(c, texts) for c in members],
+            "candidate_pairs": list(candidate_pairs),
         }
         messages = [
             {"role": "system", "content": JUDGE_SYSTEM},
@@ -208,16 +214,19 @@ class RelationJudge:
         pairs = parsed.get("pairs")
         if not isinstance(pairs, list):
             batch.error = "the judge answer has no pairs"
-            self.batches.append(batch)
-            return batch
+            pairs = []
+        declared = {frozenset(pair): pair for pair in candidate_pairs}
+        seen: set = set()
         member_ids = {c.local_id for c in members}
         for raw in pairs:
             if not isinstance(raw, dict):
                 continue
             a = str(raw.get("a") or "")
             b = str(raw.get("b") or "")
-            if a not in member_ids or b not in member_ids or a == b:
+            key = frozenset((a, b))
+            if key not in declared or key in seen:
                 continue
+            seen.add(key)
             relation = str(raw.get("relation") or "unknown").strip().lower()
             if relation not in (
                 "equivalent",
@@ -229,7 +238,7 @@ class RelationJudge:
             ):
                 relation = "unknown"
             quote = str(raw.get("evidence_quote") or "")
-            verified = self._verify_quote(quote, members)
+            verified = self._verify_quote(quote, [concept for concept in members if concept.local_id in (a, b)])
             batch.judgements.append(
                 Judgement(
                     a=a,
@@ -251,6 +260,12 @@ class RelationJudge:
                     cluster=cluster_id,
                 )
             )
+        for key, (a, b) in declared.items():
+            if key not in seen:
+                batch.judgements.append(Judgement(
+                    a=a, b=b, relation="unknown", cluster=cluster_id,
+                    reason="the gateway did not return a decision for this candidate pair",
+                ))
         no_match = parsed.get("no_match")
         if isinstance(no_match, list):
             batch.no_match = [str(x) for x in no_match if str(x) in member_ids]

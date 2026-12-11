@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import json
+from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from ..core.records import (
@@ -31,12 +32,26 @@ from ..core.records import (
     LocalBundle,
     OptimizationRound,
     Patch,
+    to_jsonable,
 )
 
 
 def _counter(values: Sequence) -> dict:
     counter = collections.Counter(str(v) for v in values)
     return dict(sorted(counter.items()))
+
+
+def _records(values: Sequence) -> list:
+    """Every record of a sequence in the one serialisation contract.
+
+    The optimiser produces pydantic models, dataclasses and plain
+    dictionaries, and the report has to write all of them without
+    knowing which is which.  The contract of core.records.to_jsonable
+    is the single place that decides how a record becomes JSON, so the
+    report never calls model_dump on an object that may not be a model
+    and never calls .get on an object that may not be a dictionary.
+    """
+    return [to_jsonable(value) for value in values]
 
 
 def _snapshot_summary(snapshot: Optional[KnowledgeSnapshot]) -> dict:
@@ -148,7 +163,9 @@ def build_report(
         },
         "sensitivity": {
             "total": len(sensitivity),
-            "status": _counter([o.get("status", "") for o in sensitivity]),
+            "status": _counter(
+                [str(o.get("status", "")) for o in _records(sensitivity)]
+            ),
         },
         "diagnostics": {
             "total": len(issues),
@@ -157,9 +174,14 @@ def build_report(
         },
         "patches": {
             "total": len(patches),
-            "status": _counter([p.status for p in patches]),
+            "status": _counter(
+                [str(p.get("status", "")) for p in _records(patches)]
+            ),
+            "actions": _counter(
+                [str(p.get("action", "")) for p in _records(patches)]
+            ),
         },
-        "rounds": [r.model_dump(mode="json") for r in rounds],
+        "rounds": _records(rounds),
         "cost": _cost_summary(store),
     }
     if correspondence is not None:
@@ -190,9 +212,9 @@ def build_report(
             "C0": [r.model_dump(mode="json") for r in compliance_c0],
             "Cfinal": [r.model_dump(mode="json") for r in compliance_cfinal],
         },
-        "sensitivity": list(sensitivity),
+        "sensitivity": _records(sensitivity),
         "diagnostics": [i.model_dump(mode="json") for i in issues],
-        "patches": [p.model_dump(mode="json") for p in patches],
+        "patches": _records(patches),
         "correspondence": correspondence or {},
         "review_packet": review_packet,
         "artifact_index": store.artifact_index() if store else [],
@@ -202,16 +224,49 @@ def build_report(
 
 
 def _cost_summary(store: Any) -> dict:
+    """The cost of the run, computed from the raw request records.
+
+    The numbers are read from the stored requests and answers, not from
+    a counter of the report: a replayed answer and a fresh answer are
+    counted apart, because only a fresh answer costs money.
+    """
     if store is None:
         return {}
-    usage: dict = {}
+    calls = 0
+    replays = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    errors = 0
     for record in store.artifact_index():
-        if record["kind"] == "request":
+        if record["kind"] != "request":
             continue
+        path = Path(record["path"])
+        if not path.is_file():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("replayed"):
+            replays += 1
+            usage = payload.get("record", {}).get("usage", {}) or {}
+        else:
+            calls += 1
+            usage = (payload.get("response", {}) or {}).get("usage", {}) or {}
+        prompt_tokens += int(usage.get("prompt_tokens") or 0)
+        completion_tokens += int(usage.get("completion_tokens") or 0)
     for event in store.events("llm.error"):
-        usage.setdefault("errors", 0)
-        usage["errors"] += 1
-    return usage
+        errors += 1
+    return {
+        "calls": calls,
+        "replays": replays,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "errors": errors,
+    }
 
 
 def _review_packet(
@@ -254,9 +309,7 @@ def _review_packet(
                 "witness": result.witness or {},
                 "source_refs": [r.model_dump(mode="json") for r in result.source_refs],
                 "note": result.note,
-                "diagnostics": [
-                    i.to_dict() for i in by_query.get(result.query_id, [])
-                ],
+                "diagnostics": _records(by_query.get(result.query_id, [])),
                 "limitations": list(result.limitations),
             }
         )
@@ -277,9 +330,7 @@ def _review_packet(
                 "original_text": clause.text if clause else "",
                 "witness": result.witness or {},
                 "note": result.note,
-                "diagnostics": [
-                    i.to_dict() for i in by_query.get(result.query_id, [])
-                ],
+                "diagnostics": _records(by_query.get(result.query_id, [])),
             }
         )
     for snapshot, name in ((k0, "K0"), (kf, "Kf"), (kfinal, "Kfinal")):
@@ -299,17 +350,22 @@ def _review_packet(
                     "business_label": "pending",
                 }
             )
-    for patch in patches:
+    for record in _records(patches):
         packet.append(
             {
                 "kind": "patch",
-                "patch_id": patch.patch_id,
-                "status": patch.status,
-                "operations": list(patch.operations),
-                "reason": patch.reason,
-                "issue_ids": list(patch.issue_ids),
-                "source_refs": [r.model_dump(mode="json") for r in patch.source_refs],
-                "rejected_reason": patch.rejected_reason,
+                "patch_id": str(record.get("patch_id", "")),
+                "status": str(record.get("status", "")),
+                "action": str(record.get("action", "")),
+                "issue_id": str(record.get("issue_id", "")),
+                "operations": list(record.get("operations") or []),
+                "reason": str(record.get("reason", "")),
+                "issue_ids": list(record.get("issue_ids") or []),
+                "source_refs": list(record.get("source_refs") or []),
+                "rejected_reason": str(record.get("rejected_reason", "")),
+                "diff": record.get("diff", {}),
+                "impact": list(record.get("impact") or []),
+                "checks": record.get("checks", {}),
             }
         )
     return packet

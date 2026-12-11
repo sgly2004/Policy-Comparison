@@ -1,4 +1,4 @@
-# V2 development preflight: sixteen real clauses of the development set.
+# V2 development preflight: eighteen real clauses of the development set.
 #
 # The preflight is a development check of the whole pipeline, not a
 # business result.  Its clauses come from documents that are NOT part of
@@ -18,7 +18,7 @@ name: v2-preflight-dev
 data_root: data/第二轮-智网/解析与抽取结果
 run_root: artifacts/local/runs
 notes: >
-  The development preflight of the V2 pipeline: sixteen real clauses of
+  The development preflight of the V2 pipeline: eighteen real clauses of
   six documents that are outside the frozen procurement domain, used to
   check that the four modules and the two optimisation loops run on real
   data.  It is a development result, not a business result.
@@ -64,7 +64,7 @@ optimizer:
   evidence_snippets: 12
 
 concurrency: 8
-preflight_items: 16
+preflight_items: 18
 
 domain:
   title: V2 开发预检域（冻结采购域之外）

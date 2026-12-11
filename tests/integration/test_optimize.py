@@ -423,6 +423,145 @@ def test_an_accepted_revision_is_rechecked_with_the_real_solver():
     assert snapshot_after.revision == snapshot.revision + 1
 
 
+# -- the gate of the relation kind ---------------------------------------
+
+
+def test_a_relation_of_an_unknown_kind_is_refused():
+    """A relation kind that is not a relation kind is refused with a reason.
+
+    The model may put a classification label into the kind of a relation.
+    The kind has no logical content, so the revision is refused instead of
+    being written into the knowledge base.
+    """
+    snapshot = _domain()
+    patch = Patch(
+        patch_id="patch:kind",
+        base_hash=snapshot.hash(),
+        operations=(
+            {
+                "op": "relation",
+                "lhs": "K:approve",
+                "rhs": "K:tender",
+                "detail": {
+                    "id": "rel:kind",
+                    "kind": "applicability",
+                    "lhs": "K:approve",
+                    "rhs": "K:tender",
+                },
+                "evidence_quotes": ["应当报总经理审批"],
+            },
+        ),
+        reason="测试",
+    )
+    outcome = PatchValidator(
+        source_texts={"i1": "采购金额在100万元以上的项目，应当报总经理审批。"}
+    ).apply(snapshot, patch)
+    assert outcome.status == "rejected"
+    assert "applicability" in outcome.reason
+    assert outcome.snapshot is None
+
+
+def test_a_refused_revision_does_not_stop_the_phase():
+    """One malformed proposal does not end the phase it belongs to.
+
+    Every issue of the queue is decided, and the knowledge base is not
+    changed by a proposal that was refused.
+    """
+    verifier = Verifier(solver_timeout_ms=10000)
+    snapshot = _domain()
+    results = verifier.check_compliance(snapshot)
+    gaps = [result for result in results if result.disposition == "gap_candidate"]
+    assert gaps
+    issues = [
+        DiagnosticIssue(
+            id="issue:kind:" + str(index),
+            kind="formalization_disagreement",
+            phase="compliance",
+            snapshot_hash=snapshot.hash(),
+            origin_query="cov:i1|external|r" + str(index),
+            rule_ids=("i1|external|r" + str(index),),
+            detail="测试",
+        )
+        for index in range(2)
+    ]
+    optimizer = _optimizer(
+        {
+            "classification": "missing_relation",
+            "reason": "缺少一个关系",
+            "evidence_quotes": ["应当报总经理审批"],
+            "operations": [
+                {
+                    "op": "relation",
+                    "lhs": "K:approve",
+                    "rhs": "K:tender",
+                    "detail": {
+                        "id": "rel:kind",
+                        "kind": "applicability",
+                        "lhs": "K:approve",
+                        "rhs": "K:tender",
+                    },
+                    "reason": "适用范围",
+                }
+            ],
+        }
+    )
+    snapshot_after, decisions, _rounds = optimizer.run_round(
+        snapshot,
+        issues,
+        phase="compliance",
+        clauses=[_clause()],
+        verifier=verifier,
+        previous_results=results,
+    )
+    # both issues are decided, and neither of them ends the phase
+    assert len(decisions) == 2
+    assert all(decision.action == "patch_rejected" for decision in decisions)
+    assert all(decision.status == "rejected" for decision in decisions)
+    assert all("applicability" in decision.reason for decision in decisions)
+    assert snapshot_after.hash() == snapshot.hash()
+
+
+def test_a_pending_relation_of_an_unknown_kind_is_not_a_crash():
+    """A hypothesis whose kind is not a relation kind is undecided."""
+    verifier = Verifier(solver_timeout_ms=10000)
+    snapshot = _domain()
+    results = verifier.check_compliance(snapshot)
+    from policy_comparison.core.records import PendingSemantic
+
+    pending = PendingSemantic.model_validate(
+        {
+            "id": "pend:kind",
+            "kind": "relation",
+            "symbol_ids": ("K:approve", "K:tender"),
+            "rule_ids": ("i1|external|r1",),
+            "candidate_interpretations": (
+                {
+                    "interpretation": "relation",
+                    "kind": "applicability",
+                    "lhs": "K:approve",
+                    "rhs": "K:tender",
+                },
+            ),
+            "status": "pending",
+        }
+    )
+    analyzer = SensitivityAnalyzer(solver_timeout_ms=10000, budget=10)
+    outcomes = analyzer.analyse(snapshot, [pending], results, verifier=verifier)
+    assert outcomes
+    for outcome in outcomes:
+        assert outcome.status in (
+            "changes_result",
+            "no_change",
+            "undecidable",
+            "sensitivity_unresolved",
+        )
+        assert outcome.reason
+        # the kind is refused with a reason, never a crash
+        assert "applicability" in outcome.reason
+    # the hypothesis is a hypothesis: it never enters the knowledge base
+    assert snapshot.relations == ()
+
+
 # -- the sensitivity analysis --------------------------------------------
 
 

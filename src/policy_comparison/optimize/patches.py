@@ -86,9 +86,12 @@ ALLOWED_OPERATIONS = (
     "mark_unknown",
 )
 
-#: The relation kinds that are an axiom of the background theory.
-#: Every other kind constrains nothing and never enters the background.
-_AXIOM_RELATION_KINDS = (
+#: The relation kinds that carry logical content.  Every other kind
+#: constrains nothing and never enters the background theory, so a
+#: revision that states one is refused with a reason instead of being
+#: written into the knowledge base.  The prompt of the diagnosis and the
+#: transaction of the patch read this one list.
+ALLOWED_RELATION_KINDS = (
     RelationKind.EQUIVALENT.value,
     RelationKind.IMPLIES.value,
     RelationKind.SUBCLASS.value,
@@ -189,6 +192,27 @@ def argument_permutation(
     return permutation
 
 
+def relation_kind_reason(kind: str, lhs: str = "", rhs: str = "") -> str:
+    """The reason a relation kind is refused, or an empty string.
+
+    A relation of a kind that carries no logical content never enters
+    the background theory, so a revision that states one is refused
+    with the reason instead of being written into the knowledge base.
+    """
+    if kind in ALLOWED_RELATION_KINDS:
+        return ""
+    if kind == RelationKind.RELATED.value:
+        return (
+            "the relation between " + lhs + " and " + rhs
+            + " constrains nothing: a related pair is not an axiom of the "
+            "background theory and has no logical content"
+        )
+    return (
+        "the relation kind " + repr(kind) + " is not one of the relation kinds "
+        "the knowledge base uses: " + ", ".join(ALLOWED_RELATION_KINDS)
+    )
+
+
 def relation_constraint(
     snapshot: KnowledgeSnapshot,
     lhs: str,
@@ -217,17 +241,9 @@ def relation_constraint(
         if param.type.kind is not ExprTypeKind.ENTITY_TYPE:
             return None, "a relation over the value typed symbol " + lhs + " is not supported"
     kind_value = str(kind or "")
-    if kind_value not in _AXIOM_RELATION_KINDS:
-        if kind_value == RelationKind.RELATED.value:
-            return None, (
-                "the relation between " + lhs + " and " + rhs
-                + " constrains nothing: a related pair is not an axiom of the "
-                "background theory and has no logical content"
-            )
-        return None, (
-            "the relation kind " + repr(kind_value) + " has no logical content: "
-            "it constrains nothing and is not an axiom of the background theory"
-        )
+    reason = relation_kind_reason(kind_value, lhs, rhs)
+    if reason:
+        return None, reason
     names = case_variable_names(snapshot, lhs)
     args = []
     for index, param in enumerate(lhs_concept.signature.params):
@@ -319,7 +335,9 @@ OPERATION_SCHEMA: dict = {
     "split": "lhs=the symbol that is split, rhs=the id of the new symbol, detail={local_ids:[], rule_ids:[], name, definition}",
     "rebind": "lhs=the local id that is bound elsewhere, rhs=the canonical symbol it is bound to, detail={rule_ids:[]}",
     "add_or_revise_definition": "detail={symbol_id, formula, direction, id, scope, source_refs:[], status, binders:[], item_id}",
-    "relation": "lhs and rhs=the two canonical symbols, detail={kind, guard, argument_mapping, id, evidence:[], scope, status}",
+    "relation": "lhs and rhs=the two canonical symbols, detail={kind (one of: "
+    + "|".join(ALLOWED_RELATION_KINDS)
+    + "), guard, argument_mapping, id, evidence:[], scope, status}",
     "revise_norm": "lhs=the id of the rule, detail={formula, modality}",
     "mark_unknown": "lhs=the id of the pending semantic",
 }
@@ -834,6 +852,9 @@ class PatchValidator:
         kind = str(detail.get("kind") or RelationKind.IMPLIES.value)
         if not lhs or not rhs:
             return relations, facts, argument_maps, "the relation does not name its two sides"
+        kind_reason = relation_kind_reason(kind, lhs, rhs)
+        if kind_reason:
+            return relations, facts, argument_maps, kind_reason
         guard, error = parse_expr(detail.get("guard")) if detail.get("guard") is not None else (None, "")
         if error:
             return relations, facts, argument_maps, error

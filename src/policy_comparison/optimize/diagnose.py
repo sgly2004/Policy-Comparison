@@ -33,7 +33,7 @@ from ..core.rewrite import render_term
 from ..io.clients import LLMClient
 from .patches import operation_schema_text
 
-DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.2"
+DIAGNOSE_PROMPT_VERSION = "pc-diagnose/2.3"
 
 DIAGNOSE_SYSTEM = """你是外规内化核验的语义诊断器。你会看到一条数学反例、两版互相竞争的语义解释、相关原文证据和当前共享知识。
 

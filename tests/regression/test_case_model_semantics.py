@@ -477,6 +477,108 @@ def test_one_role_of_one_type_is_one_actor():
     assert results[0].disposition == "equivalent", results[0].note
 
 
+# -- the objects the case model cannot decide -------------------------------
+
+
+def test_a_rule_that_requires_the_existence_of_an_object_leaves_the_domain():
+    """The existence of an object is not the requirement of an arbitrary
+    participant.
+
+    A single case model holds one actor and cannot say whether some
+    other object would satisfy the requirement, so the rule leaves the
+    domain and the reason is recorded.  The conclusion is not drawn over
+    a model that cannot carry it.
+    """
+    internal = (
+        _rule(
+            "i1|internal|r0",
+            side=Side.INTERNAL,
+            guard=_apply("K:approve", _var("x")),
+            body=_apply("K:approve", _var("x")),
+            binders=(
+                Binder(
+                    name="x",
+                    type=ENTITY,
+                    concept_id="K:s",
+                    quantification="existential",
+                ),
+            ),
+        ),
+    )
+    external = (
+        _rule(
+            "i1|external|r0",
+            side=Side.EXTERNAL,
+            guard=_apply("K:approve", _var("x")),
+            body=_apply("K:approve", _var("x")),
+            binders=(
+                Binder(
+                    name="x",
+                    type=ENTITY,
+                    concept_id="K:s",
+                    quantification="arbitrary",
+                ),
+            ),
+        ),
+    )
+    results = check_compliance(
+        _snapshot(concepts=_concepts(), i_norms=internal, e_norms=external),
+        solver=_solver(),
+    )
+    assert results
+    omitted = [text for text in results[0].limitations if "could not be encoded" in text]
+    assert omitted, results[0].limitations
+    assert "i1|internal|r0" in omitted[0]
+
+
+def test_a_role_that_the_shared_library_does_not_know_keeps_the_object_open():
+    """A declared role that is not normalised does not fall back to the type.
+
+    Two objects of one type that play different roles are two actors of
+    the case.  Sharing them because the role is still unknown is the
+    mistake the case model was changed for, so the identity of the
+    object stays an open question and the comparison is not decided.
+    """
+    rule_a = _rule(
+        "i1|A|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("x")),
+        body=_apply("K:approve", _var("x")),
+        binders=(
+            Binder(
+                name="x",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+                role="K:unknown-role",
+            ),
+        ),
+    )
+    rule_b = _rule(
+        "i1|B|r0",
+        side=Side.EXTERNAL,
+        guard=_apply("K:approve", _var("y")),
+        body=_apply("K:approve", _var("y")),
+        binders=(
+            Binder(
+                name="y",
+                type=ENTITY,
+                concept_id="K:s",
+                quantification="arbitrary",
+            ),
+        ),
+    )
+    results = check_equivalence(
+        _snapshot(concepts=_concepts(), i_norms=(rule_a,)),
+        [_bundle("A", rule_a)],
+        [_bundle("B", rule_b)],
+        mapping={},
+        solver=_solver(),
+    )
+    assert results[0].disposition == "not_comparable", results[0].note
+    assert "referent" in results[0].note or "identity" in results[0].note
+
+
 # -- the formalisation has to state it --------------------------------------
 
 

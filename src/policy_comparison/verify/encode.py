@@ -316,17 +316,37 @@ class Encoder:
         return out
 
     def undetermined_objects(self, rules: Sequence[Rule]) -> list:
-        """The objects whose identity the text does not determine.
+        """The objects whose identity is an open question.
 
-        The referent of such an object is an open question: a comparison
-        that depends on it is not decided, and the pairs (rule id,
-        binder) are reported so that the caller can say which object it
-        is.
+        Two situations leave the identity of an object open: the
+        referent of the object is not determined by the text, and the
+        business role of the object was declared but the shared library
+        does not know it.  A comparison that depends on such an object
+        is not decided, and the pairs (rule id, binder) are reported so
+        that the caller can say which object it is.
         """
         out: list = []
         for rule in rules:
             for binder in undetermined_binders(rule):
                 out.append((rule.rule_id, binder.name))
+            for binder in rule.binders:
+                if not binder.role:
+                    continue
+                if binder.type.kind is not ExprTypeKind.ENTITY_TYPE:
+                    continue
+                if self.snapshot.concept(binder.role) is None:
+                    out.append((rule.rule_id, binder.name))
+                    self._limit(
+                        "the business role "
+                        + binder.role
+                        + " of the object bound by "
+                        + binder.name
+                        + " of the rule "
+                        + rule.rule_id
+                        + " is not a concept of the shared library, so the "
+                        + "identity of that object stays an open question and "
+                        + "it is not shared with the objects of its type"
+                    )
         return out
 
     def denotation_counts(self, rules: Sequence[Rule]) -> dict:
@@ -392,6 +412,28 @@ class Encoder:
                 + " of the rule "
                 + rule.rule_id
                 + " are interchangeable, so the rule has no binding identity",
+            )
+        existential = [
+            binder
+            for binder in rule.binders
+            if binder.quantification == "existential"
+            and binder.type.kind is ExprTypeKind.ENTITY_TYPE
+        ]
+        if existential:
+            # The existence of an object is a different requirement from
+            # the requirement of an arbitrary participant: a single case
+            # model holds one actor and cannot say whether some other
+            # object would satisfy it.  The rule leaves the domain and
+            # the reason is recorded, so that the conclusion is not
+            # drawn over a model that cannot carry it.
+            raise UnsupportedFragment(
+                "the rule requires the existence of an object",
+                "the binders "
+                + ", ".join(binder.name for binder in existential)
+                + " of the rule "
+                + rule.rule_id
+                + " require the existence of such an object, which the single "
+                + "case model of the run cannot decide",
             )
         several = multiple_binders(rule)
         if several:
@@ -1179,20 +1221,16 @@ class Encoder:
         """The business role of the object, when the shared library knows it.
 
         The role is a concept of the knowledge base.  A role that the
-        shared library does not contain cannot separate two objects, so
-        the identity of the object falls back to its concept and the
-        loss is recorded instead of being silent.
+        shared library does not contain does not fall back to the
+        concept: two objects of one type that play different roles are
+        two actors of the case, and sharing them because the role is
+        still unknown is exactly the mistake the case model was
+        changed for.  The identity of such an object stays open.
         """
         if not binder.role:
             return ""
         if self.snapshot.concept(binder.role) is not None:
             return binder.role
-        self._limit(
-            "the business role "
-            + binder.role
-            + " of an object is not a concept of the shared library, so the "
-            + "object is identified by its concept only"
-        )
         return ""
 
     def _role_of(self, name: str) -> str:

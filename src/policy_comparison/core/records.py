@@ -37,7 +37,7 @@ from .types import (
 RECORD_VERSION = "pc-records/2.1"
 
 #: Version of the KnowledgeSnapshot structure.
-SNAPSHOT_VERSION = "pc-snapshot/2.2"
+SNAPSHOT_VERSION = "pc-snapshot/2.3"
 
 
 def canonical_json(obj: Any) -> str:
@@ -239,6 +239,12 @@ class KnowledgeSnapshot(BaseModel):
     #: carried here, in the working knowledge state, and the equivalence
     #: check reads the revised rule instead of the original one.
     independent_norms: tuple[Rule, ...] = ()
+    #: The rules that do not type check.  They are kept, so that the
+    #: gap stays visible and the report can show it, but they are not
+    #: rules of the shared knowledge base: the solver and the
+    #: equivalence check must not read them as usable rules.  Each of
+    #: them carries the reason in its unresolved entries.
+    unsupported_norms: tuple[Rule, ...] = ()
     unresolved: tuple[str, ...] = ()
     pending_semantics: tuple[PendingSemantic, ...] = ()
     provenance: dict = Field(default_factory=dict)
@@ -258,6 +264,9 @@ class KnowledgeSnapshot(BaseModel):
             "e_norms": [r.model_dump(mode="json") for r in self.e_norms],
             "independent_norms": [
                 r.model_dump(mode="json") for r in self.independent_norms
+            ],
+            "unsupported_norms": [
+                r.model_dump(mode="json") for r in self.unsupported_norms
             ],
             "pending_semantics": [p.model_dump(mode="json") for p in self.pending_semantics],
         }

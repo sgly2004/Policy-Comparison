@@ -30,6 +30,7 @@ from policy_comparison.core.logic import (
 )
 from policy_comparison.core.records import (
     CanonicalConcept,
+    CheckResult,
     DiagnosticIssue,
     KnowledgeSnapshot,
     LocalBundle,
@@ -1489,3 +1490,109 @@ def test_a_proposal_that_is_not_a_structure_is_dropped_and_not_a_crash():
     operations = _operations_with_evidence(_Outcome(), _Bundle())
     assert len(operations) == 1
     assert operations[0]["op"] == "mark_unknown"
+
+
+# -- the deferral of the sensitivity analysis ----------------------------
+
+
+def test_an_undecided_query_is_not_postponed_by_the_analysis():
+    """The absence of a calculation is not the evidence that nothing changes.
+
+    A query that the solver did not decide has no result that a
+    pending semantic could have left alone, so the issue is
+    investigated and not deferred.
+    """
+    verifier = Verifier(solver_timeout_ms=10000)
+    snapshot = _domain()
+    irrelevant = _pending("pend:irrelevant", ("K:high",), [_equivalent("K:high", "K:tender")])
+    analyzer = SensitivityAnalyzer(solver_timeout_ms=10000, budget=20)
+    outcomes = analyzer.analyse(snapshot, [irrelevant], [], verifier=verifier)
+    undecided = CheckResult(
+        query_id="cov:i1|external|r0",
+        type="coverage",
+        snapshot_hash=snapshot.hash(),
+        status="unsupported",
+        disposition="unsupported",
+        target_item_ids=("i1",),
+    )
+    issue = DiagnosticIssue(
+        id="issue:undecided",
+        kind="unresolved",
+        phase="compliance",
+        snapshot_hash=snapshot.hash(),
+        origin_query="cov:i1|external|r0",
+        rule_ids=("i1|external|r0",),
+        detail="the fragment of the rule is not supported",
+    )
+    optimizer = _optimizer(
+        {
+            "default": {
+                "classification": "insufficient_evidence",
+                "reason": "证据不足",
+                "evidence_quotes": ["应当报总经理审批"],
+                "operations": [],
+            }
+        }
+    )
+    _after, decisions, _rounds = optimizer.run_round(
+        snapshot,
+        [issue],
+        phase="compliance",
+        clauses=[_clause()],
+        verifier=verifier,
+        sensitivity=outcomes,
+        previous_results=[undecided],
+    )
+    postponed = [d for d in decisions if d.issue_id == "issue:undecided"]
+    assert postponed
+    assert postponed[0].action != "deferred", postponed[0].reason
+    assert optimizer._client.calls == ["issue:undecided"]
+
+
+def test_a_diagnosed_formalisation_error_is_not_postponed_by_the_analysis():
+    """A formalisation error that the text decides is investigated.
+
+    The sensitivity analysis orders the investigation of the unknown
+    relations around an issue.  It does not postpone an issue that the
+    diagnosis read as a formalisation error with a verified quote of
+    the source text, and the deferral of a relation that changed
+    nothing stays as it is.
+    """
+    verifier = Verifier(solver_timeout_ms=10000)
+    snapshot = _domain()
+    results = verifier.check_compliance(snapshot)
+    irrelevant = _pending("pend:irrelevant", ("K:high",), [_equivalent("K:high", "K:tender")])
+    analyzer = SensitivityAnalyzer(solver_timeout_ms=10000, budget=20)
+    outcomes = analyzer.analyse(snapshot, [irrelevant], results, verifier=verifier)
+    assert outcomes
+    assert all(outcome.scheduling == SCHEDULE_DEFER for outcome in outcomes)
+    gap = [result for result in results if result.disposition == "gap_candidate"][0]
+    issue = DiagnosticIssue(
+        id="issue:logic",
+        kind="unresolved",
+        phase="compliance",
+        snapshot_hash=snapshot.hash(),
+        origin_query=gap.query_id,
+        rule_ids=("i1|external|r1",),
+        detail="the two versions of this clause are distinguishable",
+    )
+    optimizer = Optimizer()
+    _queue, schedule, _created = optimizer._schedule(
+        [issue], outcomes, snapshot, results, "compliance", set()
+    )
+    # the query was decided and the relation around the issue changed
+    # nothing: the issue waits for the relation
+    assert schedule[0]["action"] == "defer"
+    assert "do not change any result" in schedule[0]["reason"]
+    # the diagnosis read the issue as a formalisation error with a
+    # verified quote of the source text: the issue is investigated
+    optimizer._diagnoses[issue.id] = {
+        "classification": "formalization_error",
+        "quoted": True,
+    }
+    queue, schedule, _created = optimizer._schedule(
+        [issue], outcomes, snapshot, results, "compliance", set()
+    )
+    assert schedule[0]["action"] != "defer"
+    assert issue.id in [entry["issue_id"] for entry in schedule]
+    assert issue.id in [entry.id for entry in queue]

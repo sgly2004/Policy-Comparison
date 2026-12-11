@@ -5,8 +5,8 @@ call into the typed AST of core.logic and checks it:
 
 * every referenced concept id exists and has a compatible arity, and the
   concept ids of the answer are rewritten to the local ids of the bundle;
-* every formula node has a well defined type, and the numeric units of a
-  comparison agree;
+* every formula node has a well defined type, the unit of a value decides
+  its dimension, and the two operands of a comparison have the same type;
 * every quote is anchored back into the original text, so that every rule
   can be traced to the source;
 * the structure of a norm rule is normalised: the activation, the
@@ -37,7 +37,7 @@ from ..core.types import (
     SourceRef,
     ValueType,
 )
-from ..core.validate import normalize_unit, money_in_fen
+from ..core.validate import comparable_operands, money_in_fen, normalize_unit
 from .schema import empty_bundle_status_errors
 
 
@@ -172,8 +172,21 @@ def _Arith(op: str, args: tuple, type: ValueType) -> Expr:
     return MulConstExpr(args=args, type=type)
 
 
-def _harmonise_units(left: Expr, right: Expr, path: str, fail) -> tuple:
-    """Give two rationals the same unit, or report a real inconsistency."""
+def _harmonise_units(left: Expr, right: Expr) -> tuple:
+    """Give two numbers the same unit, when their kinds agree.
+
+    The unit of a number whose unit is not stated is fixed by the
+    other side of the comparison.  Two stated units that do not agree
+    are left as they are: the type check of the operands reports them.
+    """
+    if left.type.kind is not right.type.kind:
+        return left, right
+    if left.type.kind not in (
+        ExprTypeKind.RATIONAL,
+        ExprTypeKind.DURATION,
+        ExprTypeKind.TIME_POINT,
+    ):
+        return left, right
     left_unit = left.type.unit
     right_unit = right.type.unit
     if left_unit == right_unit:
@@ -182,28 +195,24 @@ def _harmonise_units(left: Expr, right: Expr, path: str, fail) -> tuple:
         return left, _retype(right, left_unit)
     if right_unit and not left_unit:
         return _retype(left, right_unit), right
-    fail(
-        path
-        + " compares "
-        + str(left_unit)
-        + " with "
-        + str(right_unit)
-        + "; the units are not compatible"
-    )
     return left, right
 
 
 def _retype(expr: Expr, unit: str) -> Expr:
     """Give an expression the unit of the other side of the comparison.
 
-    The kind is kept: a duration does not become a rational.
+    The kind follows the unit: the unit decides the dimension of the
+    value, so a duration does not become a rational and a rational does
+    not become a duration.
     """
     from ..core.logic import ExprAdapter
 
+    canonical, family = normalize_unit(unit)
+    kind = family if family is not ExprTypeKind.UNKNOWN else expr.type.kind
     data = expr.model_dump(mode="python")
-    data["type"] = ValueType(kind=expr.type.kind, unit=unit)
+    data["type"] = ValueType(kind=kind, unit=canonical or unit)
     if expr.op == "lit":
-        data["unit"] = unit
+        data["unit"] = canonical or unit
     return ExprAdapter.rebuild(data)
 
 
@@ -484,17 +493,17 @@ class _Compiler:
             if len(args) != 2:
                 self.fail(path + " needs exactly two operands")
                 return None
-            left, right = args
-            if left.type.kind is ExprTypeKind.RATIONAL and right.type.kind is ExprTypeKind.RATIONAL:
-                left, right = _harmonise_units(left, right, path, self.fail)
-            elif left.type.kind is ExprTypeKind.RATIONAL or right.type.kind is ExprTypeKind.RATIONAL:
+            left, right = _harmonise_units(args[0], args[1])
+            code, reason = comparable_operands(left.type, right.type)
+            if code:
                 self.fail(
                     path
-                    + " compares a number with a non-number ("
-                    + left.type.kind.value
-                    + " against "
-                    + right.type.kind.value
-                    + ")"
+                    + " compares "
+                    + left.type.describe()
+                    + " with "
+                    + right.type.describe()
+                    + ": "
+                    + reason
                 )
                 return None
             return _Cmp(op=op, args=(left, right))
@@ -508,9 +517,19 @@ class _Compiler:
             if len(args) != 2:
                 self.fail(path + " needs exactly two operands")
                 return None
-            left, right = args
-            if left.type.kind is ExprTypeKind.RATIONAL and right.type.kind is ExprTypeKind.RATIONAL:
-                left, right = _harmonise_units(left, right, path, self.fail)
+            left, right = _harmonise_units(args[0], args[1])
+            code, reason = comparable_operands(left.type, right.type)
+            if code:
+                self.fail(
+                    path
+                    + " adds "
+                    + left.type.describe()
+                    + " to "
+                    + right.type.describe()
+                    + ": "
+                    + reason
+                )
+                return None
             result_type = left.type
             if left.type.kind is ExprTypeKind.UNKNOWN:
                 result_type = right.type
@@ -550,7 +569,15 @@ class _Compiler:
             except CompileError as exc:
                 self.fail(path + ": " + exc.errors[0])
                 return None
-            return _Lit(value=converted, type=ValueType(kind=ExprTypeKind.RATIONAL, unit=unit))
+            # The unit decides the dimension of the value: a day is a
+            # duration and not a rational.  The kind the model states is
+            # the dimension it believes; the unit is the more specific
+            # statement, and it is the one the shared knowledge base
+            # reads.
+            canonical, family = normalize_unit(unit)
+            if canonical is None or family is ExprTypeKind.UNKNOWN:
+                return _Lit(value=converted, type=ValueType(kind=ExprTypeKind.RATIONAL, unit=unit))
+            return _Lit(value=converted, type=ValueType(kind=family, unit=canonical))
         if kind is ExprTypeKind.INT:
             try:
                 return _Lit(value=int(value), type=ValueType(kind=ExprTypeKind.INT))

@@ -144,6 +144,20 @@ class ValueType(BaseModel):
             return set(self.domain or ()) == set(other.domain or ())
         return True
 
+    def describe(self) -> str:
+        """The type as a message names it.
+
+        The unit belongs to the name of a numeric type: a rational in
+        fen and a rational in percent are not the same type, and a
+        message that says only "rational" hides the difference that
+        the comparison of the two would refuse.
+        """
+        if self.kind is ExprTypeKind.ENUM:
+            return "enum[" + ",".join(self.domain or ()) + "]"
+        if self.unit:
+            return self.kind.value + "[" + self.unit + "]"
+        return self.kind.value
+
 
 BOOL_TYPE = ValueType(kind=ExprTypeKind.BOOL)
 UNKNOWN_TYPE = ValueType(kind=ExprTypeKind.UNKNOWN)

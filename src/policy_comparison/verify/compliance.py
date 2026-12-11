@@ -35,6 +35,21 @@ Two properties are hard requirements of the contract:
   "covered" verdict either: a domain that could not be encoded does not
   cover anything.
 
+The scope of a regulation is not one of the targets.  A clause that
+states which objects a regulation applies to is a declaration about the
+regulation itself: the internal rules do not have to restate it, and
+asking them to entails it would ask them to repeat the applicability
+declaration of the external regulation.  Such a clause is therefore not
+an independent goal.  It is the condition under which the other
+obligations of the same regulation take effect, and it is assumed as
+that condition -- never as the requirement that is being checked.
+
+A scope statement of the internal side is a different thing: it is a
+rule of the internal system, it stays in the internal domain, and the
+external obligations are checked against it there.  Whether the internal
+scope carries the external scope over is a question of its own, and it is
+not asked here.
+
 The reference is the semantic based automated reasoning of Zelkova
 (FMCAD 2018): the comparison is a mathematical implication, and the
 unknown case is kept.
@@ -44,7 +59,7 @@ from typing import Optional, Sequence
 
 import z3
 
-from ..core.logic import Rule, norm_projection
+from ..core.logic import Expr, Rule, norm_projection
 from ..core.rewrite import rule_symbol_refs
 from ..core.records import CheckResult, KnowledgeSnapshot, Witness
 from ..core.types import Modality, RuleKind
@@ -56,6 +71,141 @@ from .solver import (
     STATUS_UNKNOWN,
     Z3Solver,
 )
+
+
+def _mentions_variable(expr: Expr, names: set) -> bool:
+    """Whether the expression speaks about one of the named objects."""
+    if expr.op == "var":
+        return expr.name in names
+    return any(_mentions_variable(arg, names) for arg in expr.args)
+
+
+def _scope_statement(rule: Rule) -> bool:
+    """Whether the rule states the applicability of its own regulation.
+
+    A constitutive rule states what the terms of the regulation mean; it
+    imposes no duty on anybody.  A constitutive rule whose consequent
+    names the regulation itself -- an object that the text states as one
+    particular thing -- states the scope of the regulation: the classes
+    of objects the regulation applies to.
+
+    Such a statement is not a requirement that the internal rules have
+    to entail.  The internal rules are not asked to repeat the
+    applicability declaration of the external regulation; the scope is
+    the condition under which the other obligations of the same
+    regulation take effect.
+    """
+    if rule.kind is not RuleKind.NORM:
+        return False
+    if rule.modality is not Modality.CONSTITUTIVE:
+        return False
+    named = {
+        binder.name
+        for binder in rule.binders
+        if binder.quantification == "definite" and binder.referent.strip()
+    }
+    if not named:
+        return False
+    try:
+        _guard, consequent = norm_projection(rule)
+    except ValueError:
+        return False
+    return _mentions_variable(consequent, named)
+
+
+def _document_of(rule: Rule) -> str:
+    """The external regulation a rule belongs to.
+
+    The regulation is the document the rule was formalised from: the
+    scope of a regulation is the scope of its document.
+    """
+    for ref in rule.source_refs:
+        if ref.doc_id:
+            return ref.doc_id
+    return ""
+
+
+def _scope_activation(encoder: Encoder, scope_rules: Sequence[Rule]) -> Optional[z3.ExprRef]:
+    """The condition under which the obligations of a regulation take effect.
+
+    The scope statements of the regulation are assumed as that condition:
+    an obligation of the regulation applies where the regulation applies.
+    The requirement that is being checked is never assumed this way; the
+    scope is a different rule of the same regulation.
+    """
+    terms: list = []
+    for rule in scope_rules:
+        try:
+            terms.append(encoder.rule_expr(rule, rule.formula))
+        except UnsupportedFragment as exc:
+            raise UnsupportedFragment(
+                "the scope of the regulation could not be encoded: " + exc.reason,
+                exc.detail,
+            )
+    if not terms:
+        return None
+    return z3.And(*terms)
+
+
+def _scope_actors(encoder: Encoder, rule: Rule) -> set:
+    """The actors the objects in the scope of the regulation are bound to."""
+    keys = encoder.actor_keys(rule)
+    return {
+        keys.get(binder.name, "")
+        for binder in rule.binders
+        if binder.quantification != "definite"
+    }
+
+
+def _object_overlap(
+    encoder: Encoder, scope_rules: Sequence[Rule], rule: Rule
+) -> bool:
+    """Whether the scope and the obligation speak about the same actor.
+
+    The case model has one actor per concept.  The scope of a
+    regulation restricts an obligation only where the object of the
+    scope and the object of the obligation are the same actor; where
+    they are two actors, the scope cannot restrict the obligation in
+    this model, and the report says so.
+    """
+    actors = _scope_actors(encoder, rule)
+    for entry in scope_rules:
+        if _scope_actors(encoder, entry) & actors:
+            return True
+    return False
+
+
+def _scope_membership(
+    encoder: Encoder, scope_rules: Sequence[Rule], rule: Rule
+) -> Optional[z3.ExprRef]:
+    """The class of objects the regulation applies to, for this target.
+
+    The scope statement of a regulation says which objects the
+    regulation applies to.  Where the object of the scope and the
+    object of the target are one actor of the case model, that class
+    is the condition under which the target takes effect: the
+    obligation of the regulation binds the objects in the scope of the
+    regulation and not the objects outside of it.
+
+    Where they are two actors, the scope cannot say anything about the
+    target, and nothing is assumed about it.
+    """
+    actors = _scope_actors(encoder, rule)
+    terms: list = []
+    for entry in scope_rules:
+        if not (_scope_actors(encoder, entry) & actors):
+            continue
+        try:
+            guard, _consequent = norm_projection(entry)
+        except ValueError:
+            continue
+        try:
+            terms.append(encoder.rule_expr(entry, guard))
+        except UnsupportedFragment:
+            return None
+    if not terms:
+        return None
+    return z3.And(*terms)
 
 
 def check_compliance(
@@ -88,7 +238,22 @@ def check_compliance(
     external_set = encoder.domain_constraints(external, side="external")
     limitations = _limitations(internal_set, external_set, encoder)
 
-    targets = [rule for rule in external if rule.kind is RuleKind.NORM]
+    # The scope of a regulation is not a target: it is the condition
+    # under which the obligations of that regulation take effect.
+    scope_rules = [rule for rule in external if _scope_statement(rule)]
+    scopes_by_document: dict = {}
+    for rule in scope_rules:
+        scopes_by_document.setdefault(_document_of(rule), []).append(rule)
+    scope_items: dict = {}
+    for rule in scope_rules:
+        for item_id in rule.item_ids or ("",):
+            scope_items.setdefault(item_id, []).append(rule)
+
+    targets = [
+        rule
+        for rule in external
+        if rule.kind is RuleKind.NORM and not _scope_statement(rule)
+    ]
     by_item: dict = {}
     for rule in targets:
         keys = rule.item_ids or ("",)
@@ -160,13 +325,54 @@ def check_compliance(
                     internal_outcome=internal_outcome,
                     solver=solver,
                     limitations=tuple(item_limitations),
+                    scope=scopes_by_document.get(_document_of(rule), []),
                 )
             )
+
+    # A clause that states the scope of a regulation is not a target.
+    # The clause still gets a row, so that it never disappears from the
+    # reconciliation: the row says that the scope is the condition under
+    # which the obligations of that regulation take effect.
+    for item_id, rules in sorted(scope_items.items()):
+        if item_id in by_item:
+            continue
+        if only_items is not None and item_id not in set(only_items):
+            continue
+        document = _document_of(rules[0])
+        obligations = [
+            rule
+            for rule in external
+            if rule.kind is RuleKind.NORM
+            and not _scope_statement(rule)
+            and _document_of(rule) == document
+        ]
+        results.append(
+            CheckResult(
+                query_id="cov:scope:" + item_id,
+                type="coverage",
+                snapshot_hash=snapshot.hash(),
+                status=STATUS_UNKNOWN,
+                disposition="scope_condition",
+                target_item_ids=(item_id,),
+                target_rule_id=rules[0].rule_id,
+                all_input_rule_ids=tuple(rule.rule_id for rule in rules),
+                solver_version=solver.version,
+                phase="compliance",
+                note=(
+                    "the clause states the scope of the external regulation: it is "
+                    "the condition under which the "
+                    + str(len(obligations))
+                    + " obligations of the same regulation take effect, and it is "
+                    "not a requirement that the internal rules have to entail"
+                ),
+                limitations=tuple(limitations),
+            )
+        )
 
     # The items of the frozen list that produced no target at all still
     # get a terminal status.
     for item_id, status in sorted((items or {}).items()):
-        if item_id in by_item:
+        if item_id in by_item or item_id in scope_items:
             continue
         if only_items is not None and item_id not in set(only_items):
             continue
@@ -247,12 +453,17 @@ def _check_target(
     internal_outcome,
     solver: Z3Solver,
     limitations: tuple = (),
+    scope: Sequence[Rule] = (),
 ) -> CheckResult:
     """Check one external target against the whole internal domain.
 
     The target is compared with every internal rule at once.  The
     requirement of the target is never assumed: the external rule is
     the object of the comparison, not an assumption of it.
+
+    The scope of the regulation is not a requirement either: it is the
+    condition under which the target takes effect, and it is assumed as
+    that condition.  The target of the comparison stays the target.
 
     The applicability is decided twice, and the two reasons are
     different:
@@ -268,6 +479,7 @@ def _check_target(
     query_id = "cov:" + rule.rule_id
     input_rule_ids = tuple(sorted(
         {rule.rule_id}
+        | {entry.rule_id for entry in scope}
         | {label.partition(":")[2] for label in domain_session.assumptions}
     ))
     base = {
@@ -338,6 +550,41 @@ def _check_target(
             note=(exc.reason + " " + exc.detail).strip(),
             limitations=limitations,
         )
+    # The scope of the regulation is the condition under which this
+    # target takes effect.  It is assumed as that condition and never as
+    # the requirement that is being checked.
+    scope_limitations = list(limitations)
+    if scope:
+        try:
+            scope_term = _scope_activation(encoder, scope)
+            membership = _scope_membership(encoder, scope, rule)
+        except UnsupportedFragment as exc:
+            return CheckResult(
+                **base,
+                status=STATUS_UNSUPPORTED,
+                disposition="unsupported",
+                note=(
+                    "the scope of the regulation could not be encoded, so the "
+                    "condition under which the target takes effect is unknown: "
+                    + (exc.reason + " " + exc.detail).strip()
+                ),
+                limitations=limitations,
+            )
+        if scope_term is not None:
+            activation = z3.And(activation, scope_term)
+        if membership is not None:
+            # The objects of the scope and the objects of the target are
+            # one actor: the target binds the objects in the scope of
+            # the regulation and not the objects outside of it.
+            activation = z3.And(activation, membership)
+        elif not _object_overlap(encoder, scope, rule):
+            scope_limitations.append(
+                "the scope of the regulation speaks about other actors of the case "
+                "model than the target does, so the scope cannot restrict this "
+                "target in this model: the objects of the scope and the objects of "
+                "the target are not one actor"
+            )
+    limitations = tuple(scope_limitations)
 
     terms: dict = {}
     for label, term in internal_set.constraints:

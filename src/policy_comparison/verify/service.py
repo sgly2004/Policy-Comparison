@@ -292,6 +292,12 @@ class Verifier:
         for result in compliance:
             if result.disposition in ("covered", "not_applicable"):
                 continue
+            if result.disposition == "scope_condition":
+                # The scope of a regulation is not a difference of the two
+                # systems: it is the condition under which the obligations
+                # of that regulation take effect.  There is nothing to
+                # investigate here.
+                continue
             if result.status == STATUS_SAT and result.disposition == "gap_candidate":
                 kind = "cross_policy_counterexample"
             elif result.disposition in ("conflict", "permission_restricted"):

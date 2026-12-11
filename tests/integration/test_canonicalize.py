@@ -31,6 +31,7 @@ from policy_comparison.core.logic import (
 )
 from policy_comparison.core.records import LocalBundle, LocalConcept
 from policy_comparison.core.types import (
+    Binder,
     ConceptKind,
     ExprTypeKind,
     Modality,
@@ -182,13 +183,26 @@ def _bool():
     return ValueType(kind=ExprTypeKind.BOOL)
 
 
-def _apply(symbol_id, *args):
-    return ApplyExpr(type=_bool(), symbol_id=symbol_id, args=tuple(args))
+def _apply(symbol_id, *args, type=None):
+    # The type of an application is the return type of the concept it
+    # applies: an attribute that is compared with an amount is a
+    # rational and not a truth value.
+    return ApplyExpr(type=type or _bool(), symbol_id=symbol_id, args=tuple(args))
+
+
+def _rational_fen():
+    return ValueType(kind=ExprTypeKind.RATIONAL, unit="fen")
 
 
 def _money(value):
     return LiteralExpr(
         type=ValueType(kind=ExprTypeKind.RATIONAL, unit="fen"), value=value, unit="fen"
+    )
+
+
+def _duration(value):
+    return LiteralExpr(
+        type=ValueType(kind=ExprTypeKind.DURATION, unit="day"), value=value, unit="day"
     )
 
 
@@ -225,6 +239,11 @@ def _definition_rule(rule_id, defined_symbol, formula, *, direction="equivalent"
         modality=Modality.CONSTITUTIVE,
         side=Side.INTERNAL,
         item_ids=("i1",),
+        # the rule declares the variable it uses: a rule that uses a
+        # variable it does not declare does not type check
+        binders=(
+            Binder(name="x", type=ValueType(kind=ExprTypeKind.ENTITY_TYPE)),
+        ),
         formula=formula,
         source_refs=(
             SourceRef(
@@ -377,7 +396,7 @@ def _major_and_important():
     def condition(threshold):
         return _and(
             _apply("i1|A|c2", _var()),
-            _gt(_apply("i1|A|c3", _var()), _money(threshold)),
+            _gt(_apply("i1|A|c3", _var(), type=_rational_fen()), _money(threshold)),
         )
 
     rules = [
@@ -439,7 +458,7 @@ def test_two_symbols_with_the_same_definition_are_merged():
     ]
     condition = _and(
         _apply("i1|A|c2", _var()),
-        _gt(_apply("i1|A|c3", _var()), _money(1000000)),
+        _gt(_apply("i1|A|c3", _var(), type=_rational_fen()), _money(1000000)),
     )
     rules = [
         _definition_rule(
@@ -573,7 +592,7 @@ def test_a_composite_definition_survives_with_its_defined_symbol():
         _apply("i1|A|c0", _var()),
         _and(
             _apply("i1|A|c1", _var()),
-            _gt(_apply("i1|A|c2", _var()), _money(1000000)),
+            _gt(_apply("i1|A|c2", _var(), type=_rational_fen()), _money(1000000)),
         ),
     )
     rules = [_definition_rule("i1|A|r0", "i1|A|c0", formula)]
@@ -705,3 +724,35 @@ def test_the_alignment_is_persisted_and_read_back():
     assert restored.pending[0].id == alignment.pending[0].id
     assert restored.pending[0].evidence == alignment.pending[0].evidence
     assert restored.candidate_stats == alignment.candidate_stats
+
+def test_a_rule_that_does_not_type_check_does_not_enter_the_shared_knowledge_base():
+    """The admission keeps the rule, but it is not a rule of the library.
+
+    A rule that does not type check is not discovered later, when an
+    unrelated revision trips over it: it is admitted as unsupported,
+    with the reason, and the solver does not read it.
+    """
+    concepts = [
+        _concept("i1|A|c0", "重大项目", "采购金额在一百万元以上的货物和服务项目"),
+        _concept_with_returns(
+            "i1|A|c1",
+            "评审标准",
+            "评审的标准",
+            ValueType(kind=ExprTypeKind.RATIONAL, unit="fen"),
+            kind=ConceptKind.ATTRIBUTE,
+        ),
+    ]
+    formula = _implies(
+        _apply("i1|A|c0", _var()),
+        _gt(_apply("i1|A|c1", _var(), type=_rational_fen()), _duration(20)),
+    )
+    rules = [_definition_rule("i1|A|r0", "i1|A|c0", formula)]
+    canonicalizer = _canonicalizer(StubJudge())
+    snapshot = canonicalizer.build([_bundle("i1", "A", concepts, rules)])
+    assert snapshot.i_norms == ()
+    assert snapshot.definitions == ()
+    assert [rule.rule_id for rule in snapshot.unsupported_norms] == ["i1|A|r0"]
+    assert "duration" in snapshot.unsupported_norms[0].unresolved[-1]
+    # the gap stays visible in the snapshot
+    assert any("duration" in entry for entry in snapshot.unresolved)
+

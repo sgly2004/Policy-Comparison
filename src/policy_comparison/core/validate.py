@@ -10,6 +10,14 @@ against the *local* symbol table of its own bundle, so M1 can emit a symbol
 that M2 has not normalised yet.  Nothing is weakened: an undeclared symbol
 is still an error, it is simply checked against the bundle instead of the
 global registry.
+
+One type standard is applied here and everywhere else: the unit of a
+value decides its dimension, so a day is a duration and not a rational,
+and the two operands of a comparison must have the same type.  The
+standard is the function comparable_operands, which the formalisation
+compiler, the admission of the rules and the patch transaction all ask,
+so that a rule the compiler accepts is a rule the knowledge base
+admits.
 """
 from __future__ import annotations
 
@@ -119,6 +127,67 @@ def harmonise_money(left, right) -> tuple:
     return left_fen, right_fen
 
 
+# -------------------------------------------------------------- comparison
+
+#: The operators that compare two values.
+COMPARISON_OPS = ("eq", "lt", "le", "gt", "ge", "distinct")
+
+#: The kinds whose values carry a unit.  A unit belongs to one of
+#: them: the unit decides the dimension of the value, so a duration
+#: is not a rational and a rational is not a duration.
+UNIT_BEARING_KINDS = (
+    ExprTypeKind.RATIONAL,
+    ExprTypeKind.DURATION,
+    ExprTypeKind.TIME_POINT,
+)
+
+
+def comparable_operands(left: ValueType, right: ValueType) -> tuple:
+    """The code and the reason two operands cannot be compared.
+
+    An empty code means that the two operands may be compared.  One
+    standard for every stage: the formalisation compiler, the validator
+    of the shared knowledge base and the patch transaction ask this
+    question the same way, so that a rule the compiler accepts is a
+    rule the knowledge base admits.
+
+    A comparison needs two operands of the same type.  Two numbers
+    must carry the same unit; two entities of the same kind may be
+    compared for equality; a number and an entity are not comparable.
+    A type that is not known is not guessed: it is left alone.
+    """
+    if left.kind is ExprTypeKind.UNKNOWN or right.kind is ExprTypeKind.UNKNOWN:
+        return "", ""
+    if left.compatible_with(right):
+        return "", ""
+    if left.kind is right.kind and left.kind in UNIT_BEARING_KINDS:
+        return (
+            "unit_mismatch",
+            "the operands have the types "
+            + left.describe()
+            + " and "
+            + right.describe()
+            + ": the units do not agree",
+        )
+    if left.kind is right.kind and left.kind is ExprTypeKind.ENUM:
+        return (
+            "enum_domain_mismatch",
+            "the operands have the types "
+            + left.describe()
+            + " and "
+            + right.describe()
+            + ": the domains do not agree",
+        )
+    return (
+        "operand_type_mismatch",
+        "the operands have the types "
+        + left.describe()
+        + " and "
+        + right.describe()
+        + ": a comparison needs two operands of the same type",
+    )
+
+
 # ------------------------------------------------------------------- issues
 
 
@@ -182,6 +251,29 @@ class SymbolTable:
 
     def add(self, symbol: ScopedSymbol) -> None:
         self.by_id[symbol.local_id] = symbol
+
+
+def symbol_table(concepts: Iterable) -> SymbolTable:
+    """The symbol table of a list of canonical concepts.
+
+    The table is built the same way everywhere: the admission of the
+    rules, the type check of the shared knowledge base and the patch
+    transaction read the symbols of the library through it, so that
+    they cannot disagree about what a symbol means.
+    """
+    table = SymbolTable()
+    for concept in concepts:
+        table.add(
+            ScopedSymbol(
+                local_id=concept.id,
+                name=concept.name,
+                kind=concept.kind,
+                definition=concept.definition,
+                signature=concept.signature,
+                scope=concept.scope,
+            )
+        )
+    return table
 
 
 # ------------------------------------------------------------------ checker
@@ -282,6 +374,7 @@ class RuleValidator:
 
     def _check_expr(self, expr: Expr, rule: Rule, report: ValidationReport) -> None:
         op = expr.op
+        self._check_unit(expr, rule, report)
         if op == "apply":
             symbol = self.table.get(expr.symbol_id)
             if symbol is None:
@@ -341,48 +434,59 @@ class RuleValidator:
                     "rule " + rule.rule_id + " negates a non-Boolean operand",
                     rule.rule_id,
                 )
-        elif op in ("eq", "lt", "le", "gt", "ge"):
+        elif op in COMPARISON_OPS:
+            # A comparison compares two values: the two operands must
+            # have the same type, and two numbers must carry the same
+            # unit.  The standard is the one of comparable_operands, so
+            # that the compiler, the knowledge base and the patch
+            # transaction cannot disagree about it.
             left, right = expr.args[0], expr.args[1]
-            if left.type.kind is ExprTypeKind.RATIONAL and right.type.kind is ExprTypeKind.RATIONAL:
-                if (
-                    left.type.unit
-                    and right.type.unit
-                    and left.type.unit != right.type.unit
-                ):
-                    report.add(
-                        "unit_mismatch",
-                        "rule "
-                        + rule.rule_id
-                        + " compares "
-                        + str(left.type.unit)
-                        + " with "
-                        + str(right.type.unit),
-                        rule.rule_id,
-                    )
+            code, reason = comparable_operands(left.type, right.type)
+            if code:
+                report.add(
+                    code,
+                    "rule "
+                    + rule.rule_id
+                    + ": the comparison "
+                    + op
+                    + " is not well typed: "
+                    + reason,
+                    rule.rule_id,
+                )
         elif op == "literal":
-            if expr.type.kind is ExprTypeKind.RATIONAL:
-                if not expr.unit:
-                    report.add(
-                        "missing_unit",
-                        "rule " + rule.rule_id + " has a rational literal without a unit",
-                        rule.rule_id,
-                    )
-                else:
-                    canonical, kind = normalize_unit(expr.unit)
-                    if canonical is None:
-                        report.add(
-                            "unknown_unit",
-                            "rule " + rule.rule_id + " uses the unknown unit " + expr.unit,
-                            rule.rule_id,
-                        )
-                    elif kind is not ExprTypeKind.RATIONAL:
-                        report.add(
-                            "unit_type_mismatch",
-                            "rule " + rule.rule_id + " uses " + expr.unit + " as a rational",
-                            rule.rule_id,
-                        )
+            if expr.type.kind is ExprTypeKind.RATIONAL and not expr.unit:
+                report.add(
+                    "missing_unit",
+                    "rule " + rule.rule_id + " has a rational literal without a unit",
+                    rule.rule_id,
+                )
         for arg in expr.args:
             self._check_expr(arg, rule, report)
+
+    def _check_unit(self, expr: Expr, rule: Rule, report: ValidationReport) -> None:
+        """A unit may only be attached to a kind of its own family.
+
+        The unit decides the dimension of a value: a day is a duration
+        and not a rational, a fen is a rational and not a count.  A
+        value whose kind contradicts its unit is a type error, and the
+        check covers every node of the formula, not only the literals.
+        """
+        unit = expr.type.unit
+        if not unit:
+            return
+        canonical, family = normalize_unit(unit)
+        if canonical is None:
+            report.add(
+                "unknown_unit",
+                "rule " + rule.rule_id + " uses the unknown unit " + unit,
+                rule.rule_id,
+            )
+        elif family is not expr.type.kind:
+            report.add(
+                "unit_type_mismatch",
+                "rule " + rule.rule_id + " uses " + unit + " as a " + expr.type.kind.value,
+                rule.rule_id,
+            )
 
     def _check_sources(self, rule: Rule, report: ValidationReport) -> None:
         for ref in rule.source_refs:
@@ -427,3 +531,36 @@ class RuleValidator:
                 + ref.item_id,
                 rule.rule_id,
             )
+
+
+# ------------------------------------------------------------------ admission
+
+
+def admit_rules(rules: Sequence[Rule], table: SymbolTable) -> tuple:
+    """The rules that may be used and the rules that may not.
+
+    A rule that does not type check does not enter the shared knowledge
+    base as a valid rule.  It is kept and marked with the reason, so
+    that the gap stays visible, and the solver and the equivalence check
+    do not read it as a usable rule.
+
+    The check is the one of the RuleValidator, without the source
+    checks: the quote of a rule is the gate of the formaliser, and the
+    question here is the type of the rule.
+    """
+    validator = RuleValidator(table)
+    usable: list = []
+    unsupported: list = []
+    for rule in rules:
+        report = validator.validate_rule(rule)
+        if report.ok:
+            usable.append(rule)
+            continue
+        reason = "; ".join(issue.message for issue in report.issues[:5])
+        unsupported.append(
+            (
+                rule.model_copy(update={"unresolved": (*rule.unresolved, reason)}),
+                reason,
+            )
+        )
+    return usable, unsupported

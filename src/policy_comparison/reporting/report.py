@@ -72,6 +72,7 @@ def _snapshot_summary(snapshot: Optional[KnowledgeSnapshot]) -> dict:
         "pending_semantics": len(snapshot.pending_semantics),
         "i_norms": len(snapshot.i_norms),
         "e_norms": len(snapshot.e_norms),
+        "unsupported_norms": len(snapshot.unsupported_norms),
         "b_facts": len(snapshot.b_facts),
     }
 

@@ -25,6 +25,19 @@ be decided stays unresolved and is never skipped.  A direct logic error
 of a clause is always investigated, whatever the analysis says about the
 pending semantics around it.
 
+The sensitivity analysis orders the investigation of the unknown
+relations around an issue.  It never decides an issue, and it never
+postpones one:
+
+* an issue whose query was not decided is investigated.  The absence of
+  a calculation is not the evidence that nothing changes, and a
+  deferral that claims that no result moved is not true of a query that
+  produced no result at all;
+* an issue that the diagnosis read as a formalisation error, or as a
+  real difference with a verified quote of the source text, is
+  investigated.  A revision that the text already decides is not
+  blocked by a trial that did not move the solver result.
+
 After an accepted revision the diagnostics of the phase are generated
 again from the latest check results, the sensitivity analysis is redone
 for the affected items, and the new problems enter the next round.  A
@@ -79,6 +92,11 @@ _SCHEDULE_RANK = {
     SCHEDULE_DEFER: 1,
     "": 0,
 }
+
+#: The statuses of a query that the solver decided.  A query that
+#: was not decided cannot be insensitive: there is no result that a
+#: pending semantic could have left alone.
+_DECIDED_STATUSES = ("sat", "unsat")
 
 #: The priority of the issues of the queue.
 _QUEUE_PRIORITY = {
@@ -177,6 +195,10 @@ class Optimizer:
         self._client = None
         #: the queries whose difference was confirmed to be real
         self._confirmed_real: set = set()
+        #: the diagnosis of every issue the optimiser has read, by issue
+        #: id: the classification and whether the diagnosis cited a
+        #: verified quote of the source text
+        self._diagnoses: dict = {}
         #: the verifier of the current phase
         self._verifier = None
         #: the pending bindings of the alignment of the second formalisation
@@ -385,6 +407,7 @@ class Optimizer:
             ):
                 by_pending[pending_id] = record
         dispositions = {result.query_id: result.disposition for result in previous}
+        statuses = {result.query_id: result.status for result in previous}
         queue: list = []
         schedule: list = []
         covered: set = covered_pending if covered_pending is not None else set()
@@ -400,7 +423,7 @@ class Optimizer:
                         "a pending semantic of this issue changes the result of a query"
                     )
                 elif all(s == SCHEDULE_DEFER for s in schedulings):
-                    if self._deferrable(issue, dispositions):
+                    if self._deferrable(issue, dispositions, statuses):
                         action = "defer"
                         reason = (
                             "the pending semantics of this issue do not change any "
@@ -418,15 +441,23 @@ class Optimizer:
                         "a pending semantic of this issue could not be decided; the "
                         "issue is investigated and stays unresolved"
                     )
-            elif self._deferrable(issue, dispositions):
+            elif self._deferrable(issue, dispositions, statuses):
                 # No pending semantic touches this issue and the query it
-                # comes from was not decided: the issue waits for the
+                # comes from was decided: the issue waits for the
                 # pending semantics and costs no model call.
                 action = "defer"
                 reason = (
                     "the pending semantics of this issue do not change any "
                     "result under the tested models"
                 )
+            if action == "defer":
+                # The analysis orders the investigation of the unknown
+                # relations; it never postpones an issue that the text
+                # itself decides.
+                veto = self._diagnosis_veto(issue)
+                if veto:
+                    action = "normal"
+                    reason = veto
             for record in relevant:
                 covered.add(str(record.get("pending_id") or ""))
             schedule.append(
@@ -509,7 +540,11 @@ class Optimizer:
         return out
 
     @staticmethod
-    def _deferrable(issue: DiagnosticIssue, dispositions: dict) -> bool:
+    def _deferrable(
+        issue: DiagnosticIssue,
+        dispositions: dict,
+        statuses: Optional[dict] = None,
+    ) -> bool:
         """Can this issue wait for the pending semantics around it?
 
         A missing binding is a question about the modelling and not about
@@ -521,7 +556,9 @@ class Optimizer:
         absence of a calculation is not the evidence that nothing
         changes, and a binding that is missing is exactly the kind of
         question that the analysis of the pending semantics does not
-        answer.
+        answer.  A deferral that says that no result moved is not true
+        of a query that produced no result at all, so the status of the
+        query decides it too.
         """
         disposition = dispositions.get(issue.origin_query, "")
         if disposition in ("not_aligned", "not_comparable"):
@@ -530,7 +567,36 @@ class Optimizer:
             return False
         if not disposition:
             return False
+        if statuses is not None:
+            status = str(statuses.get(issue.origin_query, "") or "")
+            if status not in _DECIDED_STATUSES:
+                # The query was not decided: there is no result that a
+                # pending semantic could have left alone.
+                return False
         return issue.kind == "unresolved"
+
+    def _diagnosis_veto(self, issue: DiagnosticIssue) -> str:
+        """Why the issue may not wait for the pending semantics.
+
+        A formalisation error that the text decides, and a real
+        difference that the text backs with a quote, are findings and
+        not questions about an unknown relation.  A sensitivity trial
+        that did not move the solver result does not postpone them.
+        """
+        record = self._diagnoses.get(issue.id)
+        if not record:
+            return ""
+        classification = str(record.get("classification") or "")
+        if classification not in ("formalization_error", "real_difference"):
+            return ""
+        if not record.get("quoted"):
+            return ""
+        return (
+            "the diagnosis read this issue as a "
+            + classification
+            + " with a verified quote of the source text, so a sensitivity "
+            + "trial that did not move the result does not postpone it"
+        )
 
     def _independent_rules(self, issue: DiagnosticIssue, verifier: Any) -> list:
         """The rules of the independent formalisation of the clause.
@@ -643,6 +709,13 @@ class Optimizer:
         decision.classification = outcome.classification
         decision.reason = outcome.reason
         decision.detail["diagnosis"] = outcome.to_dict()
+        # The diagnosis is kept: a formalisation error that the text
+        # decides is never postponed by a sensitivity trial, not even in
+        # a later round of the same phase.
+        self._diagnoses[issue.id] = {
+            "classification": outcome.classification,
+            "quoted": _quotes_verified(outcome, bundle),
+        }
         if outcome.classification == "real_difference" and not _quotes_verified(outcome, bundle):
             # A difference that cites no quote of the source text is not a
             # confirmed difference: it is an undecided candidate.

@@ -112,6 +112,25 @@ def _mentions(expr: Expr, symbol_id: str) -> bool:
     return any(_mentions(arg, symbol_id) for arg in expr.args)
 
 
+def _biconditional_sides(formula: Expr) -> Optional[tuple]:
+    """The two sides of a two way implication written as a conjunction.
+
+    The intermediate representation has no operator for a two way
+    implication, so one is written as the conjunction of the two
+    implications.  The two sides are the sides of the equivalence.
+    """
+    if formula.op != "and" or len(formula.args) != 2:
+        return None
+    left, right = formula.args
+    if left.op != "implies" or right.op != "implies":
+        return None
+    if len(left.args) != 2 or len(right.args) != 2:
+        return None
+    if left.args[1] != right.args[0] or left.args[0] != right.args[1]:
+        return None
+    return left.args[0], left.args[1]
+
+
 def _variables_of(expr: Expr, out: Optional[set] = None) -> set:
     """Every variable name of an expression."""
     if out is None:
@@ -518,6 +537,22 @@ class Encoder:
             return self.encode(expr.args[0]) * z3.IntVal(constant)
         raise UnsupportedFragment("the unsupported operator " + repr(op))
 
+    def actor_keys(self, rule: Rule) -> dict:
+        """The identity of every object a rule binds.
+
+        The key is the one the encoder binds the case variable by: the
+        concept the binder ranges over, the position of the binder
+        among the binders of that concept and the business role the
+        shared library knows.  Two rules that bind the same object bind
+        the same key, and two rules that do not never do.
+        """
+        out: dict = {}
+        for binder in rule.binders:
+            out[binder.name] = case_key(
+                rule, binder.name, self._canonical_role(binder)
+            )
+        return out
+
     def rule_expr(self, rule: Rule, expr: Expr) -> z3.ExprRef:
         """Encode an expression of a rule in the context of its binders."""
         with self._as_rule(rule):
@@ -765,9 +800,19 @@ class Encoder:
 
         A definition is an equality or an implication; anything else
         cannot be read as a definition and is reported as unsupported.
+
+        The intermediate representation has no operator for a two way
+        implication, and a definition that states one is written as the
+        conjunction of the two implications.  That is the encoding the
+        formalisation is told to produce, so the encoder reads it: a
+        definition that is written this way is an equivalence of the two
+        sides and not a fragment that nothing can read.
         """
         if formula.op in ("eq", "implies") and len(formula.args) == 2:
             return formula.args[0], formula.args[1], formula.op == "eq"
+        biconditional = _biconditional_sides(formula)
+        if biconditional is not None:
+            return biconditional[0], biconditional[1], True
         raise UnsupportedFragment(
             "a definition must be an equality or an implication, not " + repr(formula.op)
         )

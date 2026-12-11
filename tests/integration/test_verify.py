@@ -113,6 +113,7 @@ def _rule(
     formula=None,
     binders=(),
     item_ids=("i1",),
+    source_refs=(),
 ) -> Rule:
     if formula is None:
         formula = ImpliesExpr(args=(activation or _true(), consequent or _true()), type=BOOL_TYPE)
@@ -126,6 +127,7 @@ def _rule(
         formula=formula,
         activation=activation,
         consequent=consequent,
+        source_refs=tuple(source_refs),
     )
 
 
@@ -802,3 +804,126 @@ def test_a_symbol_that_is_not_aligned_is_not_comparable():
     )
     assert results[0].disposition == "not_aligned"
     assert results[0].status == "unsupported"
+
+
+# -- the scope of a regulation -------------------------------------------
+
+
+def _scope_domain(*, with_scope: bool = True):
+    """A regulation with a scope, an obligation and an internal rule.
+
+    The external regulation applies to the projects of the first class
+    and demands that every project of that class is approved.  The
+    internal system approves exactly the projects of that class.
+    """
+    concepts = (
+        _concept("K:p", "采购项目", kind=ConceptKind.ENTITY_TYPE),
+        _concept("K:reg", "本规范", kind=ConceptKind.ENTITY_TYPE),
+        _concept("K:class1", "一类项目"),
+        _concept(
+            "K:applies",
+            "适用",
+            kind=ConceptKind.ACTION,
+            params=(("norm", ENTITY), ("project", ENTITY)),
+        ),
+        _concept("K:approve", "审批"),
+    )
+    internal = (
+        _rule(
+            "i1|internal|r0",
+            side=Side.INTERNAL,
+            activation=AndExpr(
+                args=(_apply("K:class1"), _apply("K:p")), type=BOOL_TYPE
+            ),
+            consequent=_apply("K:approve"),
+            binders=(Binder(name="x", type=ENTITY, concept_id="K:p"),),
+        ),
+    )
+    external = [
+        _rule(
+            "e1|external|r0",
+            side=Side.EXTERNAL,
+            modality=Modality.OBLIGATION,
+            activation=_apply("K:p"),
+            consequent=_apply("K:approve"),
+            binders=(Binder(name="x", type=ENTITY, concept_id="K:p"),),
+            item_ids=("e1",),
+            source_refs=(
+                SourceRef(doc_id="d1", item_id="e1", quote="项目应当报总经理审批"),
+            ),
+        ),
+    ]
+    if with_scope:
+        external.append(
+            _rule(
+                "e2|external|r0",
+                side=Side.EXTERNAL,
+                modality=Modality.CONSTITUTIVE,
+                activation=_apply("K:class1", _var("p")),
+                consequent=_apply("K:applies", _var("n"), _var("p")),
+                binders=(
+                    Binder(
+                        name="n",
+                        type=ENTITY,
+                        concept_id="K:reg",
+                        quantification="definite",
+                        referent="本规范",
+                    ),
+                    Binder(name="p", type=ENTITY, concept_id="K:p"),
+                ),
+                item_ids=("e2",),
+                source_refs=(
+                    SourceRef(doc_id="d1", item_id="e2", quote="本规范适用于一类项目"),
+                ),
+            )
+        )
+    return _snapshot(concepts=concepts, i_norms=internal, e_norms=tuple(external))
+
+
+def test_the_scope_of_a_regulation_is_not_a_requirement_of_its_own():
+    """The applicability declaration is not a goal of the internal rules.
+
+    The internal rules are not asked to restate the applicability of
+    the external regulation: the clause that states it is the
+    condition under which the obligations of that regulation take
+    effect, and it never becomes a gap of its own.
+    """
+    results = check_compliance(_scope_domain(), solver=_solver())
+    scope_rows = [
+        result for result in results if result.target_item_ids == ("e2",)
+    ]
+    assert len(scope_rows) == 1
+    assert scope_rows[0].disposition == "scope_condition"
+    assert scope_rows[0].status == "unknown"
+    # the scope is not a requirement: there is no gap that asks the
+    # internal rules to entail the applicability of the regulation
+    assert not [
+        result for result in results if result.disposition == "gap_candidate"
+        and result.target_item_ids == ("e2",)
+    ]
+    # the obligation of the same regulation is checked with the scope
+    # as its condition
+    obligations = [result for result in results if result.target_item_ids == ("e1",)]
+    assert len(obligations) == 1
+    assert "e2|external|r0" in obligations[0].all_input_rule_ids
+
+
+def test_the_scope_of_a_regulation_binds_the_obligations_of_that_regulation():
+    """The scope is the condition under which the obligation takes effect.
+
+    The internal system approves the projects the regulation applies to.
+    With the scope of the regulation the obligation binds exactly
+    those projects and is covered; without it the obligation would
+    reach every project and would be a gap.
+    """
+    with_scope = check_compliance(_scope_domain(), solver=_solver())
+    obligation = [result for result in with_scope if result.target_item_ids == ("e1",)][0]
+    assert obligation.disposition == "covered"
+
+    without_scope = check_compliance(
+        _scope_domain(with_scope=False), solver=_solver()
+    )
+    obligation = [
+        result for result in without_scope if result.target_item_ids == ("e1",)
+    ][0]
+    assert obligation.disposition == "gap_candidate"

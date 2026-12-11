@@ -1500,22 +1500,11 @@ class PatchValidator:
         """
         if not snapshot.independent_norms:
             return True, ""
-        from ..core.types import ScopedSymbol
-        from ..core.validate import RuleValidator, SymbolTable
+        from ..core.validate import RuleValidator, symbol_table
 
-        table = SymbolTable()
-        for concept in snapshot.canonical_symbols:
-            table.add(
-                ScopedSymbol(
-                    local_id=concept.id,
-                    name=concept.name,
-                    kind=concept.kind,
-                    definition=concept.definition,
-                    signature=concept.signature,
-                    scope=concept.scope,
-                )
-            )
-        validator = RuleValidator(table)
+        # The rules of the independent version are checked with the same
+        # standard as the rules of the shared knowledge base.
+        validator = RuleValidator(symbol_table(snapshot.canonical_symbols))
         report = validator.validate_rules(list(snapshot.independent_norms))
         # a local symbol of the independent version is not in the shared
         # library: its absence is not a type error of the revision.
@@ -1667,22 +1656,12 @@ class PatchValidator:
 
     @staticmethod
     def _types_ok(trial: KnowledgeSnapshot) -> tuple:
-        from ..core.types import ScopedSymbol
-        from ..core.validate import RuleValidator, SymbolTable
+        from ..core.validate import RuleValidator, symbol_table
 
-        table = SymbolTable()
-        for concept in trial.canonical_symbols:
-            table.add(
-                ScopedSymbol(
-                    local_id=concept.id,
-                    name=concept.name,
-                    kind=concept.kind,
-                    definition=concept.definition,
-                    signature=concept.signature,
-                    scope=concept.scope,
-                )
-            )
-        validator = RuleValidator(table)
+        # The same table and the same validator as the admission of the
+        # rules: the knowledge base and the transaction cannot disagree
+        # about what a rule that type checks is.
+        validator = RuleValidator(symbol_table(trial.canonical_symbols))
         report = validator.validate_rules(list(trial.i_norms) + list(trial.e_norms))
         return report.ok, "; ".join(issue.message for issue in report.issues[:5])
 

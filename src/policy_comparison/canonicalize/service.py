@@ -5,7 +5,9 @@ Two entry points:
 * build(bundles) -- the first snapshot K0.  All the local bundles are
   aggregated first, then the candidates are generated, then the clusters
   are judged, then the safe merges are applied and the whole rule base is
-  rewritten into the canonical symbol space.
+  rewritten into the canonical symbol space.  A rule that does not type
+  check is admitted as unsupported: it is kept and marked, so that the
+  gap stays visible, and the solver does not read it as a usable rule.
 * extend_readonly(snapshot, bundles) -- the alignment view of the
   independent second formalisation.  It never changes the snapshot: the
   new symbols keep their own identity and the unresolved ones are
@@ -38,6 +40,7 @@ from ..core.records import (
 )
 from ..core.rewrite import rewrite_rules, rule_symbol_refs, substitute_symbols
 from ..core.types import ConceptKind, RelationKind, RuleKind
+from ..core.validate import admit_rules, symbol_table
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
 from .definitions import defined_symbol_of, definition_specs_of
@@ -173,8 +176,19 @@ class Canonicalizer:
         )
         canonical, mapping, argument_maps = self._canonical_symbols(reconciliation, concepts)
         rules_by_side = self._rewrite_rules(bundles, mapping, argument_maps)
+        # The admission: a rule that does not type check does not enter
+        # the shared knowledge base as a valid rule.  It is kept and
+        # marked, so that the gap stays visible, and the solver and the
+        # equivalence check do not read it as a usable rule.
+        table = symbol_table(canonical)
+        usable_by_side: dict = {}
+        unsupported: list = []
+        for side, rules in rules_by_side.items():
+            usable, refused = admit_rules(rules, table)
+            usable_by_side[side] = usable
+            unsupported.extend(refused)
         definitions_out, facts, relations, index = self._background(
-            reconciliation, rules_by_side, mapping, definitions
+            reconciliation, usable_by_side, mapping, definitions
         )
         pending = self._canonical_pending(reconciliation.pending, mapping)
         blockers = list(candidates.blockers)
@@ -187,8 +201,9 @@ class Canonicalizer:
             definitions=tuple(definitions_out),
             relations=tuple(relations),
             b_facts=tuple(facts),
-            i_norms=tuple(rules_by_side.get("internal", [])),
-            e_norms=tuple(rules_by_side.get("external", [])),
+            i_norms=tuple(usable_by_side.get("internal", [])),
+            e_norms=tuple(usable_by_side.get("external", [])),
+            unsupported_norms=tuple(rule for rule, _ in unsupported),
             unresolved=tuple(
                 sorted(
                     {
@@ -197,6 +212,7 @@ class Canonicalizer:
                     }
                     | set(blockers)
                     | set(index["unresolved"])
+                    | {reason for _, reason in unsupported}
                 )
             ),
             pending_semantics=tuple(pending),
@@ -211,6 +227,7 @@ class Canonicalizer:
                 "definitions": index["definitions"],
                 "relations": index["relations"],
                 "verdicts": [dict(v) for v in reconciliation.verdicts],
+                "unsupported_norms": [rule.rule_id for rule, _ in unsupported],
                 "elapsed_s": round(time.perf_counter() - started, 2),
             },
         )

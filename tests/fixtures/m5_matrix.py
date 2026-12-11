@@ -61,6 +61,10 @@ CONCEPTS = (
     concept("C_APPROVED_BY_FINANCE", "经财务负责人审核", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_DEPT_APPROVED", "经部门负责人批准", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_BOARD_APPROVED", "经董事会批准", ConceptKind.ACTION, (("p", ENTITY),)),
+    # T11-1 与 T30 的 priority_refs 引用的是这个 id; 此前矩阵里用了它却没在
+    # 概念表注册, 导致 "gold ontology" 缺一个概念 —— 混合 oracle 的 ontology
+    # 臂会因此拿不到完整的 gold 概念集 (Issue #6 / R5-02)。
+    concept("C_APPROVED_BY_BOARD", "经董事会批准", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_TENDERED", "采用公开招标", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_OPEN_TENDER", "公开招标方式", ConceptKind.ACTION, (("p", ENTITY),)),
     concept("C_SINGLE_SOURCE", "采用单一来源采购", ConceptKind.ACTION, (("p", ENTITY),)),

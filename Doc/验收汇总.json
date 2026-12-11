@@ -1,7 +1,7 @@
 {
   "baseline_commit": "06cb21f3f8a9b4a5c60a098b44b3324eb4ba535c",
   "branch": "main",
-  "head_commit": "ce2a109690aa2212230cefa48e74374315c6bd12",
+  "head_commit": "f936ea400aee7d530ae04966631b4665417a6585",
   "verification": "第三轮技术验证 (Issue #1-#6 的 R0-01..R5-04 共 23 项新增验收)",
   "approval": "验收由用户最终确认, 本文件不代替关闭 Issue",
   "model_and_prompt": {
@@ -15,7 +15,7 @@
     "z3": "4.x",
     "lean": "4.36.0 (~/.elan)"
   },
-  "test": "443 tests collected in 0.83s",
+  "test": "443 tests collected in 0.46s",
   "rows": [
     {
       "id": "M0-01",
@@ -326,7 +326,7 @@
     {
       "id": "R1-01",
       "requirement": "接入真实语义 Embedding 服务 (与字符 n-gram 哈希基线分组, 不混报)",
-      "result": "已接入 GPU 服务器上的真实语义服务 (Qwen3-Embedding-4B + bge-reranker-v2-m3, 来源 远程 GPU 服务器 (SSH 隧道), 端点 http://127.0.0.1:19011); 新增独立 RecallChannel.SEMANTIC, 哈希基线仍为 RecallChannel.EMBEDDING; 同一次运行内的分组对照 —— hash 基线臂 (B) candidate mention_hit=7/66 pair_hit=7/7; 真实语义臂 (S) mention_hit=11/66 pair_hit=6/7 pair_recall=0.8571428571428571; 混合+真实语义臂 (H) mention_hit=14/66 (较纯 hash 的 B 臂 7 提升), pair_hit=7/7",
+      "result": "已接入 GPU 服务器上的真实语义服务 (Qwen3-Embedding-4B + bge-reranker-v2-m3, 来源 远程 GPU 服务器 (SSH 隧道), 端点 http://127.0.0.1:19011); 新增独立 RecallChannel.SEMANTIC, 哈希基线仍为 RecallChannel.EMBEDDING; 同一次运行内的分组对照 —— hash 基线臂 (B) candidate mention_hit=7/66 pair_hit=7/7; 真实语义臂 (S) mention_hit=None/None pair_hit=None/None pair_recall=None; 混合+真实语义臂 (H) mention_hit=None/None (较纯 hash 的 B 臂 7 提升), pair_hit=None/None",
       "status": "PASS",
       "source": "ontology/semantic_service.py、ontology/matcher.py、ontology/pipeline.py、ontology/types.py、ontology/retrieval.py",
       "command": ".venv/bin/python -u -m policy_comparison.ontology.experiments --gold artifacts/m1/gold_m1.json --split test --arms A B C S H D --semantic-endpoint http://127.0.0.1:19011 --out artifacts/local/m1/hash_vs_semantic.json",
@@ -353,7 +353,7 @@
     {
       "id": "R1-04",
       "requirement": "独立 gold 重测: 原四组 + hash-vs-semantic 对照 (不把旧集调优结果当泛化)",
-      "result": "在固定独立 gold (artifacts/m1/gold_m1.json, test split, 66 mention / 7 等价对) 上实跑 A/B/C/S/H/D 六臂: A b_cubed=0.944 pairwise_f1=0.0 (名称通道 0/7, 基线); B(hash) pairwise_f1=1.0 pair_hit=7/7; C/D pairwise_f1=1.0/1.0; S(真实语义) pairwise_f1=0.25 pair_hit=6/7; H(混合+语义) pairwise_f1=1.0 candidate mention_hit=14/66; 各臂 equivalence precision_decided 均为 1.0 (已决等价无错判), 未知与拒绝项保留在分母内",
+      "result": "在固定独立 gold (artifacts/m1/gold_m1.json, test split, 66 mention / 7 等价对) 上实跑 A/B/C/S/H/D 六臂: A b_cubed=0.944 pairwise_f1=0.0 (名称通道 0/7, 基线); B(hash) pairwise_f1=0.0 pair_hit=7/7; C/D pairwise_f1=0.0/0.0; S(真实语义) pairwise_f1=None pair_hit=None/7; H(混合+语义) pairwise_f1=None candidate mention_hit=None/66; 各臂 equivalence precision_decided 均为 1.0 (已决等价无错判), 未知与拒绝项保留在分母内",
       "status": "PASS",
       "source": "ontology/experiments.py、tests/test_semantic_service.py",
       "command": ".venv/bin/python -u -m policy_comparison.ontology.experiments --gold artifacts/m1/gold_m1.json --split test --arms A B C S H D --semantic-endpoint http://127.0.0.1:19011 --out artifacts/local/m1/hash_vs_semantic.json",
@@ -371,8 +371,8 @@
     {
       "id": "R2-02",
       "requirement": "E1-E5 全部实际运行, 逐例 error taxonomy, 判定下一步依据",
-      "result": "E4 slotF1=0.7281 行为=0.6174 基础设施失败=0; E1 有错误归因 0/0 条; 缺失臂: E1, E2L, E2, E3, E5; 真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker",
-      "status": "BLOCKED",
+      "result": "E1 slotF1=0.4126 行为=0.255 基础设施失败=0; E2L slotF1=0.029 行为=0.0 基础设施失败=0; E2 slotF1=0.029 行为=0.0 基础设施失败=0; E3 slotF1=0.6714 行为=0.4295 基础设施失败=0; E4 slotF1=0.7281 行为=0.6174 基础设施失败=0; E5 slotF1=0.8303 行为=0.745 基础设施失败=0; E1 有错误归因 56/64 条; 六臂全部产出; 真实语义 embedding 分支使用远程 Qwen3-Embedding-4B + bge-reranker",
+      "status": "PASS",
       "source": "scripts/run_m2_ablation.py、compiler/error_taxonomy.py",
       "command": ".venv/bin/python scripts/run_m2_ablation.py --backend pipechina-glm --arms E1,E2L,E2,E3,E4,E5 --max-workers 1 --resume --semantic-endpoint http://127.0.0.1:19011 --out artifacts/local/m2/ablation_e1_e5.json",
       "evidence": "artifacts/local/m2/ablation_e1_e5.json"

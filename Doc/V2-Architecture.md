@@ -1,5 +1,5 @@
 # Policy-Comparison V2：规范系统核验与反例驱动语义精化
-状态：新一轮实施合同；旧 M0–M5、#7 历史验收不再作为本轮执行合同。基线 2030a922b20db3970686a6a176162a719386a08e。
+状态：V2.1（2026-12-11，用户确认后的实施合同）；旧 M0–M5、#7 历史验收不再作为本轮执行合同。基线 2030a922b20db3970686a6a176162a719386a08e。
 
 ## 1. 目标与不变量
 只有四个核心模块：①原子条款的局部联合形式化（概念+规则）；②全局概念归一化；③数学核验（独立形式化等价+内外规系统比较）；④统一 Optimizer（反例调查及有证据的语义修订）。原始制度解析/原子化是现成输入，不重新做。背景业务知识是②/④的产物，依赖索引是可选性能实现而非核心模块。先直接使用全域规则集合、Z3；测得瓶颈后才做可证明等价的切片。Lean 历史代码保留，不要求本轮双后端；NL2FOL 多阶段、训练、全排列消融、完整人工 Gold 本体/IR 均不作为联调前置条件。
@@ -16,7 +16,7 @@ src/policy_comparison/
   config.py                    # Pydantic RunConfig, model/encoder/solver/optimizer settings
   pipeline.py                  # 唯一生产编排器；依赖注入，状态机/轮次
   core/
-    source.py                  # Item/SourceRef/Context/CorpusManifest（复用原 Item）
+    source.py                  # 直接复用现有 Item/SourceRef；只读已有原子化产物
     types.py                   # Type/Signature/ScopedSymbol/LocalID/CanonicalID
     logic.py                   # Expr discriminated union、Norm、Definition、Relation、Fact、语义版本
     records.py                 # LocalBundle/KnowledgeSnapshot/CheckResult/Issue/Patch/Result
@@ -42,15 +42,16 @@ src/policy_comparison/
     solver.py                  # SAT/UNSAT/UNKNOWN，witness/core/artifacts/replay
     equivalence.py             # 两个独立条款规则集合的双向蕴含/区分反例
     compliance.py              # 全域内规 vs 每个外规约束/权利/适用性
-    service.py                 # Verifier.reformalize / compare_all / recheck
+    service.py                 # Verifier.reformalize / check_equivalence / check_compliance / recheck
   optimize/
+    sensitivity.py             # 假设性候选关系/绑定的结果敏感性；不写入主知识库
     evidence.py                # 依据反例查询原文/定义/组织证据；检索用于诊断
     diagnose.py                # LLM 分类诊断，具体业务情形，结构化 patch proposal
     patches.py                 # 事务校验、修订、回归、commit/reject/rollback
     service.py                 # Optimizer.run_round，终止、重检、共享知识版本
   reporting/
     report.py                  # 真实核验结果和证据回链、before/after
-    evaluate.py                # 新旧差异归并/相对覆盖/审查包/成本
+    evaluate.py                # 新旧结果对照包、客观运行统计；外部验收后才计算业务指标
 configs/v2-procurement.yaml    # 单一主线配置
 tests/{unit,integration,regression}/
 ```
@@ -65,42 +66,48 @@ tests/{unit,integration,regression}/
 - evaluation/realdomain.py 中原文/历史 id 关联及 side 校验可复用；不沿用标签驱动的输入选择/固定采样 gate。
 
 ## 3. 共享数据契约（JSON/Pydantic；版本与哈希必填）
-1. SourceRef: doc_id/version, item_id, article_path, span(start,end,basis), quote/hash。ItemContext: Item.text、已有原子义务摘要（若有）、父级范围、定义及必要引用片段，均有 SourceRef。Context 不得覆盖原文。非规范文本仍要有 disposition。
-2. LocalBundle: item_id/source_hash/model/prompt_hash/role(A|B), local_symbols[], definitions[], relation_proposals[], norm_drafts[], unresolved[], status(complete|partial|non_normative|failed)。LocalSymbol: local_id=(item_id,role,ordinal), kind(entity_type/entity/predicate/action/attribute/event/enum), name, concise_definition, signature(有序具名参数类型、返回类型、单位), scope/validity, source_refs。复杂命名概念可有 Definition(symbol, args, expr, direction iff|implies|implied_by, scope, evidence); 无明确定义不强行 iff。义务不能变成无来源的事实。
-3. Expr: literal 精确整数/有理数、var、apply(symbol,args)、and/or/not/implies/compare/add/sub 等支持片段，参数与主体绑定；所有节点有 evidence。Norm: rule_id/source_refs/side, binders, scope, condition, modality(O/F/P/constitutive), consequent, exceptions, priority_refs, validity, unresolved。保留多个义务、时间顺序和授权；不同模态不靠布尔标签抹平。未知不等于 false；权限不是义务。参数名/单位/作用域不匹配必须显式处理，不得猜测换算。
-4. KnowledgeSnapshot: revision,parent_hash,source_manifest_hash, canonical_symbols[], local_to_canonical[每个 local_id -> id + argument_mapping + status + evidence], definitions[], relations[], B_facts[], I_norms[], E_norms[], unresolved[], provenance。B 仅来源支持的定义、事实、关系（含明确共同适用的业务背景）；外规 E 或待证明要求不得作为 B 公理偷渡。外规中构成性定义须按来源/适用范围分类，不能以共享背景强行改变内规约束。局部未决概念保留独立身份，不强合并，不假设同名同义。独立形式化 B 版不写入主 A 规则集，只有经审查 patch 才更新。
+1. 现有原子条款 JSON 是唯一主输入：直接读取已有 Item ID、摘要/义务、原文回链、章节路径；提供对应原文及必要父级/定义/引用上下文（原文优先）。SourceRef: doc_id/version, item_id, article_path, span(start,end,basis), quote/hash。ItemContext 仅为薄读取视图，不重新解析制度、抽取条款、生成语义摘要或构造第二套 Item 数据。已有 adapter 能读取就直接迁移，不另造数据处理框架。非规范条款仍有 disposition。
+2. LocalBundle 的语义输出仅两类：concepts[] 与 rules[]；另有 item_id/source_hash/model/prompt_hash/role(A|B), unresolved[], status(complete|partial|non_normative|failed) 等工程元数据。Concept: local_id=(item_id,role,ordinal), kind(entity_type/entity/predicate/action/attribute/event/enum), name, concise_definition, signature(有序具名参数类型、返回类型、单位), scope/validity, source_refs。可形式化定义、事实、逻辑关系用 rules[] 中的类型化逻辑式表达，保留来源与适用范围；无明确定义不强行 iff。禁止独立输出自然语言条件、义务、行为、例外摘要或语义 frame，禁止追加语义分解调用。
+3. Rule: rule_id/source_refs/side, kind(norm|definition|relation|fact), modality(O/F/P/constitutive 或非规范逻辑类型), binders, formula(typed Expr), validity, unresolved；条件、行为、例外直接编码在公式里（如 forall x: Procurement(x) ∧ Amount(x)>1000000 ∧ ¬Emergency(x) ⇒ O(Approve(GM,x))；O 语义由规范编码器实现，不断言事实已发生）。Expr 支持精确数值、var、apply、and/or/not/implies/compare/add/sub 等；必要时结构化表示时序、例外优先级、授权和作用域，不能重复生成自然语言槽位。若复用旧 Norm 的 activation/consequent/exception 字段，只作为同一形式化公式的内部确定性编译表示，不是 LLM 二次抽取任务；不能丢失模态、多个义务、例外或量词。未知不等于 false；权限不是义务。参数/单位/作用域不匹配显式处理。
+4. KnowledgeSnapshot: revision,parent_hash,source_manifest_hash, canonical_symbols[], local_to_canonical[每个 local_id -> id + argument_mapping + status + evidence], definitions[], relations[], B_facts[], I_norms[], E_norms[], unresolved[], pending_semantics[], provenance。PendingSemantic: id、涉及概念/规则、候选解释（等价/蕴含方向/不同绑定/定义等）、scope/参数映射、来源、状态及依赖。它是候选假设，不是 B 的公理；不要求 M2 解决所有关系。B 仅来源支持的定义、事实、关系（含明确共同适用的业务背景）；外规 E 或待证明要求不得作为 B 公理偷渡。外规中构成性定义须按来源/适用范围分类，不能以共享背景强行改变内规约束。局部未决概念保留独立身份，不强合并，不假设同名同义。独立形式化 B 版不写入主 A 规则集，只有经审查 patch 才更新。
 5. CheckResult: query_id,type(equivalence|coverage|conflict|protected_permission|applicability|consistency), snapshot_hash, all_input_rule_ids, formula_hash, status(sat/unsat/unknown/unsupported/error), disposition, witness/unsat_core, replay_status, source_refs, limitations。B 一致/激活/内规可满足性先检；SAT 仅模型中的候选缺口；UNSAT 仅给定模型蕴含，不能无条件宣称业务正确。
-6. DiagnosticIssue: kind(formalization_disagreement|cross_policy_counterexample|background_inconsistent|unresolved), snapshot_hash, origin query, witness + 对两候选的真值、证据、涉及 symbols/rules；Patch: patch_id, base_hash, operations(merge/split/rebind/add_or_revise_definition/relation/revise_norm/mark_unknown), reason, source_refs, expected affected IDs, regression_check IDs, status。禁止自由编辑全库、无证据新增公理或仅凭反例消失接受修订。
+6. DiagnosticIssue: kind(formalization_disagreement|cross_policy_counterexample|background_inconsistent|unresolved|semantic_sensitive), phase(fidelity|compliance), snapshot_hash, origin query, witness + 对两候选的真值、证据、涉及 symbols/rules；Patch: patch_id, base_hash, operations(merge/split/rebind/add_or_revise_definition/relation/revise_norm/mark_unknown), reason, source_refs, expected affected IDs, regression_check IDs, status。禁止自由编辑全库、无证据新增公理或仅凭反例消失接受修订。
 
-## 4. 主线状态机（唯一入口，真实调用）
+## 4. 主线状态机（先忠实性，再内外规核验；两个循环共享 Optimizer）
 ```
-freeze(input corpus, no historical labels) -> manifest
-A = map(formalize(item, role=A), ALL items)          # 一次联合 LLM 生成概念+规则
-K0 = canonicalize.build(A)                          # 汇总全局，统一概念，程序化 rewrite
-B = map(formalize(item, role=B, hint=registry K0), ALL items)
-# B 不可看 A 规则或旧核验/业务标签；允许新符号。只对齐 B 的符号，不把 B 的规范混入 A。
-alignment = canonicalize.extend_readonly(K0, B)
-checks0 = verify.equivalence(A, B, alignment, background=K0)
-checks1 = verify.compliance(K0, all internal rules, all external targets)
-queue = diagnostics(checks0, checks1)
-while queue has actionable issue and within declared rounds/cost:
-    proposals = optimizer.diagnose(queue, evidence)
-    Knext = optimizer.validate_and_commit(K, proposals) # 原文/定义+回归，拒绝或回滚
-    checks = verify.recheck(Knext, impacted) # 首轮默认全量重检
-    save immutable snapshot, patches, all checks and costs
-    if no accepted evidence-backed change or repeated snapshot/issue: stop with unresolved
-report(final and initial, all targets, all outputs, evidence)
-evaluate_against_old_output(report, baseline and review data) # 最后才读取旧标签
+manifest = freeze(existing atomic items, no historical labels)
+A = map(formalize(item, role=A), ALL items)
+K0 = canonicalize.build(A)
+V = map(formalize(item, role=B, hint=registry K0), ALL items)
+# V 不可看 A 的规则或旧结果；允许新概念；V 独立保存，不写入 A 主规则
+alignment = canonicalize.extend_readonly(K0, V)
+F0 = verify.check_equivalence(K0, V, alignment)
+Kf, Ff = optimize_loop(phase=fidelity, K0, F0, V)
+# 先处理形式化分歧；无证据/预算未决保留，并标记受影响结论
+C0 = verify.check_compliance(Kf, all internal rules, all external targets)
+Kfinal, Cfinal = optimize_loop(phase=compliance, Kf, C0, V)
+# 每次 patch 后重检受影响的形式化等价和制度结果；必要时回到 fidelity
+report(K0, Kf, Kfinal, F0, Ff, C0, Cfinal, all issues/patches)
+export_review_packet(report, baseline and historical review data)
+# 仅在最终自动输出冻结后读取旧标签；Coding Agent 不给业务正确性结论
 ```
-不要把 optimizer 当成“让所有反例消失”：真实缺口输出；事实/规则不足输出未决；形式化分歧是待诊断，不是政策冲突。B 版独立性与概念对齐需记录；两个 LLM 等价不是正确性证明。初次全量查询后允许选择是否对未决/真实缺口再调查，不得选择性漏报。若语义关系会影响已通过的结论，重新核验所有受影响的目标；本轮可以全量重检以保证正确，不强制开发增量索引。
-默认 optimizer 3 轮全局迭代作为首轮明确预算，记录所有未决；每轮优先归并同根因问题、处理每个 actionable 诊断一次，不限制只处理头几条。3轮后若还有可修复问题，按剩余问题与预算继续推进/给用户具体资源申请，不能以轮次上限宣布业务达标。每次运行前明确 API 预算及调用估计，不能超授权。无进展/循环/证据不足即停止该问题并记录，其他继续。
+M2 首先确认有证据的归一化和明确逻辑定义；不能确定的绑定/关系记录为 pending_semantics，不为全库补齐所有关系。M3.1 的所有可比较条款做独立数学等价验证；不等价生成区分性反例，未对齐/缺规则/不可比较输出诊断。Optimizer 先修复形式化忠实性问题，再开始 M3.2 正式全域核验。不能因某条未决而停掉所有其他目标；未决影响的结论必须降级为候选/unknown，并保存原因。C0 是忠实性修订后的业务核验基线，不冒充未优化 K0 的业务结果。接受共享修订后，重新校验两版映射与原始独立 V（不得把 A 的答案直接改写进 V 制造一致）；允许新一次盲审，须独立存档，既有分歧/候选解释不得删除。
+
+### 4.1 统一 Optimizer：三类优化对象、两类反例来源
+- 概念归一化：merge/split/rebind；同义、同名异义、不同参数绑定，只有有证据的等价才能全局合并。
+- 逻辑关系补全：增补/修订定义、等价/包含/蕴含/互斥、适用范围和独立业务事实；不得把待证明外规或其义务偷渡进 B。
+- 条款建模修订：根据独立形式化的区分性反例或业务反例，修正 Rule 的逻辑、模态、阈值、例外、缺漏义务。真实差异和未决是诊断终态，不是第四种优化操作。
+触发：M2 的 pending 只记录；M3.1 的不等价/必要符号未对齐/缺失表达触发忠实性诊断；M3.2 的 SAT 反例、背景/内规矛盾、影响结论的未决知识触发业务诊断。两个循环复用 optimize/evidence.py、diagnose.py、patches.py、service.py。形式化分歧不等于政策冲突。相同根因合并调查，所有 actionable 有状态；不以反例消失为优化奖励。无证据不能改变主知识；保留真实差异、未决。每阶段初始 3 轮配置，按授权预算继续有证据的可执行修复；无进展、重复 snapshot 或证据不足停止该问题，其余继续；预算不足明确阻塞而非宣称达标。
+
+### 4.2 按核验影响触发语义补全（optimize/sensitivity.py）
+针对当前核验 query、关联反例或未决符号，从候选库/相关原文/名称定义检索构造可解释的有限候选假设。先检查当前 B、适用性、I 的可满足性；对每个候选绑定/关系在临时副本上分别不采用和采用（或枚举互斥替代解释），实际重新编码同一 query，记录 SAT/UNSAT/UNKNOWN、结论类别及 witness；不采用关系不等于断言其否定。禁止将假设写进正式 K；禁止用不一致、空真或超时作为敏感性证据。关系能改变结果或解除不可比较即优先调查；同一候选影响更多 query 时优先级更高（记录影响集合，不只计数反例）。如果在已测试的合理候选模型中结论相同，可暂缓补全，状态 deferred_under_tested_models，不能声称所有未知均无影响。对同一 query 相关的候选组合，在预算内检查联合假设（例如 r1 与 r2 单独无影响但共同影响）；记录已检查组合、排除依据、未检查空间及预算，若未充分覆盖则 sensitivity_unresolved，不能标为稳健结论。没有枚举全部合理解释时，只能报告相对于已测试模型的结果；假设性计算不证明任何关系真实。对于背景完整、实际支持规则已蕴含目标的情况，不需要为当前查询穷尽无关关系；如后续修改可能撤销已采用的定义或映射，仍需重新核验。
+必须有正负回归：相关 r 改变结论、无关 r 不改变结论、两个候选联合才改变结论、不一致假设不产生空真、未知/超时不可当不敏感、试验快照不污染正式 K。无需另起大规模消融；同一真实主线记录触发、调查、暂缓和未决。对直接形式化错误（如 AND/OR）无需先假设概念关系，直接根据区分性反例调查。
 
 ## 5. 真实测试范围（统一一次端到端，不再每模块各用一套样本）
 本轮首选**采购与供应商管理完整业务域**。工作规模目标约 1,000 条既有原子 Item（建议 600–1,500，非裁剪上限），包含内外规、定义/范围/组织权限和实际跨文档承接。先只读取已存在的 102 文档/19,820 Item 清单及文本，按文档主题“采购/招标/供应商/评标”初选，再补与采购审批、权限、资金、合同有明确适用或引用关系的完整文档或完整适用章节；不能靠关键词排除支撑条款。freeze 前提交 doc/section 级纳入排除理由、内外侧数量、所有 Item IDs/hash；不得先看旧结果或业务标签选范围。保留完整相关内规及上下文，不能任意截断到1000。若实际完整域较大，选语义闭合的“供应商准入/评审/处罚”子域（完整相关文档/章节）并向用户说明边界，或经预算授权跑完整域。若数量小于建议范围，按相邻真实采购主题补足而不是造数据；如果无法满足报告实际清单和原因，不凭空补样。最终冻结精确 N、N_I、N_E；**所有 N 条 Item 经过 A/B 形式化，所有 N_E 外规规范参与比较；全部内规约束进入求解**。不限只挑30条目标、不预设pair。历史报告有33条采购相关复核对，实际可比数量及其中正差异须在本地验证，可能少于33；仅评价阶段用于交集，不作输入/筛选条件。全域不是法律意义上的完备证明，文档缺口/未知事实必须显式。
 开发预检：从冻结范围之外或标记独立开发集的 12–20 条实际 Item（完整上下文，内外侧，含条件/阈值、义务、权限、例外、定义、跨条款）完整跑四模块，核查每阶段真实产物；只是启动门，不替代正式全量运行。集成完成后固定版本，正式冻结集不调参；修复要新 run、保留前一轮，不把后验调优当独立测试。
 估算依据：旧真实模型 free 64条 165,813 tokens，约2591 tokens/条；两次独立形式化 1000条约 5.18M tokens，未计归一化与优化；实际以 preflight 实测 token/时延/失败率估算。不要盲跑所有历史消融；只跑一次主线初始与优化后（复用已存响应），不为评估再重复模型调用。若需大于已授权资源，先保全证据、提交具体成本与用户需要决定的事项。
-评价：不要求预制 Gold IR/本体。将新旧结果以业务差异身份（外规原文、适用场景、义务/条件/方向、承接内规证据集合）归并，不用字符串 pair 作为唯一匹配。历史已人工确认的真实差异 P_old 与新方法确认差异 P_new，在同一输入范围/问题定义下报告 intersection、old-only、new-only、|intersection|/|P_old|（旧已知差异覆盖率）、|P_new|/|P_old|（有效发现数比，非绝对 recall）、增益及无法比较条目。旧未经人确认输出不能当真值；新发现生成完整可审查表，所有候选差异独立核查；标 confirmed/false/uncertain/pending + 理由/来源/reviewer_kind（model vs human），模型审查仅估计，不伪装业务标注。统计 confirmed/全部审查（保守）与 confirmed/(confirmed+false)、unknown/pending 分母、全目标状态及自动覆盖率。不能通过 abstain 或只输出少数差异提高指标。没有人工审查不阻塞 Pipeline 运行或生成对照包，业务真实性由用户/业务复核后确认。
-本轮建议效果目标（不是预设实验结果）：新差异中人工确认比例 >=90%（若未获人工审查只能报告模型审查估计）、已确认旧差异覆盖 >=90%、确认有效差异数 >=原方法，新增真实差异如实报告，不要求捏造新发现。若指标未达，先按错误证据修复可定位问题，完整重跑；若方法负结果，完整保留并提交用户决定，不再自动开大规模消融。工程验收与业务效果分离。公开基准 LCR-CN 等留待主线结果成立后，本轮不以此阻塞。
+评价：不要求预制 Gold IR/本体。Coding Agent 只负责工程验证与提交完整外部审查包，不自行做最终业务判断、不给新方法的 confirmed/false 标签、不自报业务 precision/recall 达标，也不额外跑一套 LLM judge 给最终结果打分。Optimizer 内部语义诊断仍属于生产算法，须保留但不得当外部评价。最终自动结果冻结后，对照已有历史 LLM 输出及业务复核：按业务差异身份（外规原文、适用场景、义务/条件/方向、承接内规证据集合）生成候选对应表、旧有标签原样转录及来源、可能共同/新增/遗漏、无法比较项；对应关系未确认标 pending。提交全部候选差异、全部未决及覆盖/失败分母、原文/章节引用、I/E/B 公式与实际 witness、K0/Kf/Kfinal、每次 patch、对照清单、审查入口（review_packet.jsonl、可读 Markdown/表格及本地完整产物索引/hash）。敏感材料只在授权环境或用户直接上传给外部验收者，不上传 GitHub。由 ChatGPT 独立阅读提交的实际证据进行业务审查；需要企业内部事实时请用户/业务人员确认。外部审查回填后才计算 confirmed/all、confirmed/(confirmed+false)、旧已确认差异覆盖率、有效发现数比、共同/新增/遗漏；非绝对召回率。既有业务效果目标仍为参考（precision≥90%、旧已确认差异覆盖≥90%、有效发现量不低于旧方法），不作为 Coding Agent 自评或反复调参前置门；工程与业务验收分开，外部反馈后再决定修复。所有数据及原始记录保留，不以减少输出提高指标。公开 benchmark 后续再做。
 
 ## 6. 执行/保存硬门（取代旧 #7 的孤立任务，所有模块共用）
 RunStore: immutable run_id、原子/事务写入、append-only events、manifest(源码 commit/dirty diff hash、输入文档/Item hash、配置/模型/provider/prompt/schema/encoder版本、split、命令、预算)、逐次 request/response/usage/error、逐 Item 局部结果、candidate/judge 记录、snapshot、每 query SMT2/witness/core/status、每轮 patch、最终 report。SQLite WAL/transaction 或独占 atomic fsync rename；不同 run 独占目录，禁止晚写覆盖。resume 仅匹配完整 fingerprint，逐步骤 ID/状态对账，已完成不重做，失败保留尝试记录。缓存按完整请求身份、真实模型/采样/schema/version 区分，成本分新调用与重放；无静默降级。产物存 artifacts/local/runs/<run_id>/，敏感原文、模型请求/密钥不公开，logs redacted。

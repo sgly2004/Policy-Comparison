@@ -326,6 +326,24 @@ def test_primary_cluster_is_sent_once_without_covering_each_candidate():
     assert sum(map(len,candidates.candidates.values())) == stats["original_edges"] == 7
 
 
+def test_assignment_plan_replays_chained_historical_contractions():
+    from policy_comparison.canonicalize.candidates import Candidate, CandidateSet
+    from policy_comparison.canonicalize.judge import Judgement, RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+
+    concepts = {key: concept(key, key) for key in "abcd"}
+    edges = {"a": [Candidate("a", "d", scores={"semantic_name": 1.0})]}
+    candidates = CandidateSet(candidates=edges, symbols=list(concepts.values()))
+    reconciler = Reconciler()
+    reconciler.begin(concepts)
+    history = [Judgement(a, b, "equivalent", evidence_verified=True) for a, b in (("a", "b"), ("b", "c"))]
+    _, plan = RelationJudge(object()).iterate(candidates, concepts, {}, reconciler, inherited=history, plan_only=True)
+    assert reconciler.union.find("a") == "c"
+    assert plan["initial_representatives"] == 2
+    assert plan["preserved_candidate_edges"] == 1
+    assert plan["cross_anchors_if_no_new_merges"] == 1
+
+
 def test_representative_parameter_paths_compose_and_reject_conflicting_cycle():
     from policy_comparison.canonicalize.judge import Judgement
     from policy_comparison.canonicalize.reconcile import Reconciler

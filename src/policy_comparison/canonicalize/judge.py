@@ -535,7 +535,7 @@ class RelationJudge:
                 if previous is not None:
                     counters["duplicate_judgements_eliminated"]+=1
                 if (tuple(sorted((keep,target))) not in known
-                    and target not in (reconciler.conflicts[keep] if reconciler is not None else ())):
+                    and target not in (reconciler.conflicts.get(keep, ()) if reconciler is not None else ())):
                     adjacency[keep][target]=adjacency[target][keep]=max(previous or 0,score)
 
         def apply(proposals):
@@ -602,8 +602,10 @@ class RelationJudge:
         def primary_jobs():
             available=root_ids()-primary.keys()-accepted
             remaining={c for c in available if adjacency[c]}
-            while remaining:
-                anchor=min(remaining,key=lambda a:(-max(adjacency[a].values()),a))
+            anchors=sorted(remaining,key=lambda a:(-max(adjacency[a].values()),a))
+            for anchor in anchors:
+                if anchor not in remaining:
+                    continue
                 remaining.remove(anchor)
                 members, size, frontier={anchor},block(anchor),set(adjacency[anchor]) & remaining
                 while frontier and len(members)<ASSIGNMENT_GROUP_SIZE:
@@ -640,16 +642,17 @@ class RelationJudge:
                     pool[anchor]=selected
                     if not plan_only and runtime_planned and len(pool)>=256:
                         break
-            unused=set(pool)
+            ranked=sorted(pool,key=lambda a:(-priority(a,pool[a][0]),a))
+            unused=set(ranked)
             while unused:
                 members,targets,size=set(),{},0
-                for anchor in sorted(unused,key=lambda a:(-priority(a,pool[a][0]),a)):
+                for anchor in ranked:
+                    if anchor not in unused or (targets and anchor in members):
+                        continue
                     choices=pool[anchor]
                     fresh={anchor,*choices}-members
                     cost=sum(block(c) for c in fresh)
                     if targets and (size+cost>GROUP_INPUT_BUDGET or len(fresh)+len(members)>ASSIGNMENT_GROUP_SIZE):
-                        continue
-                    if targets and anchor in members:
                         continue
                     members.update(fresh)
                     size+=cost

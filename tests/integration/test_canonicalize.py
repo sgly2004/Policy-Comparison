@@ -443,6 +443,32 @@ def test_the_solver_proves_a_one_way_inclusion_and_refuses_the_merge():
     assert snapshot.pending_semantics
 
 
+def test_shared_relation_solver_refuses_empty_or_unencodable_background():
+    from dataclasses import replace
+
+    from policy_comparison.canonicalize.definitions import definition_specs_of
+    from policy_comparison.canonicalize.relations import Z3RelationChecker
+
+    bundle = _major_and_important()
+    concepts = {concept.local_id:concept for concept in bundle.concepts}
+    left, right = definition_specs_of([bundle]).values()
+    false = LiteralExpr(type=ValueType(kind=ExprTypeKind.BOOL), value=False)
+    empty = replace(right, formula=_implies(_apply(right.symbol_id, _var()), false))
+    checker = Z3RelationChecker()
+    checker.bind(symbols=concepts)
+    verdict = checker.check(left, empty)
+    assert not verdict.proven
+    assert {query["name"]:query["status"] for query in verdict.queries}["rhs_non_empty"] == "unsat"
+
+    unsupported = LiteralExpr(type=ValueType(kind=ExprTypeKind.UNKNOWN), value="unsupported")
+    checker.bind(symbols=concepts, background=[unsupported])
+    calls = checker.calls
+    verdict = checker.check(left, right)
+    assert not verdict.proven and verdict.kind == "unknown"
+    assert "cannot encode" in verdict.detail
+    assert checker.calls == calls
+
+
 def test_two_symbols_with_the_same_definition_are_merged():
     concepts = [
         _concept("i1|A|c0", "重大项目", "采购金额在一百万元以上的货物和服务项目"),

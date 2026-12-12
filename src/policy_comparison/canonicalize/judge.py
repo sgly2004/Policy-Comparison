@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional, Sequence
 
 from ..core.records import LocalConcept
@@ -63,6 +63,83 @@ JUDGE_SYSTEM = """你是业务概念关系判定器。你看到一组候选概�
   ],
   "no_match": ["局部概念id"]
 }"""
+
+
+GROUP_PROMPT_VERSION = "pc-judge-groups/1"
+GROUP_INPUT_BUDGET = 32_000
+
+DEFERRED = "candidate retained for evidence-driven investigation"
+
+GROUP_SYSTEM = """在给定语义邻域中识别有原文证据支持的无条件等价概念组。
+只输出 JSON，格式为 {"groups":[{"representative":"id","members":[{"id":"id",
+"argument_mapping":{"成员参数":"代表参数"},"evidence_quote":"准确原文","reason":"依据"}]}],
+"conflicts":[{"a":"id","b":"id","evidence_quote":"准确原文","reason":"互斥或异义证据"}]}。
+成员与代表必须是一条 candidate_pairs 候选边；不得通过名称或描述相同推断等价。
+作用域、角色、参数含义、单位和同名异义必须检查。一个组内若有矛盾，报告冲突。
+只输出有证据的等价和冲突；其他包含、蕴含与未决边由后续受影响的核验调查。"""
+
+
+def group_requests(clusters, concepts, texts, cluster_size):
+    """Pack candidate neighborhoods without deleting cross-neighborhood edges."""
+    aliases = {}
+    blocks = {}
+    keys = {}
+    originals = {}
+    for cluster in clusters:
+        for left, right in cluster:
+            if left == right:
+                continue
+            for local_id in (left, right):
+                if local_id in aliases:
+                    continue
+                concept = concepts[local_id]
+                block = _concept_block(concept, texts)
+                block["role"] = concept.role
+                block["signature"] = concept.signature.model_dump(mode="json") if concept.signature else None
+                refs = [ref.model_dump(mode="json") for ref in concept.source_refs]
+                block["evidence_quotes"] = list(dict.fromkeys(block["evidence_quotes"]))
+                identity = content_hash({
+                    "input": {k: v for k, v in block.items() if k != "local_id"},
+                    "source_refs": refs,
+                })
+                representative = keys.setdefault(identity, local_id)
+                aliases[local_id] = representative
+                blocks.setdefault(representative, block)
+            key = tuple(sorted((aliases[left], aliases[right])))
+            bucket = originals.setdefault(key, [])
+            if (left, right) not in bucket and (right, left) not in bucket:
+                bucket.append((left, right))
+    neighbors = {}
+    for left, right in originals:
+        if left == right:
+            continue
+        neighbors.setdefault(left, set()).add(right)
+        neighbors.setdefault(right, set()).add(left)
+    limit = max(2, cluster_size)
+    groups = []
+    remaining = set(originals)
+    sizes = {node: len(json.dumps(block, ensure_ascii=False)) + 2 for node, block in blocks.items()}
+    members, edges, size = set(), [], 64
+    for anchor in sorted(neighbors, key=lambda node: (-len(neighbors[node]), node)):
+        for target in sorted(neighbors[anchor], key=lambda node: (-len(neighbors[node]), node)):
+            edge = tuple(sorted((anchor, target)))
+            if edge not in remaining:
+                continue
+            fresh = set(edge) - members
+            edge_size = len(json.dumps(edge, ensure_ascii=False)) + 2
+            added = sum(sizes[node] for node in fresh) + edge_size
+            if edges and (len(members) + len(fresh) > limit or size + added > GROUP_INPUT_BUDGET):
+                groups.append((sorted(members), edges))
+                members, edges, size = set(), [], 64
+                fresh = set(edge)
+                added = sum(sizes[node] for node in fresh) + edge_size
+            members.update(fresh)
+            edges.append(edge)
+            size += added
+            remaining.remove(edge)
+    if edges:
+        groups.append((sorted(members), edges))
+    return groups, blocks, originals, aliases
 
 
 @dataclass
@@ -166,6 +243,7 @@ class RelationJudge:
         self.cluster_size = cluster_size
         self.store = store
         self.batches: list = []
+        self.grouped = False
 
     def judge(
         self,
@@ -174,6 +252,8 @@ class RelationJudge:
         texts: dict,
     ) -> list:
         """Judge the actual retrieval edges in bounded batches."""
+        if self.grouped:
+            return self._judge_groups(clusters, concepts, texts)
         pairs = sorted({pair for cluster in clusters for pair in cluster})
         if not pairs:
             return []
@@ -197,6 +277,106 @@ class RelationJudge:
                 "elapsed_s": time.perf_counter() - started,
             })
         return [row for batch in batches for row in batch.judgements]
+
+    def _judge_groups(self, clusters, concepts, texts):
+        import time
+
+        started = time.perf_counter()
+        groups, blocks, originals, aliases = group_requests(clusters, concepts, texts, self.cluster_size)
+        if not originals:
+            return []
+
+        def classify(group):
+            members, edges = group
+            payload = {"concepts": [blocks[i] for i in members], "candidate_pairs": edges}
+            identity = content_hash(payload)
+            result = self.client.chat(
+                [{"role": "system", "content": GROUP_SYSTEM},
+                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+                temperature=0.0, schema=GROUP_PROMPT_VERSION, subject="judge.group." + identity[:20],
+            )
+            response = result.get("parsed")
+            response = response if isinstance(response, dict) else {}
+            declared = set(edges)
+            decisions = {}
+
+            def add(a, b, item, relation):
+                if not isinstance(a, str) or not isinstance(b, str) or a == b:
+                    return
+                key = tuple(sorted((a, b)))
+                if key not in declared:
+                    return
+                quote = str(item.get("evidence_quote") or "")
+                verified = self._verify_quote(quote, [concepts[a], concepts[b]], exact=True)
+                mapping = item.get("argument_mapping")
+                mapping = mapping if isinstance(mapping, dict) else {}
+                if not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+                    return
+                proposal = Judgement(
+                    a=a, b=b, relation=relation,
+                    direction=str(item.get("direction") or "symmetric"),
+                    guard=str(item.get("guard") or ""), argument_mapping=mapping,
+                    evidence_quote=quote, reason=str(item.get("reason") or ""),
+                    evidence_verified=verified, cluster=identity,
+                )
+                old = decisions.get(key)
+                if old is None or (verified and (not old.evidence_verified or relation == "disjoint")):
+                    decisions[key] = proposal
+
+            groups = response.get("groups")
+            for cluster in groups if isinstance(groups, list) else ():
+                if not isinstance(cluster, dict):
+                    continue
+                members_out = cluster.get("members")
+                for member in members_out if isinstance(members_out, list) else ():
+                    if isinstance(member, dict):
+                        add(member.get("id"), cluster.get("representative"), member, "equivalent")
+            conflicts = response.get("conflicts")
+            for conflict in conflicts if isinstance(conflicts, list) else ():
+                if isinstance(conflict, dict):
+                    add(conflict.get("a"), conflict.get("b"), conflict, "disjoint")
+            if self.store is not None:
+                self.store.write_artifact("judge", "group." + identity + ".json", {
+                    "members": members, "edges": edges,
+                    "judgements": [j.to_dict() for j in decisions.values()],
+                    "replayed": bool(result.get("replayed")), "usage": result.get("usage", {}),
+                })
+            return decisions, result
+
+        with ThreadPoolExecutor(max_workers=max(1, min(4, len(groups)))) as executor:
+            results = list(executor.map(classify, groups))
+        proposals = {key: row for decisions, _ in results for key, row in decisions.items()}
+        out = []
+        for key, pairs in originals.items():
+            proposal = proposals.get(key)
+            for a, b in pairs:
+                if proposal is None:
+                    out.append(Judgement(a=a, b=b, relation="unknown", reason=DEFERRED))
+                    continue
+                mapping = proposal.argument_mapping
+                if aliases[a] != proposal.a:
+                    if len(set(mapping.values())) != len(mapping):
+                        out.append(Judgement(a=a, b=b, relation="unknown", reason=DEFERRED))
+                        continue
+                    mapping = {value: name for name, value in mapping.items()}
+                out.append(replace(proposal, a=a, b=b, argument_mapping=mapping,
+                                   evidence_verified=self._verify_quote(
+                                       proposal.evidence_quote, [concepts[a], concepts[b]], exact=True)))
+        if self.store is not None:
+            self.store.write_artifact("judge", "group-members." + content_hash([aliases, groups]) + ".json", {
+                "representatives": aliases,
+                "groups": groups,
+                "source_edges": [[key, pairs] for key, pairs in originals.items()],
+            })
+            self.store.event("judge.workload", "M2-groups", {
+                "unique_edges": len(out), "representative_edges": len(originals),
+                "unique_semantic_inputs": len(blocks), "concept_rows_sent": sum(len(m) for m, _ in groups),
+                "batches": len(groups), "deferred": sum(j.reason == DEFERRED for j in out),
+                "new_batches": sum(not r.get("replayed") for _, r in results),
+                "replayed_batches": sum(bool(r.get("replayed")) for _, r in results),
+                "elapsed_s": time.perf_counter() - started,
+            })
+        return out
 
     def judge_cluster(self, cluster_id: str, members: Sequence, texts: dict, candidate_pairs: Sequence) -> JudgementBatch:
         payload = {
@@ -287,13 +467,13 @@ class RelationJudge:
         return batch
 
     @staticmethod
-    def _verify_quote(quote: str, members: Sequence) -> bool:
+    def _verify_quote(quote: str, members: Sequence, *, exact: bool = False) -> bool:
         """The evidence of a judgement must exist in the original text."""
         needle = quote.strip()
         if not needle:
             return False
         for concept in members:
             for ref in concept.source_refs:
-                if needle in ref.quote or ref.quote in needle:
+                if needle in ref.quote or (not exact and ref.quote in needle):
                     return True
         return False

@@ -574,6 +574,11 @@ def test_the_fidelity_phase_asks_the_equivalence_questions_only():
     assert results
     assert results[0].type == "equivalence"
 
+    def unexpected_alignment(*args):
+        pytest.fail("a sensitivity trial called the formal aligner")
+
+    verifier.set_alignment({}, snapshot=snapshot, bundles_b=[bundle_b])
+    verifier.aligner = unexpected_alignment
     calls = []
 
     class _Recorder:

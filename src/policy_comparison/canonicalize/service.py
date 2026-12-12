@@ -46,7 +46,7 @@ from ..core.validate import admit_rules, symbol_table
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
 from .definitions import defined_symbol_of, definition_specs_of
-from .judge import RelationJudge
+from .judge import GROUP_PROMPT_VERSION, JUDGE_PROMPT_VERSION, RelationJudge
 from .reconcile import (
     Reconciler,
     UnionFind,
@@ -257,12 +257,20 @@ class Canonicalizer:
         texts = texts or {}
         role_b = _role_symbols(bundles, "B")
         proxies = [_proxy_of(concept) for concept in snapshot.canonical_symbols]
+        grouped = getattr(self.judge, "grouped", False)
+        client = getattr(self.judge, "client", None)
         basis = content_hash({
             "snapshot": alignment_basis(snapshot),
+            "quote_fallbacks": [(c.local_id, texts.get(c.item_id, "")[:200])
+                                for c in role_b + proxies if not c.source_refs],
+            "judge": [GROUP_PROMPT_VERSION if grouped else JUDGE_PROMPT_VERSION,
+                      getattr(self.judge, "cluster_size", None), getattr(client, "provider", None),
+                      getattr(client, "model", None), getattr(client, "endpoint", None)],
+            "solver_timeout_ms": self.solver_timeout_ms,
             "independent": [c.model_dump(mode="json") for c in role_b],
             "definitions": [rule.model_dump(mode="json") for b in bundles for rule in b.rules if rule.kind is RuleKind.DEFINITION],
             "encoder": getattr(self.generator.semantic, "identity", "legacy"),
-            "top_k": self.generator.top_k,
+            "top_k": [self.generator.top_k, self.generator.semantic_top_k],
         })
         cached = self._alignment_cache.get(basis)
         if cached is None and self.store is not None:
@@ -333,6 +341,9 @@ class Canonicalizer:
                     interpretation["refused"] = problem
                     interpretations.append(interpretation)
                     continue
+                if bound is not None:
+                    interpretations.append(interpretation)
+                    continue
                 verdict = self._alignment_verdict(
                     concept, canonical, snapshot, mapping, role_b_definitions
                 )
@@ -345,7 +356,8 @@ class Canonicalizer:
                         continue
                 bound = (target, judgement)
                 interpretations.append(interpretation)
-                break
+                if not self.generator.global_retrieval:
+                    break
             if bound is not None:
                 target, judgement = bound
                 mapping[concept.local_id] = target
@@ -357,6 +369,11 @@ class Canonicalizer:
             else:
                 mapping[concept.local_id] = None
                 new_symbols.append(concept)
+            unresolved = [
+                item for item in interpretations
+                if bound is None or item.get("canonical_id") != bound[0]
+            ]
+            if bound is None or (self.generator.global_retrieval and unresolved):
                 pending.append(
                     PendingSemantic(
                         id="pend:align:" + concept.local_id,
@@ -364,17 +381,18 @@ class Canonicalizer:
                         symbol_ids=(concept.local_id,)
                         + tuple(
                             item.get("canonical_id")
-                            for item in interpretations
+                            for item in unresolved
                             if item.get("canonical_id")
                         ),
-                        candidate_interpretations=tuple(interpretations),
+                        candidate_interpretations=tuple(unresolved),
                         scope=concept.scope,
-                        argument_mapping=_argument_mapping_of(interpretations),
+                        argument_mapping=_argument_mapping_of(unresolved),
                         evidence=tuple(concept.source_refs),
                         status="pending",
                         note=(
                             "the symbol of the second formalisation could not be bound "
-                            "to a canonical symbol"
+                            "to a canonical symbol" if bound is None
+                            else "alternative bindings retained for evidence-driven investigation"
                         ),
                     )
                 )

@@ -14,6 +14,8 @@ from policy_comparison.verify.solver import Z3Solver
 
 
 class ControlledVectors(GlobalEmbedding):
+    dimensions = 2
+
     def __init__(self, settings, root):
         super().__init__(settings, root, "fixed-engineering-inputs")
         self.encoded = []
@@ -123,3 +125,71 @@ def test_content_changed_on_disk_is_not_reused(tmp_path):
     assert store.read_artifact("candidates", "key.json") == {"rank": 1}
     path.write_text('{"rank":2}', encoding="utf-8")
     assert store.read_artifact("candidates", "key.json") is None
+
+
+def test_group_judgement_deduplicates_inputs_but_preserves_local_candidates():
+    import json
+
+    from policy_comparison.canonicalize.judge import DEFERRED, RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.core.types import SourceRef
+
+    quote = "the purchasing authority approves the application"
+    source = SourceRef(doc_id="d", item_id="1", quote=quote)
+    first = concept("1", "approval").model_copy(update={"source_refs": (source,)})
+    copy = first.model_copy(update={"local_id": "2"})
+    other = first.model_copy(update={"local_id": "3", "scope": "external"})
+    choices = {c.local_id: c for c in (first, copy, other)}
+
+    class GroupReply:
+        def chat(self, messages, **kwargs):
+            payload = json.loads(messages[1]["content"])
+            assert {row["local_id"] for row in payload["concepts"]} == {"1", "3"}
+            assert payload["candidate_pairs"] == [["1", "3"]]
+            return {"parsed": {
+                "groups": [{"representative": "3", "members": [
+                    {"id": "1", "evidence_quote": quote + " and some invented text"}
+                ]}],
+                "conflicts": {"invalid": True},
+            }}
+
+    judge = RelationJudge(GroupReply())
+    judge.grouped = True
+    pairs = [("1", "2"), ("1", "3"), ("2", "3")]
+    out = judge.judge([pairs], choices, {})
+    assert {(row.a, row.b) for row in out} == set(pairs)
+    assert [row.reason for row in out if row.relation == "unknown"] == [DEFERRED]
+    assert not any(row.evidence_verified for row in out)
+    result = Reconciler().reconcile(out, choices)
+    assert all(len(merge.members) == 1 for merge in result.merges)
+    assert len(result.pending) == 3
+
+
+def test_normalized_vector_modified_in_cache_is_rejected(tmp_path):
+    import pytest
+
+    from policy_comparison.core.records import content_hash
+    from policy_comparison.io.clients import SemanticServiceUnavailable
+
+    model = ControlledVectors(EncoderSettings(), tmp_path / "vectors")
+    model.rank(["approval"], ["approval"], 1)
+    path = model.cache_root / (content_hash("approval") + ".npz")
+    with np.load(path, allow_pickle=False) as cached:
+        digest = cached["digest"].item()
+    np.savez(path, vector=np.array([0, 1], dtype=np.float32), digest=digest)
+
+    restarted = ControlledVectors(EncoderSettings(), tmp_path / "vectors")
+    with pytest.raises(SemanticServiceUnavailable, match="invalid cached vector"):
+        restarted.rank(["approval"], ["approval"], 1)
+    assert restarted.encoded == []
+
+
+def test_global_candidate_cache_distinguishes_k0_and_alignment_limits(tmp_path):
+    model = ControlledVectors(EncoderSettings(), tmp_path)
+    generator = CandidateGenerator(semantic_client=model, top_k=1, semantic_top_k=3)
+    symbols = [concept("1", "approval"), concept("2", "purchase"), concept("3", "authorization")]
+    build = generator.build(symbols)
+    align = generator.build(symbols, queries=list(symbols), documents=symbols)
+    assert len(build.candidates["1"]) == 2
+    assert len(align.candidates["1"]) == 1
+    assert build.stats["identity"] != align.stats["identity"]

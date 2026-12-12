@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import json
 import os
+import tempfile
 import time
+from functools import cached_property
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 
 from ..core.records import content_hash
 from ..io.clients import SemanticServiceUnavailable
 
-BACKEND = "qwen3-global-v1"
+BACKEND = "qwen3-global-v2"
 
 
 def model_path(settings) -> Path:
@@ -97,42 +102,66 @@ class GlobalEmbedding:
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
             raise SemanticServiceUnavailable(f"local Qwen3 failed: {type(exc).__name__}: {exc}") from exc
 
+    @cached_property
+    def dimensions(self) -> int:
+        try:
+            size = json.loads((model_path(self.settings) / "config.json").read_bytes())["hidden_size"]
+            if type(size) is not int or size < 1:
+                raise ValueError("hidden_size must be a positive integer")
+            return size
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise SemanticServiceUnavailable("cannot verify Qwen3 vector dimensions") from exc
+
+    def _vector_digest(self, text_hash: str, vector: np.ndarray) -> str:
+        checksum = hashlib.sha256()
+        checksum.update(self.identity.encode())
+        checksum.update(text_hash.encode())
+        checksum.update(vector.tobytes())
+        return checksum.hexdigest()
+
     def _vectors(self, texts: list[str]) -> np.ndarray:
-        # Inputs here include any actual query instruction; only identical
-        # model inputs can share a vector across name, definition and phase.
+        # Serialize read/miss/encode/publish across processes sharing this
+        # encoder cache, so a cold miss cannot be encoded twice.
+        self.cache_root.mkdir(parents=True, exist_ok=True)
+        with (self.cache_root / ".vectors.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return self._verified_vectors(texts)
+
+    def _verified_vectors(self, texts: list[str]) -> np.ndarray:
         started = time.perf_counter()
-        paths = [self.cache_root / (content_hash(text) + ".npy") for text in texts]
+        dimensions = self.dimensions
+        keys = [content_hash(text) for text in texts]
+        paths = [self.cache_root / (key + ".npz") for key in keys]
         vectors = {}
         for i, path in enumerate(paths):
-            if path.is_file():
-                try:
-                    with path.open("rb") as source:
-                        arr = np.load(source, allow_pickle=False)
-                except (OSError, ValueError) as exc:
-                    raise SemanticServiceUnavailable(f"unreadable cached vector: {path.name}") from exc
-                if arr.dtype != np.float32 or arr.ndim != 1 or not np.isfinite(arr).all() or not np.isclose(
-                    np.linalg.norm(arr), 1.0, atol=0.001
-                ):
-                    raise SemanticServiceUnavailable(f"invalid cached vector: {path.name}")
-                vectors[i] = arr
+            if not path.is_file():
+                continue
+            try:
+                with np.load(path, allow_pickle=False) as cached:
+                    vector = cached["vector"]
+                    digest = cached["digest"].item()
+                if (vector.dtype != np.float32 or vector.shape != (dimensions,)
+                    or not np.isfinite(vector).all() or not np.isclose(np.linalg.norm(vector), 1, atol=0.001)
+                    or digest != self._vector_digest(keys[i], vector)):
+                    raise ValueError("vector identity, shape, or normalization mismatch")
+            except (OSError, ValueError, KeyError, EOFError, BadZipFile) as exc:
+                raise SemanticServiceUnavailable(f"invalid cached vector: {path.name}") from exc
+            vectors[i] = vector
         self.metrics["cache_read_s"] += time.perf_counter() - started
         self.metrics["cached_vectors"] += len(vectors)
         missing = [i for i in range(len(paths)) if i not in vectors]
         if missing:
             encoded = self._encode([texts[i] for i in missing])
-            if (len(encoded) != len(missing) or encoded.ndim != 2
+            if (encoded.dtype != np.float32 or encoded.shape != (len(missing), dimensions)
                 or not np.isfinite(encoded).all()
                 or not np.allclose(np.linalg.norm(encoded, axis=1), 1.0, atol=0.001)):
                 raise SemanticServiceUnavailable("Qwen3 returned invalid normalized vectors")
             started = time.perf_counter()
-            self.cache_root.mkdir(parents=True, exist_ok=True)
             for i, vector in zip(missing, encoded):
-                import tempfile
-
                 with tempfile.NamedTemporaryFile(dir=self.cache_root, suffix=".tmp", delete=False) as tmp:
                     temp = Path(tmp.name)
                     try:
-                        np.save(tmp, vector, allow_pickle=False)
+                        np.savez(tmp, vector=vector, digest=self._vector_digest(keys[i], vector))
                         tmp.flush()
                         os.fsync(tmp.fileno())
                         os.replace(temp, paths[i])
@@ -141,10 +170,7 @@ class GlobalEmbedding:
                 vectors[i] = vector
             self.metrics["cache_write_s"] += time.perf_counter() - started
             self.metrics["encoded_vectors"] += len(missing)
-        try:
-            return np.stack([vectors[i] for i in range(len(paths))])
-        except ValueError as exc:
-            raise SemanticServiceUnavailable("inconsistent Qwen3 vector dimensions") from exc
+        return np.stack([vectors[i] for i in range(len(paths))])
 
     def rank(self, queries, documents, top_k):
         """Rank the whole document pool, retaining only bounded score blocks."""

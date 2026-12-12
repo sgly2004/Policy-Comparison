@@ -42,6 +42,7 @@ from ..core.types import (
 )
 from .candidates import kind_compatible
 from .definitions import spec_of
+from .judge import DEFERRED
 from .relations import (
     DISJOINT,
     EQUIVALENT,
@@ -383,6 +384,9 @@ class Reconciler:
                 equivalences[(b, a)] = judgement
                 continue
             # everything else is a candidate relation, not a merge
+            if judgement.reason == DEFERRED:
+                result.pending.append(self._pending(left, right, judgement, "unknown", judgement.reason))
+                continue
             verdict = self._computed_relation(left, right)
             result.pending.append(
                 self._pending(

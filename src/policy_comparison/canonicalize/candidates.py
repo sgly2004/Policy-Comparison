@@ -377,7 +377,8 @@ class CandidateGenerator:
                      _name_text(by_id[i]).strip(), _definition_text(by_id[i]).strip()) for i in ids]
 
         qrows, drows = inputs(query_ids), inputs(doc_ids)
-        key = content_hash([BACKEND, self.semantic.identity, self.top_k, self.semantic_top_k, qrows, drows])
+        limit = self.top_k * 2 if queries is symbols else self.top_k
+        key = content_hash([BACKEND, self.semantic.identity, self.top_k, self.semantic_top_k, limit, qrows, drows])
         name = key + ".json"
         cached = self._candidate_cache.get(key)
         if cached is None and self.store is not None:
@@ -401,9 +402,13 @@ class CandidateGenerator:
         def add(source, target, channel, score):
             if source == target:
                 return
-            entry = pairs.setdefault((source, target), Candidate(
-                source, target, same_name=normalise(by_id[source].name) == normalise(by_id[target].name)
-            ))
+            pair = (source, target)
+            entry = pairs.get(pair)
+            if entry is None:
+                entry = Candidate(
+                    source, target, same_name=normalise(by_id[source].name) == normalise(by_id[target].name)
+                )
+                pairs[pair] = entry
             entry.scores[channel] = score
 
         grouped_queries = {}
@@ -497,7 +502,6 @@ class CandidateGenerator:
             rows.sort(key=lambda row: (-row.fused(), row.target_local_id))
             # Keep all compatible exact-name contrasts, even when a
             # bucket exceeds topK, and preserve the previous K0 budget.
-            limit = self.top_k * 2 if queries is symbols else self.top_k
             candidates[source] = rows[:limit] + [row for row in rows[limit:] if row.same_name]
         metrics = {
             "identity": key, "backend": BACKEND, "symbols": len(symbols), "queries": len(query_ids),

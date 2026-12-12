@@ -692,6 +692,7 @@ class Pipeline:
             cluster_size=self.config.encoder.cluster_size,
             store=self.store,
         )
+        judge.grouped = generator.global_retrieval
         reconciler = Reconciler(store=self.store)
         canonicalizer = Canonicalizer(
             generator=generator,
@@ -906,6 +907,14 @@ class Pipeline:
         verifier = self._verifier()
         if phase == "fidelity":
             previous = list(self.equivalence_f0 or self.equivalence_results)
+            verifier.set_role_a(self.bundles_a)
+            verifier.bundles_b = list(self.bundles_b)
+            verifier.aligner = self._alignment_for
+            if self.alignment is not None and self.alignment.snapshot_hash == snapshot.hash():
+                verifier.set_alignment(
+                    self.alignment.mapping, self.alignment.argument_mappings,
+                    snapshot, self.bundles_b,
+                )
         else:
             previous = list(self.compliance_c0 or self.compliance_results)
         # The sensitivity analysis runs before the expensive

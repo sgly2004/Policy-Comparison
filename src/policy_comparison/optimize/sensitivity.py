@@ -48,7 +48,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from ..core.logic import Definition, Expr, Fact, Relation
-from ..core.records import CheckResult, KnowledgeSnapshot, PendingSemantic
+from ..core.records import CheckResult, KnowledgeSnapshot, PendingSemantic, alignment_basis
 from ..core.rewrite import collect_symbols, rewrite_rules
 from ..core.types import ArgumentMapping, RelationKind
 
@@ -165,7 +165,7 @@ class SensitivityAnalyzer:
         candidates = _dedupe(list(pending) + list(alignment_pending))
         relevant = self._relevant(candidates, queries, snapshot)
         baseline, baseline_error = self._baseline(snapshot, queries, verifier, phase)
-        trial_view = self._trial_verifier(verifier, phase)
+        trial_view = self._trial_verifier(verifier, phase, snapshot)
         outcomes: list = []
         for item in relevant:
             for interpretation in list(item.candidate_interpretations)[: self.max_candidates]:
@@ -296,7 +296,7 @@ class SensitivityAnalyzer:
             )
         if verifier is None:
             return {}, "no verifier was available"
-        view = self._trial_verifier(verifier, phase)
+        view = self._trial_verifier(verifier, phase, snapshot)
         results, missing = self._solve(snapshot, queries, view, phase, None)
         if missing:
             return {}, missing
@@ -857,7 +857,9 @@ class SensitivityAnalyzer:
         # the alignment of the second formalisation is part of the trial
         # as well: the binding of a symbol of the second version is what
         # the equivalence check reads.
-        return trial, {local_id: canonical_id}, ""
+        return trial, {
+            local_id: (canonical_id, dict(interpretation.get("argument_mapping") or {}))
+        }, ""
 
     def _definition_view(
         self,
@@ -909,7 +911,7 @@ class SensitivityAnalyzer:
 
     # -- the solver ---------------------------------------------------------
 
-    def _trial_verifier(self, verifier: Any, phase: str) -> Any:
+    def _trial_verifier(self, verifier: Any, phase: str, snapshot: KnowledgeSnapshot) -> Any:
         """A verifier of its own, so that a trial does not pollute the report.
 
         The trial writes its SMT2 into its own directory of the run: the
@@ -935,9 +937,15 @@ class SensitivityAnalyzer:
         trial.bundles_b = list(getattr(verifier, "bundles_b", []) or [])
         trial.mapping = dict(getattr(verifier, "mapping", {}) or {})
         trial.argument_maps = dict(getattr(verifier, "argument_maps", {}) or {})
-        trial._alignment_basis = getattr(verifier, "_alignment_basis", "")
-        trial._alignment_bundles = getattr(verifier, "_alignment_bundles", None)
-        trial.aligner = getattr(verifier, "aligner", None)
+        trial_symbols = {symbol.id: symbol for symbol in snapshot.canonical_symbols}
+        trial.sensitivity_symbols = trial_symbols
+        basis = getattr(verifier, "_alignment_basis", "")
+        independent = getattr(verifier, "_alignment_bundles", None)
+        trial.sensitivity_alignment_valid = (
+            (not basis or basis == alignment_basis(snapshot))
+            and (independent is None or independent == tuple(trial.bundles_b))
+            and (bool(basis) or getattr(verifier, "aligner", None) is None)
+        )
         if self.verifier_factory is not None:
             return self.verifier_factory(trial, phase)
         return trial
@@ -977,13 +985,23 @@ class SensitivityAnalyzer:
                     return {}, (
                         "the equivalence check of the fidelity phase needs the two formalisations"
                     )
-                alignment, maps = verifier.alignment_for(snapshot, bundles_b)
-                alignment, maps = dict(alignment), dict(maps)
-                if mapping:
-                    for local_id, target in mapping.items():
-                        if alignment.get(local_id) != target:
-                            maps.pop(local_id, None)
-                        alignment[local_id] = target
+                if not verifier.sensitivity_alignment_valid:
+                    return {}, "the fixed alignment does not match the sensitivity baseline"
+                symbols = {symbol.id: symbol for symbol in snapshot.canonical_symbols}
+                alignment = {
+                    local_id: target for local_id, target in verifier.mapping.items()
+                    if target in symbols and verifier.sensitivity_symbols.get(target) == symbols[target]
+                }
+                maps = {
+                    local_id: value for local_id, value in verifier.argument_maps.items()
+                    if local_id in alignment
+                }
+                for local_id, (target, arguments) in (mapping or {}).items():
+                    if target not in symbols:
+                        return {}, "the binding hypothesis refers to a missing canonical symbol"
+                    if arguments or alignment.get(local_id) != target:
+                        maps[local_id] = arguments
+                    alignment[local_id] = target
                 results = verifier.check_equivalence(
                     snapshot,
                     bundles_b,

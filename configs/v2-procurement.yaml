@@ -15,8 +15,8 @@ notes: >
   provider rules on the internal side.
 
 role_a:
-  provider: glm
-  model_name: glm-pro
+  provider: deepseek
+  model_name: deepseek
   temperature: 0.0
   timeout: 240.0
   attempts: 4
@@ -54,7 +54,7 @@ optimizer:
   sensitivity_budget: 60
   evidence_snippets: 12
 
-concurrency: 16
+concurrency: 5
 preflight_items: 16
 
 domain:

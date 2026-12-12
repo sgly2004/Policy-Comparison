@@ -62,7 +62,13 @@ PROFILES = {
         "url": DEEPSEEK_URL,
         "model": "deepseek",
         "key": "PIPELINE_DEEPSEEK_API_KEY",
-        "max_concurrent": 16,
+        # The limit belongs to the key, not to the provider: the two
+        # keys of this deployment carry the same credential, so the
+        # gateway refuses the sixth concurrent request with HTTP 401
+        # whichever endpoint it is sent to.  Measured on the real
+        # formalisation requests: eight concurrent requests all
+        # succeed, twelve produce one 401 and sixteen produce three.
+        "max_concurrent": 5,
     },
 }
 

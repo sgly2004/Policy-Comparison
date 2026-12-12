@@ -416,6 +416,8 @@ class RelationJudge:
         inspected, attempted, blocks, sizes = set(), set(), {}, {}
         priorities = []
         versions = {}
+        sent_concepts = set()
+        new_concepts = set()
         counters = {"original_edges": initial_edges, "new_batches": 0, "replayed_batches": 0,
                     "new_prompt_tokens": 0, "new_completion_tokens": 0, "replayed_prompt_tokens": 0,
                     "replayed_completion_tokens": 0, "concept_rows_sent": 0, "new_concept_rows": 0,
@@ -545,8 +547,10 @@ class RelationJudge:
                 for field in ("prompt_tokens","completion_tokens"):
                     counters[mode+"_"+field] += int(result.get("usage",{}).get(field) or 0)
                 counters["concept_rows_sent"] += len(members)
+                sent_concepts.update(members)
                 if mode == "new":
                     counters["new_concept_rows"] += len(members)
+                    new_concepts.update(members)
                 counters["sent_edges"] += len(edges)
                 inspected.update(members)
                 for a,b in edges:
@@ -569,10 +573,12 @@ class RelationJudge:
             counters["rounds"] += 1
             counters["representatives"] = len(reconciler.members) if reconciler is not None else len(concepts)
             counters["remaining_edges"] = remaining
+            counters["distinct_concepts_sent"] = len(sent_concepts)
+            counters["average_input_repeats"] = counters["concept_rows_sent"] / max(1, len(sent_concepts))
+            counters["average_new_input_repeats"] = counters["new_concept_rows"] / max(1, len(new_concepts))
             if self.store is not None:
                 self.store.event("judge.representative_round", section, {
-                    **counters, "average_input_repeats": counters["concept_rows_sent"]/max(1,len(blocks)),
-                    "elapsed_s":time.perf_counter()-started,
+                    **counters, "elapsed_s": time.perf_counter()-started,
                 })
         counters["remaining_edges"] = remaining
         counters["representatives"] = len(reconciler.members) if reconciler is not None else len(concepts)

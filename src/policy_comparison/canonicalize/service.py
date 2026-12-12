@@ -46,7 +46,7 @@ from ..core.validate import admit_rules, symbol_table
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
 from .definitions import defined_symbol_of, definition_specs_of
-from .judge import GROUP_PROMPT_VERSION, JUDGE_PROMPT_VERSION, REPRESENTATIVE_PROMPT_VERSION, Judgement, RelationJudge
+from .judge import GROUP_PROMPT_VERSION, JUDGE_PROMPT_VERSION, ASSIGNMENT_PROMPT_VERSION, Judgement, RelationJudge
 from .reconcile import (
     Reconciler,
     UnionFind,
@@ -291,7 +291,7 @@ class Canonicalizer:
             "snapshot": alignment_basis(snapshot),
             "quote_fallbacks": [(c.local_id, texts.get(c.item_id, "")[:200])
                                 for c in role_b + proxies if not c.source_refs],
-            "judge": [REPRESENTATIVE_PROMPT_VERSION if iterative else GROUP_PROMPT_VERSION if grouped else JUDGE_PROMPT_VERSION,
+            "judge": [ASSIGNMENT_PROMPT_VERSION if iterative else GROUP_PROMPT_VERSION if grouped else JUDGE_PROMPT_VERSION,
                       getattr(self.judge, "cluster_size", None), getattr(client, "provider", None),
                       getattr(client, "model", None), getattr(client, "endpoint", None)],
             "solver_timeout_ms": self.solver_timeout_ms,

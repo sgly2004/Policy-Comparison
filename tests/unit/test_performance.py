@@ -286,7 +286,7 @@ def test_grouped_distinct_meanings_block_transitive_merge_without_asserting_disj
     assert all(relation.kind.value != "disjoint" for relation in result.relations)
 
 
-def test_representative_round_eliminates_three_future_judgements():
+def test_primary_cluster_is_sent_once_without_covering_each_candidate():
     import json
 
     from policy_comparison.canonicalize.candidates import Candidate, CandidateSet
@@ -295,38 +295,35 @@ def test_representative_round_eliminates_three_future_judgements():
     from policy_comparison.core.types import SourceRef
 
     quote = "same evidenced duty"
-    concepts = {
-        key: concept(key, key).model_copy(update={
-            "source_refs": (SourceRef(doc_id="d", item_id=key, quote=quote),),
-        })
-        for key in "abcde"
-    }
+    concepts = {key: concept(key, key).model_copy(update={
+        "source_refs": (SourceRef(doc_id="d", item_id=key, quote=quote),),
+    }) for key in "abcde"}
     raw = [("a", "b"), *((source,target) for source in "ab" for target in "cde")]
     candidates = CandidateSet(candidates={key:[] for key in concepts}, symbols=list(concepts.values()))
     for a,b in raw:
-        candidates.candidates[a].append(Candidate(a,b,scores={"semantic_name":1.0}))
+        candidates.candidates[a].append(Candidate(a,b,scores={"semantic_name":1.0},same_name=True))
 
     class Client:
         requests = []
 
         def chat(self, messages, **kwargs):
-            pairs = json.loads(messages[-1]["content"])["candidate_pairs"]
-            self.requests.append(pairs)
-            if pairs == [["a","b"]]:
-                return {"parsed":{"groups":[{"representative":"b","members":[{"id":"a","evidence_quote":quote}]}]}}
-            return {"parsed":{}}
+            payload = json.loads(messages[-1]["content"])
+            self.requests.append(payload)
+            ids = {row["name"]:row["id"] for row in payload["concepts"]}
+            return {"parsed":{"groups":[{"representative":ids["b"],"members":[
+                {"id":ids["a"],"e":"e1"},{"id":ids["c"],"e":"absent"},
+            ]}]}}
 
     reconciler = Reconciler()
     reconciler.begin(concepts)
     client = Client()
     _, stats = RelationJudge(client).iterate(candidates,concepts,{},reconciler)
-    representative = reconciler.union.find("a")
-    assert client.requests[0] == [["a","b"]]
-    assert client.requests[1] == [sorted((representative,k)) for k in "cde"]
-    assert len(client.requests) == 2
+    assert len(client.requests) == 1 and "candidate_pairs" not in client.requests[0]
+    assert client.requests[0]["evidence"] == {"e1":quote}
+    assert reconciler.union.find("a") == reconciler.union.find("b")
+    assert reconciler.union.find("c") != reconciler.union.find("a")
     assert stats["duplicate_judgements_eliminated"] == 3
-    assert sum(map(len,candidates.candidates.values())) == 7
-    assert stats["sent_edges"] == 4
+    assert sum(map(len,candidates.candidates.values())) == stats["original_edges"] == 7
 
 
 def test_representative_parameter_paths_compose_and_reject_conflicting_cycle():
@@ -369,8 +366,11 @@ def test_iterative_alignment_keeps_two_accepted_competitors_unbound(tmp_path):
 
     class Client:
         def chat(self, messages, **kwargs):
-            return {"parsed":{"groups":[{"representative":"b","members":[{"id":key,"evidence_quote":ref.quote}
-                         for key in ("K:one","K:two")]}]}}
+            import json
+            payload=json.loads(messages[-1]["content"])
+            source, options=next(iter(payload["targets"].items()))
+            return {"parsed":{"groups":[{"representative":source,"members":[{"id":key,"e":"e1"}
+                         for key in options]}]}}
 
     judge = RelationJudge(Client())
     judge.iterative = True
@@ -381,3 +381,32 @@ def test_iterative_alignment_keeps_two_accepted_competitors_unbound(tmp_path):
     assert alignment.mapping == {"b":None}
     assert {value["canonical_id"] for value in alignment.pending[0].candidate_interpretations} == {"K:one","K:two"}
     assert len(snapshot.canonical_symbols) == 2
+
+
+def test_cross_assignment_expands_only_after_explicit_ambiguity():
+    import json
+
+    from policy_comparison.canonicalize.candidates import Candidate, CandidateSet
+    from policy_comparison.canonicalize.judge import RelationJudge
+
+    concepts={"b":concept("b","query").model_copy(update={"role":"B"}),
+              **{str(i):concept(str(i),str(i)) for i in range(8)}}
+    candidates=CandidateSet(symbols=list(concepts.values()),candidates={"b":[
+        Candidate("b",str(i),scores={"semantic_name":1.0-i/10},same_name=True)
+        for i in range(8)
+    ]})
+
+    class Client:
+        sizes=[]
+
+        def chat(self,messages,**kwargs):
+            body=json.loads(messages[-1]["content"])
+            source,options=next(iter(body["targets"].items()))
+            self.sizes.append(len(options))
+            return {"parsed":{"ambiguous":[source]} if len(self.sizes)==1 else {"independent":[source]}}
+
+    client=Client()
+    _,stats=RelationJudge(client).iterate(candidates,concepts,{},None,sources={"b"})
+    assert client.sizes == [5,3]
+    assert stats["expanded_anchors"]==1
+    assert len(candidates.candidates["b"])==8

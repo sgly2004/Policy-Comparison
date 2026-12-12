@@ -426,3 +426,21 @@ def test_the_proposal_of_the_run_is_refused_by_the_type_gate():
     assert "duration" in outcome.reason
     # the type error of the knowledge base is not what blocks it
     assert outcome.checks["preexisting_type_error"] == ""
+
+
+def test_a_count_unit_compiles_as_an_integer_without_truncation():
+    payload = _payload(returns="rational")
+    payload["concepts"][1]["signature"]["returns"] = {"type": "rational", "unit": "项"}
+    raw = payload["rules"][0]["formula"]["args"][0]["args"][1]
+    raw["unit"] = "项"
+    bundle, errors = compile_bundle(_clause(), payload, role="A")
+    assert not errors, errors
+    literal = bundle.rules[0].formula.args[0].args[1]
+    assert literal.type.kind is ExprTypeKind.INT
+    assert literal.type.unit is None
+    assert literal.value == 20
+
+    raw["value"] = 20.5
+    bundle, errors = compile_bundle(_clause(), payload, role="A")
+    assert any("count literal must be an integer" in error for error in errors)
+    assert not bundle.rules

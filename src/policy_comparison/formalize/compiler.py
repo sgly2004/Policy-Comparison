@@ -90,7 +90,7 @@ def _value_type(name: Any, unit: Optional[str] = None, domain: Any = None) -> Va
             return ValueType(kind=ExprTypeKind.UNKNOWN)
         return ValueType(
             kind=family if family is not ExprTypeKind.UNKNOWN else kind,
-            unit=canonical,
+            unit=None if family is ExprTypeKind.INT else canonical,
         )
     return ValueType(kind=kind)
 
@@ -109,12 +109,16 @@ def _convert_rational(value: Any, raw_unit: Optional[str]) -> tuple:
         number = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise CompileError(["the literal value " + repr(value) + " is not a number"]) from exc
+    if not number.is_finite():
+        raise CompileError(["the literal value must be finite"])
     if canonical == "fen":
         scale = money_in_fen(1, raw_unit or "")
         if scale is None:
             raise CompileError(["the unit " + repr(raw_unit) + " is unknown"])
         return int(number * scale), canonical
     if canonical == "count":
+        if number != number.to_integral_value():
+            raise CompileError(["a count literal must be an integer"])
         return int(number), canonical
     return str(number.normalize()), canonical
 
@@ -577,7 +581,9 @@ class _Compiler:
             canonical, family = normalize_unit(unit)
             if canonical is None or family is ExprTypeKind.UNKNOWN:
                 return _Lit(value=converted, type=ValueType(kind=ExprTypeKind.RATIONAL, unit=unit))
-            return _Lit(value=converted, type=ValueType(kind=family, unit=canonical))
+            return _Lit(value=converted, type=ValueType(
+                kind=family, unit=None if family is ExprTypeKind.INT else canonical,
+            ))
         if kind is ExprTypeKind.INT:
             try:
                 return _Lit(value=int(value), type=ValueType(kind=ExprTypeKind.INT))
@@ -590,8 +596,8 @@ class _Compiler:
             )
         if kind in (ExprTypeKind.DURATION, ExprTypeKind.TIME_POINT):
             canonical, family = normalize_unit(node.get("unit"))
-            if canonical is None:
-                self.fail(path + " has the unknown unit " + repr(node.get("unit")))
+            if canonical is None or family is ExprTypeKind.INT:
+                self.fail(path + " has an invalid time unit " + repr(node.get("unit")))
                 return None
             return _Lit(value=str(value), type=ValueType(kind=family, unit=canonical))
         return _Lit(value=str(value), type=ValueType(kind=ExprTypeKind.UNKNOWN))

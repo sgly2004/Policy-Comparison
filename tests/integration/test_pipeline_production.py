@@ -348,3 +348,43 @@ def test_a_broken_model_is_blocked_and_not_reported_as_a_success(tmp_path, monke
     assert all(bundle["error"] for bundle in bundles), (
         "a failed bundle carries no error"
     )
+
+
+@pytest.mark.parametrize("recovered_item", [False, True])
+def test_partial_m1_resumes_only_missing_results(tmp_path, services, monkeypatch, recovered_item):
+    from policy_comparison.formalize.service import Formalizer
+
+    monkeypatch.setenv("PIPELINE_GLM_URL", services + "/v1/chat/completions")
+    monkeypatch.setenv("PIPELINE_GLM_PRO_API_KEY", "test-key")
+    config = _config(tmp_path, services)
+    store = _store(tmp_path, config)
+    Pipeline(config, store).run(stages=["freeze", "formalize_a"])
+    partial = store.read_artifact("formalize", "bundles.A.json")
+    assert len(partial) == 2 and all(row["status"] != "failed" for row in partial)
+    failed = partial[0]
+    failed_id = failed["item_id"]
+    failed["status"] = "failed"
+    store.write_artifact("formalize", "bundles.A.json", partial)
+    if not recovered_item:
+        key = failed_id + ".A.json"
+        record = store.read_artifact("formalize", key)
+        record["status"] = "failed"
+        record["bundle"]["status"] = "failed"
+        store.write_artifact("formalize", key, record)
+    store.finish_step("formalize_a", status="partial")
+    directory = store.run_dir
+    store.close()
+
+    called = []
+    original = Formalizer.formalize
+
+    def tracked(self, clause, **kwargs):
+        called.append(clause.item_id)
+        return original(self, clause, **kwargs)
+
+    monkeypatch.setattr(Formalizer, "formalize", tracked)
+    restarted = RunStore(directory, create=False)
+    assert Pipeline(config, restarted).run(stages=["freeze", "formalize_a"])["status"] == "complete"
+    assert called == ([] if recovered_item else [failed_id])
+    assert len(restarted.read_artifact("formalize", "bundles.A.json")) == 2
+    restarted.close()

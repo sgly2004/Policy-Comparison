@@ -235,6 +235,8 @@ class Pipeline:
         started = time.perf_counter()
         self.store.start_step(name, fingerprint=fingerprint)
         try:
+            if name == "formalize_a" and stored == fingerprint:
+                self._restore_role_a_checkpoints()
             detail = body() or {}
         except (GatewayUnavailable, SemanticServiceUnavailable) as exc:
             detail = {"status": STAGE_BLOCKED, "reason": type(exc).__name__ + ": " + str(exc)}
@@ -418,6 +420,23 @@ class Pipeline:
         if payload is None:
             return []
         return [LocalBundle.model_validate(item) for item in payload]
+
+    def _restore_role_a_checkpoints(self) -> None:
+        """Load matching A bundles before retrying a partial or interrupted stage."""
+        frozen = {clause.item_id: clause.content_hash for clause in self.clauses}
+        restored = {
+            bundle.item_id: bundle for bundle in self._restore_bundles("A")
+            if bundle.role == "A" and frozen.get(bundle.item_id) == bundle.source_hash
+        }
+        for clause in self._clauses_to_attempt(self.clauses, list(restored.values())):
+            record = self.store.read_artifact("formalize", clause.item_id + ".A.json")
+            if record is None or "bundle" not in record:
+                continue
+            bundle = LocalBundle.model_validate(record["bundle"])
+            if (bundle.item_id == clause.item_id and bundle.role == "A"
+                and bundle.source_hash == clause.content_hash and bundle.status != "failed"):
+                restored[clause.item_id] = bundle
+        self.bundles_a = list(restored.values())
 
     @staticmethod
     def _bundles_usable(bundles: Sequence) -> bool:

@@ -22,6 +22,8 @@ whole domain is verified without re-encoding it for every target.
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
+from copy import deepcopy
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,12 +86,17 @@ class Z3Solver:
         timeout_ms: int = 10000,
         artifact_dir: Optional[Path] = None,
         keep_smt2: bool = True,
+        store=None,
     ) -> None:
         self.timeout_ms = timeout_ms
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
         self.keep_smt2 = keep_smt2
         self.version = "z3-" + z3.get_version_string()
         self.calls = 0
+        self.reuses = 0
+        self.store = store
+        self._completed = OrderedDict()
+        self._term_digests = OrderedDict()
 
     # -- helpers ---------------------------------------------------------
 
@@ -99,6 +106,18 @@ class Z3Solver:
         for key, value in FIXED_PARAMETERS.items():
             solver.set(key, value)
         return solver
+
+    def _digest(self, term) -> str:
+        cache = self._term_digests
+        digest = cache.get(term)
+        if digest is None:
+            digest = hashlib.sha256(term.serialize().encode("utf-8")).hexdigest()
+            cache[term] = digest
+            if len(cache) > 8192:
+                cache.popitem(last=False)
+        else:
+            cache.move_to_end(term)
+        return digest
 
     @staticmethod
     def _tracker(name: str) -> z3.BoolRef:
@@ -133,6 +152,8 @@ class SolverSession:
         #: The tracked terms themselves.  A tracker is only a literal that
         #: Z3 uses to build the unsat core; it is not the constraint, so
         #: the replay of a result has to use the terms.
+        shared = tuple(shared)
+        self._shared_identity = tuple((name, backend._digest(term)) for name, term in shared)
         self.assumptions: dict = {}
         for assumption_name, term in shared:
             tracker = Z3Solver._tracker(assumption_name)
@@ -149,6 +170,31 @@ class SolverSession:
         terms: Optional[dict] = None,
     ) -> SolverOutcome:
         """Check one goal under the shared and the extra assumptions."""
+        # serialize includes declarations and sorts, unlike bare sexpr.
+        identity = (
+            self.backend.version, self.backend.timeout_ms, self._shared_identity, query_name,
+            tuple((name, self.backend._digest(term)) for name, term in extra),
+            self.backend._digest(goal) if goal is not None else None,
+            tuple((name, self.backend._digest(term)) for name, term in (terms or {}).items()),
+        )
+        cached = self.backend._completed.get(identity)
+        if cached is not None:
+            self.backend._completed.move_to_end(identity)
+            self.backend.reuses += 1
+            if self.backend.store is not None:
+                self.backend.store.event("solver.reused", query_name,
+                                         {"status": cached.status, "smt2_path": cached.smt2_path})
+            return deepcopy(cached)
+        outcome = self._check_uncached(query_name, extra=extra, goal=goal, terms=terms)
+        if outcome.status in (STATUS_SAT, STATUS_UNSAT) and outcome.replayed and (
+            not self.backend.keep_smt2 or self.backend.artifact_dir is None or outcome.smt2_path
+        ):
+            self.backend._completed[identity] = deepcopy(outcome)
+            if len(self.backend._completed) > 2048:
+                self.backend._completed.popitem(last=False)
+        return outcome
+
+    def _check_uncached(self, query_name, *, extra, goal, terms) -> SolverOutcome:
         started = time.perf_counter()
         timeout_ms = self.backend.timeout_ms
         self.solver.push()
@@ -165,6 +211,10 @@ class SolverSession:
             result = self.solver.check()
             elapsed = (time.perf_counter() - started) * 1000.0
             self.backend.calls += 1
+            if self.backend.store is not None:
+                self.backend.store.event("solver.executed", query_name, {
+                    "elapsed_ms": elapsed, "status": str(result), "version": self.backend.version,
+                })
             if result == z3.sat:
                 model = self.solver.model()
                 witness = self._model_of(model, terms or {})

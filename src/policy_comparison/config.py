@@ -8,7 +8,7 @@ with a different configuration.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -38,13 +38,19 @@ class EncoderSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    backend: Literal["global", "legacy_bge"] = "global"
+    model_path: str = ""
+    vector_cache: str = ""
+    device: str = "cuda:0"
+    query_prefix: str = ""
+    embedding_batch: int = Field(default=32, gt=0)
     endpoint: str = ""
     #: the candidate pool size of one remote call
     max_pool: int = 400
     #: the number of queries of one remote call
-    max_queries: int = 64
+    max_queries: int = Field(default=64, gt=0)
     #: the top k candidates kept per local symbol
-    top_k: int = 16
+    top_k: int = Field(default=16, gt=0)
     #: the number of symbols of one cluster that the judge may see
     cluster_size: int = 128
     timeout: float = 240.0

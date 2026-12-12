@@ -234,6 +234,10 @@ class LLMClient:
             "temperature": temperature,
             "schema": schema,
         }
+        # Preserve historical identities for the established enterprise
+        # endpoint, but never replay its responses against another URL.
+        if self.endpoint != PROFILES[self.provider]["url"]:
+            payload["endpoint"] = self.endpoint
         return hashlib.sha256(
             canonical_json(payload).encode("utf-8")
         ).hexdigest()

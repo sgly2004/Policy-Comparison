@@ -32,10 +32,12 @@ scores are mapped back onto every symbol that carries the text.
 from __future__ import annotations
 
 import time
+
+from .embedding import BACKEND, GlobalEmbedding
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
-from ..core.records import LocalConcept
+from ..core.records import LocalConcept, content_hash
 from ..core.types import ConceptKind
 from ..io.clients import SemanticClient, SemanticServiceUnavailable
 from .text import BM25Index, normalise
@@ -182,7 +184,7 @@ class CandidateGenerator:
         semantic_top_k: int = 8,
         pool_size: int = 4000,
         query_batch: int = 64,
-        semantic_client: Optional[SemanticClient] = None,
+        semantic_client: Optional[SemanticClient | GlobalEmbedding] = None,
         store: object = None,
     ) -> None:
         self.top_k = top_k
@@ -191,10 +193,22 @@ class CandidateGenerator:
         self.query_batch = query_batch
         self.semantic = semantic_client
         self.store = store
+        self._indices: dict = {}
+        self._candidate_cache: dict = {}
+
+    @property
+    def global_retrieval(self) -> bool:
+        return isinstance(self.semantic, GlobalEmbedding)
 
     # -- public ---------------------------------------------------------
 
-    def build(self, symbols: Sequence[LocalConcept]) -> CandidateSet:
+    def build(self, symbols: Sequence[LocalConcept], *, queries=None, documents=None) -> CandidateSet:
+        if self.global_retrieval:
+            return self._build_global(symbols, queries if queries is not None else symbols,
+                                      documents if documents is not None else symbols)
+        return self._build_legacy(symbols)
+
+    def _build_legacy(self, symbols: Sequence[LocalConcept]) -> CandidateSet:
         result = CandidateSet(symbols=list(symbols))
         if not symbols:
             result.stats = {
@@ -349,6 +363,159 @@ class CandidateGenerator:
             "blocked": bool(blockers),
             "blockers": list(blockers),
         }
+        return result
+
+    def _build_global(self, symbols, queries, documents) -> CandidateSet:
+        """Use the global corpus for BM25 and cosine, with B→canonical alignment."""
+        started = time.perf_counter()
+        by_id = {c.local_id: c for c in symbols}
+        query_ids = sorted({c.local_id for c in queries})
+        doc_ids = sorted({c.local_id for c in documents})
+
+        def inputs(ids):
+            return [(i, by_id[i].kind.value, normalise(by_id[i].name),
+                     _name_text(by_id[i]).strip(), _definition_text(by_id[i]).strip()) for i in ids]
+
+        qrows, drows = inputs(query_ids), inputs(doc_ids)
+        key = content_hash([BACKEND, self.semantic.identity, self.top_k, self.semantic_top_k, qrows, drows])
+        name = key + ".json"
+        cached = self._candidate_cache.get(key)
+        if cached is None and self.store is not None:
+            cached = self.store.read_artifact("candidates", name)
+        if cached is not None and cached.get("identity") == key:
+            if self.store is not None:
+                self.store.event("candidate.reused", key, {"queries": len(query_ids), "documents": len(doc_ids)})
+            return CandidateSet(
+                symbols=list(symbols),
+                candidates={
+                    source: [Candidate(**{k: v for k, v in row.items() if k != "fused"}) for row in rows]
+                    for source, rows in cached["candidates"].items()
+                },
+                stats={**cached["stats"], "reused": True, "elapsed_s": time.perf_counter() - started},
+            )
+
+        pairs: dict = {}
+        channels: dict = {}
+        doc_kinds = sorted({row[1] for row in drows})
+
+        def add(source, target, channel, score):
+            if source == target:
+                return
+            entry = pairs.setdefault((source, target), Candidate(
+                source, target, same_name=normalise(by_id[source].name) == normalise(by_id[target].name)
+            ))
+            entry.scores[channel] = score
+
+        grouped_queries = {}
+        for row in qrows:
+            kinds = tuple(k for k in doc_kinds if kind_compatible(row[1], k))
+            grouped_queries.setdefault(kinds, []).append(row)
+        for column, suffix in ((3, "name"), (4, "definition")):
+            # One lexical index per content-identical corpus and channel.
+            # Store postings so resume does not tokenize the corpus again.
+            t0 = time.perf_counter()
+            corpus = [(row[0], row[column]) for row in drows]
+            index_key = content_hash(["bm25-v1", corpus])
+            index = self._indices.get(index_key)
+            if index is None:
+                record = self.store.read_artifact("bm25", index_key + ".json") if self.store else None
+                if record is not None:
+                    index = BM25Index.from_dict(record)
+                else:
+                    index = BM25Index()
+                    for doc_id, value in corpus:
+                        index.add(doc_id, value)
+                    if self.store is not None:
+                        self.store.write_artifact("bm25", index_key + ".json", index.to_dict())
+                self._indices[index_key] = index
+            index_s = time.perf_counter() - t0
+            lex, sem = "lexical_" + suffix, "semantic_" + suffix
+            lex_hits = sem_hits = 0
+            vector_metrics: dict = {}
+            lexical_s = 0.0
+
+            # The same query text is scored once for each compatible
+            # document-kind group, then expanded back to its source IDs.
+            for kinds, group in sorted(grouped_queries.items()):
+                targets: dict = {}
+                sources: dict = {}
+                allowed = set()
+                for row in drows:
+                    if row[1] in kinds and row[column]:
+                        allowed.add(row[0])
+                        targets.setdefault(row[column], []).append(row[0])
+                for row in group:
+                    if row[column]:
+                        sources.setdefault(row[column], []).append(row[0])
+                t0 = time.perf_counter()
+                for query, ids in sources.items():
+                    lexical = index.search(query, limit=self.top_k + 1, allowed=allowed)
+                    for source in ids:
+                        for target, score in [hit for hit in lexical if hit[0] != source][:self.top_k]:
+                            lex_hits += 1
+                            add(source, target, lex, score)
+                lexical_s += time.perf_counter() - t0
+                scores = self.semantic.rank(sorted(sources), sorted(targets), self.semantic_top_k + 1)
+                for field, value in self.semantic.metrics.items():
+                    vector_metrics[field] = vector_metrics.get(field, 0) + value
+                for query, hits in scores.items():
+                    for source in sources[query]:
+                        retained = 0
+                        for value, score in hits:
+                            ids = [target for target in targets[value] if target != source]
+                            if not ids:
+                                continue
+                            if retained == self.semantic_top_k:
+                                break
+                            retained += 1
+                            for target in ids:
+                                sem_hits += 1
+                                add(source, target, sem, (min(1.0, max(-1.0, score)) + 1.0) / 2.0)
+            unique_queries = len({row[column] for row in qrows if row[column]})
+            unique_docs = len({row[column] for row in drows if row[column]})
+            channels[lex] = {"queries": unique_queries, "hits": lex_hits,
+                             "index_s": index_s, "query_s": lexical_s}
+            channels[sem] = {"queries": unique_queries, "documents": unique_docs,
+                             "hits": sem_hits, "calls": 0, **vector_metrics}
+
+        buckets: dict = {}
+        for target, kind, normalized_name, *_ in drows:
+            if normalized_name:
+                buckets.setdefault(normalized_name, []).append((target, kind))
+        exact_hits = 0
+        for source, kind, normalized_name, *_ in qrows:
+            for target, target_kind in buckets.get(normalized_name, []):
+                if target != source and kind_compatible(kind, target_kind):
+                    exact_hits += 1
+                    add(source, target, "exact_name", 1.0)
+        channels["exact_name"] = {"hits": exact_hits}
+
+        candidates = {source: [] for source in query_ids}
+        for row in pairs.values():
+            candidates[row.local_id].append(row)
+        for source, rows in candidates.items():
+            rows.sort(key=lambda row: (-row.fused(), row.target_local_id))
+            # Keep all compatible exact-name contrasts, even when a
+            # bucket exceeds topK, and preserve the previous K0 budget.
+            limit = self.top_k * 2 if queries is symbols else self.top_k
+            candidates[source] = rows[:limit] + [row for row in rows[limit:] if row.same_name]
+        metrics = {
+            "identity": key, "backend": BACKEND, "symbols": len(symbols), "queries": len(query_ids),
+            "documents": len(doc_ids), "candidate_pairs": len(pairs),
+            "retained_pairs": sum(len(rows) for rows in candidates.values()),
+            "channels": channels, "semantic": {"status": "ok"}, "blocked": False,
+            "elapsed_s": time.perf_counter() - started,
+        }
+        result = CandidateSet(symbols=list(symbols), candidates=candidates, stats=metrics)
+        payload = {**result.to_dict(), "identity": key, "encoder": self.semantic.identity,
+                   "queries": qrows, "documents": drows}
+        if self.store is not None:
+            t0 = time.perf_counter()
+            self.store.write_artifact("candidates", name, payload)
+            self.store.event("candidate.persisted", key, {"seconds": time.perf_counter() - t0,
+                                                          "retained_pairs": metrics["retained_pairs"]})
+        else:
+            self._candidate_cache[key] = payload
         return result
 
     # -- semantic -------------------------------------------------------

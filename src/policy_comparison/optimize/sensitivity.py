@@ -928,9 +928,16 @@ class SensitivityAnalyzer:
             store=None,
             artifact_dir=artifact_dir,
         )
+        # Only log execution events to the parent; the trial never
+        # persists a formal verifier result into its checkpoint index.
+        trial.solver.store = self.store
         trial.set_role_a(list(getattr(verifier, "bundles_a", []) or []))
         trial.bundles_b = list(getattr(verifier, "bundles_b", []) or [])
         trial.mapping = dict(getattr(verifier, "mapping", {}) or {})
+        trial.argument_maps = dict(getattr(verifier, "argument_maps", {}) or {})
+        trial._alignment_basis = getattr(verifier, "_alignment_basis", "")
+        trial._alignment_bundles = getattr(verifier, "_alignment_bundles", None)
+        trial.aligner = getattr(verifier, "aligner", None)
         if self.verifier_factory is not None:
             return self.verifier_factory(trial, phase)
         return trial
@@ -970,13 +977,18 @@ class SensitivityAnalyzer:
                     return {}, (
                         "the equivalence check of the fidelity phase needs the two formalisations"
                     )
-                alignment = dict(getattr(verifier, "mapping", {}) or {})
+                alignment, maps = verifier.alignment_for(snapshot, bundles_b)
+                alignment, maps = dict(alignment), dict(maps)
                 if mapping:
-                    alignment.update(mapping)
+                    for local_id, target in mapping.items():
+                        if alignment.get(local_id) != target:
+                            maps.pop(local_id, None)
+                        alignment[local_id] = target
                 results = verifier.check_equivalence(
                     snapshot,
                     bundles_b,
                     mapping=alignment,
+                    argument_maps=maps,
                     artifact_name=self._artifact_name(phase, "equivalence"),
                     only_items=sorted(items),
                 )

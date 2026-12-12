@@ -122,6 +122,18 @@ class BM25Index:
         self._lengths[doc_id] = len(terms)
         self._total_length += len(terms)
 
+    def to_dict(self) -> dict:
+        return {"postings": dict(self._postings), "lengths": self._lengths,
+                "total_length": self._total_length}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "BM25Index":
+        index = cls()
+        index._postings.update(data["postings"])
+        index._lengths.update(data["lengths"])
+        index._total_length = data["total_length"]
+        return index
+
     def __len__(self) -> int:
         return len(self._lengths)
 
@@ -162,21 +174,24 @@ class BM25Index:
         query_terms = tokens(query)
         if not query_terms:
             return []
-        allow_set = set(allowed) if allowed is not None else None
-        touched: set = set()
+        allow_set = allowed if isinstance(allowed, (set, frozenset)) else (
+            set(allowed) if allowed is not None else None
+        )
+        avgdl = self.average_length or 1.0
+        scores: dict = defaultdict(float)
         for term in set(query_terms):
             bucket = self._postings.get(term)
             if not bucket:
                 continue
-            if allow_set is None:
-                touched.update(bucket)
-            else:
-                touched.update(doc for doc in bucket if doc in allow_set)
-        scored: list = []
-        for doc_id in touched:
-            score = self.score_document(query_terms, doc_id)
-            if score > min_score:
-                scored.append((doc_id, score))
+            idf = self._idf(term)
+            for doc_id, freq in bucket.items():
+                if allow_set is not None and doc_id not in allow_set:
+                    continue
+                denominator = freq + self.k1 * (
+                    1.0 - self.b + self.b * self._lengths[doc_id] / avgdl
+                )
+                scores[doc_id] += idf * (freq * (self.k1 + 1.0)) / denominator
+        scored = [(doc_id, score) for doc_id, score in scores.items() if score > min_score]
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
         return scored[:limit]
 

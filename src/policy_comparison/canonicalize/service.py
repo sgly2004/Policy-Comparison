@@ -32,6 +32,8 @@ from typing import Any, Optional, Sequence
 from ..core.logic import Definition
 from ..core.records import (
     CanonicalConcept,
+    alignment_basis,
+    content_hash,
     KnowledgeSnapshot,
     LocalBundle,
     LocalConcept,
@@ -143,6 +145,7 @@ class Canonicalizer:
         self.reconciler = reconciler
         self.store = store
         self.solver_timeout_ms = int(solver_timeout_ms)
+        self._alignment_cache: dict = {}
 
     # -- public ---------------------------------------------------------
 
@@ -241,6 +244,7 @@ class Canonicalizer:
         bundles: Sequence[LocalBundle],
         *,
         texts: Optional[dict] = None,
+        publish: bool = True,
     ) -> Alignment:
         """The alignment view of a second set of bundles.
 
@@ -253,9 +257,31 @@ class Canonicalizer:
         texts = texts or {}
         role_b = _role_symbols(bundles, "B")
         proxies = [_proxy_of(concept) for concept in snapshot.canonical_symbols]
+        basis = content_hash({
+            "snapshot": alignment_basis(snapshot),
+            "independent": [c.model_dump(mode="json") for c in role_b],
+            "definitions": [rule.model_dump(mode="json") for b in bundles for rule in b.rules if rule.kind is RuleKind.DEFINITION],
+            "encoder": getattr(self.generator.semantic, "identity", "legacy"),
+            "top_k": self.generator.top_k,
+        })
+        cached = self._alignment_cache.get(basis)
+        if cached is None and self.store is not None:
+            cached = self.store.read_artifact("alignment", basis + ".json")
+        if cached is not None:
+            alignment = Alignment.from_dict(cached)
+            alignment.snapshot_hash = snapshot.hash()
+            alignment.stats["reused"] = True
+            if self.store is not None:
+                if publish:
+                    self.store.write_artifact("alignment", "alignment.json", alignment.to_dict())
+                self.store.event("alignment.reused", basis, {"snapshot_hash": alignment.snapshot_hash})
+            return alignment
         pool = list(role_b) + proxies
         by_id = {c.local_id: c for c in pool}
-        candidates = self.generator.build(pool)
+        if self.generator.global_retrieval:
+            candidates = self.generator.build(pool, queries=role_b, documents=proxies)
+        else:
+            candidates = self.generator.build(pool)
         if self.generator.semantic is not None and candidates.blockers:
             raise SemanticServiceUnavailable("; ".join(candidates.blockers))
         canonical_ids = {proxy.local_id for proxy in proxies}
@@ -264,9 +290,11 @@ class Canonicalizer:
                 entry.target_local_id
                 for entry in candidates.candidates.get(concept.local_id, [])
                 if entry.kind_compatible and entry.target_local_id in canonical_ids
-            ][:self.generator.top_k]
+            ]
             for concept in role_b
         }
+        if not self.generator.global_retrieval:
+            targets_by_symbol = {key: ids[:self.generator.top_k] for key, ids in targets_by_symbol.items()}
         pairs = [(source, target) for source, targets in targets_by_symbol.items() for target in targets]
         judgements = self.judge.judge([pairs], by_id, texts)
         by_pair: dict = {}
@@ -366,10 +394,11 @@ class Canonicalizer:
             "candidate_blockers": list(candidates.blockers),
             "relation_checker": self._checker_name(),
         }
+        self._alignment_cache[basis] = alignment.to_dict()
         if self.store is not None:
-            self.store.write_artifact(
-                "alignment", "alignment.json", alignment.to_dict()
-            )
+            self.store.write_artifact("alignment", basis + ".json", self._alignment_cache[basis])
+        if self.store is not None and publish:
+            self.store.write_artifact("alignment", "alignment.json", alignment.to_dict())
         return alignment
 
     # -- internals ------------------------------------------------------

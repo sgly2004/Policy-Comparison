@@ -77,6 +77,7 @@ def _source_state() -> dict:
 def _fingerprint(config: RunConfig) -> Fingerprint:
     from .formalize.prompts import prompt_hash
     from .canonicalize.judge import JUDGE_PROMPT_VERSION
+    from .canonicalize.embedding import encoder_identity
 
     state = _source_state()
     return Fingerprint(
@@ -87,7 +88,7 @@ def _fingerprint(config: RunConfig) -> Fingerprint:
         model_ids=(config.role_a.model_name, config.role_b.model_name, config.judge.model_name),
         prompt_hashes=(prompt_hash(), JUDGE_PROMPT_VERSION),
         schema_version="pc-logic/2.1",
-        encoder=config.encoder.model_name if hasattr(config.encoder, "model_name") else "qwen3-embedding-4b+bge-reranker-v2-m3",
+        encoder=encoder_identity(config.encoder),
         split=config.name,
     )
 
@@ -168,8 +169,15 @@ def run(
     base = Path(run_root or run_config.run_root)
     run_id = utc_run_id(run_config.name)
     run_dir = base / run_id
+    expected = None
+    if manifest:
+        expected = json.loads(Path(manifest).read_text(encoding="utf-8"))
+        if not expected.get("manifest_hash") or not expected.get("item_hashes"):
+            raise typer.BadParameter("a frozen manifest must include its hash and per-item hashes")
     fingerprint = _fingerprint(run_config)
     store = RunStore(run_dir, fingerprint=fingerprint, run_id=run_id)
+    if expected is not None:
+        store.write_artifact("manifest", "expected-domain.json", expected)
     store.set_meta("config", json.dumps(run_config.model_dump(mode="json"), ensure_ascii=False))
     store.set_meta("data_root", str(root))
     store.write_artifact(

@@ -205,6 +205,7 @@ class Z3RelationChecker:
         self.background: list = []
         #: how many solver sessions this checker opened
         self.calls = 0
+        self._solver = None
 
     # -- the context ----------------------------------------------------
 
@@ -287,11 +288,11 @@ class Z3RelationChecker:
                 shared.append(("bg:" + str(index), self._encode(expr, left_rule)))
             except Exception:  # noqa: BLE001 - an unusable background is skipped
                 continue
-        solver = Z3Solver(
-            timeout_ms=self.timeout_ms,
-            artifact_dir=self.artifact_dir,
-        )
-        session = solver.session(shared, name="relation")
+        if self._solver is None:
+            self._solver = Z3Solver(
+                timeout_ms=self.timeout_ms, artifact_dir=self.artifact_dir, store=self.store,
+            )
+        session = self._solver.session(shared, name="relation")
         self.calls += 1
         queries: list = []
 

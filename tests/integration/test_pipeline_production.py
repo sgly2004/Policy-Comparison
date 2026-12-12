@@ -66,7 +66,7 @@ def _config(tmp_path: Path, base_url: str) -> RunConfig:
             "temperature": 0.0,
             "attempts": 2,
         },
-        encoder={"endpoint": base_url, "top_k": 8, "cluster_size": 16},
+        encoder={"backend": "legacy_bge", "endpoint": base_url, "top_k": 8, "cluster_size": 16},
         solver={"timeout_ms": 20000},
         optimizer={
             "max_rounds_per_phase": 2,

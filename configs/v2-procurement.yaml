@@ -34,6 +34,7 @@ judge:
   attempts: 4
 
 encoder:
+  backend: global
   endpoint: ""
   max_pool: 4000
   max_queries: 64

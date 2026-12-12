@@ -449,6 +449,12 @@ class Pipeline:
             include_item_ids=self.config.domain.include_item_ids,
             item_reasons=self.config.domain.item_reasons,
         )
+        expected = self.store.read_artifact("manifest", "expected-domain.json")
+        if expected is not None:
+            actual = domain.to_dict()
+            if any(expected.get(key) != actual[key]
+                   for key in ("manifest_hash", "item_ids", "item_hashes")):
+                raise ValueError("frozen domain differs from the supplied manifest")
         self.domain = domain
         # The clauses of the run are exactly the clauses of the frozen
         # domain: an item that is not frozen is never formalised.
@@ -660,13 +666,19 @@ class Pipeline:
         from .canonicalize.service import Canonicalizer
         from .io.clients import SemanticClient
 
-        semantic = SemanticClient(
-            endpoint=self.config.encoder.endpoint,
-            timeout=self.config.encoder.timeout,
-            max_pool=self.config.encoder.max_pool,
-            max_queries=self.config.encoder.max_queries,
-            store=self.store,
-        )
+        if self.config.encoder.backend == "global":
+            from .canonicalize.embedding import GlobalEmbedding
+
+            cache = self.config.encoder.vector_cache or self.store.run_dir / "vectors"
+            semantic = GlobalEmbedding(self.config.encoder, Path(cache), self.store.fingerprint().encoder)
+        else:
+            semantic = SemanticClient(
+                endpoint=self.config.encoder.endpoint,
+                timeout=self.config.encoder.timeout,
+                max_pool=self.config.encoder.max_pool,
+                max_queries=self.config.encoder.max_queries,
+                store=self.store,
+            )
         generator = CandidateGenerator(
             top_k=self.config.encoder.top_k,
             semantic_top_k=self.config.encoder.top_k,
@@ -719,15 +731,14 @@ class Pipeline:
     def stage_canonicalize(self) -> dict:
         from .io.clients import ensure_semantic_endpoint
 
-        endpoint = ensure_semantic_endpoint()
-        self.store.event("encoder.health", "semantic", endpoint)
-        if not endpoint.get("available"):
-            self.store.event(
-                "encoder.unavailable",
-                "semantic",
-                {"status": endpoint},
-            )
         canonicalizer = self._build_canonicalizer()
+        if self.config.encoder.backend == "legacy_bge":
+            self.store.event("encoder.health", "semantic", ensure_semantic_endpoint())
+        else:
+            self.store.event("encoder.health", "local", {
+                "available": canonicalizer.generator.semantic.available(),
+                "identity": self.store.fingerprint().encoder,
+            })
         texts = {clause.item_id: clause.text for clause in self.clauses}
         snapshot = canonicalizer.build(
             self.bundles_a,
@@ -770,7 +781,7 @@ class Pipeline:
         }
         return self._verifier_instance
 
-    def _alignment_for(self, snapshot: KnowledgeSnapshot, bundles_b):
+    def _alignment_for(self, snapshot: KnowledgeSnapshot, bundles_b, *, publish=False):
         """The alignment view of a snapshot, built by the M2 machinery.
 
         The same machinery that aligned the first snapshot aligns every
@@ -778,20 +789,21 @@ class Pipeline:
         and therefore its own view.
         """
         texts = {clause.item_id: clause.text for clause in self.clauses}
-        return self.canonicalizer.extend_readonly(snapshot, bundles_b, texts=texts)
+        return self.canonicalizer.extend_readonly(snapshot, bundles_b, texts=texts, publish=publish)
 
     def _check_fidelity(self, snapshot: KnowledgeSnapshot, artifact_name: str) -> list:
         verifier = self._verifier()
         verifier.set_role_a(self.bundles_a)
         verifier.aligner = self._alignment_for
         if self.alignment is None or self.alignment.snapshot_hash != snapshot.hash():
-            self.alignment = self._alignment_for(snapshot, self.bundles_b)
+            self.alignment = self._alignment_for(snapshot, self.bundles_b, publish=True)
         # The view of the snapshot that is actually checked is the one
         # the verifier uses, including the parameter permutations.
         verifier.set_alignment(
             self.alignment.mapping,
             self.alignment.argument_mappings,
             snapshot,
+            self.bundles_b,
         )
         return verifier.check_equivalence(
             snapshot, self.bundles_b, artifact_name=artifact_name,
@@ -1180,6 +1192,11 @@ class Pipeline:
             "elapsed_s": round(time.perf_counter() - started, 2),
             "stages": [r.to_dict() for r in self.stage_results],
             "usage": self._usage_summary(),
+            "solver": (
+                {"actual_checks": self._verifier_instance.solver.calls,
+                 "reused_checks": self._verifier_instance.solver.reuses}
+                if getattr(self, "_verifier_instance", None) is not None else {}
+            ),
         }
 
     def _usage_summary(self) -> dict:

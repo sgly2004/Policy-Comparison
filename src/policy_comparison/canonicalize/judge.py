@@ -183,8 +183,20 @@ class RelationJudge:
             member_ids = sorted({key for pair in chunk for key in pair})
             batch_id = content_hash(chunk)[:20]
             return self.judge_cluster(batch_id, [concepts[key] for key in member_ids], texts, chunk)
+        import time
+
+        started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as executor:
-            return [row for batch in executor.map(classify, chunks) for row in batch.judgements]
+            batches = list(executor.map(classify, chunks))
+        if self.store is not None:
+            self.store.event("judge.workload", "M2", {
+                "input_edges": sum(len(cluster) for cluster in clusters),
+                "unique_edges": len(pairs), "batches": len(batches),
+                "new_batches": sum(not b.replayed for b in batches),
+                "replayed_batches": sum(b.replayed for b in batches),
+                "elapsed_s": time.perf_counter() - started,
+            })
+        return [row for batch in batches for row in batch.judgements]
 
     def judge_cluster(self, cluster_id: str, members: Sequence, texts: dict, candidate_pairs: Sequence) -> JudgementBatch:
         payload = {

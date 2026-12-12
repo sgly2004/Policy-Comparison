@@ -22,28 +22,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
-from ..core.records import CheckResult, DiagnosticIssue, KnowledgeSnapshot, LocalBundle, Witness
+from ..core.records import CheckResult, DiagnosticIssue, KnowledgeSnapshot, LocalBundle, Witness, alignment_basis
 from .compliance import check_compliance
 from .equivalence import check_equivalence
 from .solver import STATUS_SAT, STATUS_UNSAT, Z3Solver
-
-
-def _alignment_basis(snapshot: Optional[KnowledgeSnapshot]) -> tuple:
-    """The identity of the symbols an alignment view belongs to.
-
-    Two snapshots with the same basis share their alignment view: the
-    local ids and the canonical ids did not change, so the view is
-    still valid and no model has to be called again.
-    """
-    if snapshot is None:
-        return ()
-    return (
-        tuple(concept.id for concept in snapshot.canonical_symbols),
-        tuple(
-            (record.local_id, record.canonical_id)
-            for record in snapshot.local_to_canonical
-        ),
-    )
 
 
 class Verifier:
@@ -62,6 +44,7 @@ class Verifier:
             timeout_ms=solver_timeout_ms,
             artifact_dir=self.artifact_dir,
             keep_smt2=bool(artifact_dir),
+            store=store,
         )
         #: the role A bundles the equivalence check compares against
         self.bundles_a: list = []
@@ -72,7 +55,8 @@ class Verifier:
         #: the parameter permutations of the alignment view
         self.argument_maps: dict = {}
         #: the identity of the symbols the alignment view belongs to
-        self._alignment_basis: tuple = ()
+        self._alignment_basis: str = ""
+        self._alignment_bundles: Optional[tuple] = None
         #: the M2 machinery that rebuilds the alignment view of a snapshot
         self.aligner: Optional[Any] = None
         self.external_items: dict = {}
@@ -82,6 +66,7 @@ class Verifier:
         mapping: dict,
         argument_maps: Optional[dict] = None,
         snapshot: Optional[KnowledgeSnapshot] = None,
+        bundles_b: Optional[Sequence[LocalBundle]] = None,
     ) -> None:
         """The alignment view of the independent formalisation.
 
@@ -91,7 +76,8 @@ class Verifier:
         """
         self.mapping = dict(mapping)
         self.argument_maps = dict(argument_maps or {})
-        self._alignment_basis = _alignment_basis(snapshot)
+        self._alignment_basis = alignment_basis(snapshot) if snapshot is not None else ""
+        self._alignment_bundles = tuple(bundles_b) if bundles_b is not None else None
 
     def alignment_for(
         self,
@@ -109,11 +95,11 @@ class Verifier:
         """
         if self.aligner is None:
             return self.mapping, self.argument_maps
-        if self._alignment_basis and _alignment_basis(snapshot) == self._alignment_basis:
+        independent = tuple(bundles_b if bundles_b is not None else self.bundles_b)
+        if (self._alignment_basis and alignment_basis(snapshot) == self._alignment_basis
+            and (self._alignment_bundles is None or self._alignment_bundles == independent)):
             return self.mapping, self.argument_maps
-        view = self.aligner(
-            snapshot, list(bundles_b if bundles_b is not None else self.bundles_b)
-        )
+        view = self.aligner(snapshot, independent)
         return (
             dict(getattr(view, "mapping", {}) or {}),
             dict(getattr(view, "argument_mappings", {}) or {}),

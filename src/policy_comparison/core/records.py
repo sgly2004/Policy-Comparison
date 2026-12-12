@@ -52,6 +52,22 @@ def content_hash(obj: Any) -> str:
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
 
 
+def alignment_basis(snapshot: "KnowledgeSnapshot") -> str:
+    """Inputs that can invalidate concept bindings independently of norm edits."""
+    return content_hash({
+        "concepts": [c.model_dump(mode="json", exclude={"revision"}) for c in snapshot.canonical_symbols],
+        "mappings": [m.model_dump(mode="json") for m in snapshot.local_to_canonical],
+        "definitions": [d.model_dump(mode="json") for d in snapshot.definitions],
+        "facts": [f.model_dump(mode="json") for f in snapshot.b_facts],
+        "relations": [r.model_dump(mode="json") for r in snapshot.relations],
+        "background_rules": [
+            rule.model_dump(mode="json")
+            for rule in (*snapshot.i_norms, *snapshot.e_norms, *snapshot.independent_norms)
+            if rule.kind is not RuleKind.NORM
+        ],
+    })
+
+
 def to_jsonable(obj: Any) -> Any:
     """The one serialisation contract of the whole system.
 

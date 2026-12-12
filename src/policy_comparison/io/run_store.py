@@ -507,26 +507,30 @@ class RunStore:
         because a re-run writes a new version and never overwrites the
         earlier one.
         """
+        prefix = kind + "/" + name
+        # Use the artifact primary key for exact and revision lookups.
+        # A run can contain many unrelated candidate/proof artifacts.
         with self._lock:
             rows = self.db.execute(
-                "SELECT artifact_id, path FROM artifacts WHERE kind = ?", (kind,)
+                """SELECT artifact_id, path, content_hash FROM artifacts
+                   WHERE artifact_id = ? OR (artifact_id >= ? AND artifact_id < ?)""",
+                (prefix, prefix + ".r", prefix + ".s"),
             ).fetchall()
-        prefix = kind + "/" + name
-        candidates = [
-            row
-            for row in rows
-            if row[0] == prefix or row[0].startswith(prefix + ".r")
-        ]
-        if not candidates:
-            return None
 
         def version(row) -> int:
-            suffix = row[0][len(prefix) :].lstrip(".r")
-            return int(suffix) if suffix.isdigit() else 1
+            if row[0] == prefix:
+                return 1
+            suffix = row[0][len(prefix) + 2:]
+            return int(suffix) if suffix.isdigit() else 0
 
-        path = sorted(candidates, key=version)[-1][1]
+        latest = max(rows, key=version, default=None)
+        if latest is None or not version(latest):
+            return None
         try:
-            return json.loads(Path(path).read_text(encoding="utf-8"))
+            payload = Path(latest[1]).read_text(encoding="utf-8")
+            if content_hash(payload) != latest[2]:
+                return None
+            return json.loads(payload)
         except (OSError, ValueError):
             return None
 

@@ -68,3 +68,39 @@ python -m policy_comparison.cli verify-run --run-dir /authorized/new-runs/NEW_RU
 本项目没有新增外部索引服务、调度平台或第二条流水线。上述 PASS 为对应工程证据，任何业务等价性、准确率与覆盖率仍由外部审查。
 
 回归命令为 `PYTHONPATH=src <local-python> -m pytest tests -o addopts='' -q --junitxml=<local-evidence>/regression-junit.xml`，270 通过、0 失败、0 跳过，exit 0。JUnit SHA-256 `f9faf598dd2c7bcbbe55cde1514c6a6651a0fc28e2a7eab637aee17a3cc3fccc`。对照脚本、历史向量、逐边变化、冻结清单与 JUnit 都保存在授权本地 `artifacts/local/perf14-audit.x1jjrh/`。
+
+## 第二轮整改
+
+冻结 18 条的候选边仍为 K0 1,495、B→A 1,425。成组请求覆盖全部 2,920 条边，实际组包 0.036 秒。276 个概念的语义输入身份均不同，此样本的工作量下降来自组内共用概念与证据。32 个请求包的 JSON 共 988,038 字符，逐边批次口径为 123 包、1,337,665 字符。较早 BGE 记录为 1,113 条、47 个真实新增判别批次。组包数和 JSON 字符数是离线计算量，实际模型 Token、响应长度、耗时和成本仍待测。此轮没有新增模型调用，向量冷热及检索墙钟边界见前表。
+
+| 阶段 | 逐边请求包 | 成组请求包 | 逐边 JSON 字符 | 成组 JSON 字符 |
+| --- | ---: | ---: | ---: | ---: |
+| K0 | 63 | 15 | 714,950 | 467,119 |
+| B→A | 60 | 17 | 622,715 | 520,919 |
+
+成组提案继续经过原引文、参数、作用域及数学核验。明确异义可阻止传递合并，逻辑互斥依旧走原数学门。未核验关系和备选绑定保留在已接入核验和 Optimizer 的待决记录。敏感性试算固定正式对齐，显式选择临时绑定和参数置换。同一目标的替代置换可改变 Z3 结果，正式映射仍由正式阶段发布。向量缓存按实际模型、本次配置、输入、维度和内容校验，原缓存目录保留。全局候选缓存身份包含实际保留预算。
+
+37 条历史关系提案均可回溯准确原文，34 条互斥、2 条包含、1 条等价。34 条在候选融合截断后移除，3 条未进入任何召回通道的候选并集。0 条属于旧冻结 K0 已验证同类关系，19 条可能关联既有查询。这些是审查对象。私有证据第二版保留两概念的定义、签名、作用域、引文、提案状态、候选路径和可能受影响的规则与查询。本地证据位于 `artifacts/local/perf14-r2/`，第二版审查包 SHA-256 `506b0599b1507948e97bcb8c7ed2b5b8493138cc1851873000ca56e02fe0f391`，脱敏索引 SHA-256 `6449333bc473912956ce7a9447d983a589555588dc94232e9b9c0e1dc18c0cc2`。
+
+用既有 253 个向量对照候选融合。按查询最大值归一化和加权秩融合均恢复 8 条 B→A 历史提案，同时分别只保留 81/83、82/83 个旧接受绑定。现行规则保留 83/83 绑定候选及 4/4 K0 合并边，因此保留现行融合。候选是否真正影响公式或业务结论交外审。离线对照 SHA-256 `383fd9aacec8069d80041c714b4d249737f71f7a6d63f573d1df90796be67145`。
+
+### GPU 独立环境
+
+Linux Python 3.11 环境已实测 `pip check` 通过、Torch 2.6.0+cu124 的 CUDA 可用、Transformers 5.14.1 可导入、Z3 4.13.4 的小算例返回 sat。暂存已提交源码后 CLI 和 `verify-run --help` 均返回 0，RunStore 校验合成产物 1/1 通过。带 1 条内部和 1 条外部合成条款的 CLI 冻结执行两次输出逐字一致，manifest hash `c75905308026acda1d86a0d2d8fc858dd9facfeab2b566dcdecae910e7ecdde4`。已安装依赖记录 SHA-256 `c0e5bf0b10e05fab6cbe0017be70d17d4ba9f9c157c07fb2bcb75321165164b4`。已建环境单独链接现有 Torch/CUDA 文件，并关闭全量继承，生产 BGE 环境保持原样。
+
+在新 Linux GPU 环境需要重建时，先在独立 Git 检出目录固定分支及 SHA，再执行下列命令。
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cu124 'torch==2.6.0+cu124'
+.venv/bin/python -m pip install -r requirements.lock 'transformers==5.14.1' 'PyYAML==6.0.2'
+.venv/bin/python -m pip check
+.venv/bin/python -c 'import torch, transformers, z3; assert torch.cuda.is_available(); print(torch.__version__, transformers.__version__, z3.get_version_string())'
+PYTHONPATH=src .venv/bin/python -m policy_comparison.cli --help
+```
+
+在授权清单范围内一次同步制度数据、需要复用的响应与证据至权限隔离的目录，再用前节 freeze/run/verify-run 命令。新配置设置 `encoder.device: cuda`、明确本地权重和向量缓存路径。对账 1,878 条（内规 745、外规 1,133）和原冻结 manifest 后，实际冷编码、新真实判别与正式启动分别按授权执行。Python 进程须验证网关的 DNS、TLS 与模型访问。
+
+### 正式运行排障记录
+
+A 版有 1,878 条终态，1,341 完整、285 部分完成、7 非规范、245 失败。旧日志的请求尝试包括 DNS 946 次、TLS 50 次、连接重置 7 次和超时 5 次。桌面安全客户端能通过应用访问检测，Codex 默认执行环境本轮仍无法解析企业网关。以获准的主机网络探测，DNS 通过，Python、系统 curl 和 macOS 信任校验均拒绝证书链。继续原正式运行前，需要可验证的企业访问路径与受信任的证书链。旧语义服务在 GPU 上返回 200，本机原端口无监听，独立临时直连隧道返回 200。恢复原运行时使用相同服务、原指纹与 writer 互斥，先补存量失败条款，再推进 M2。当前没有恢复正式运行或使用新配置写入原目录。

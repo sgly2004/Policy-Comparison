@@ -384,7 +384,9 @@ class Reconciler:
                 equivalences[(b, a)] = judgement
                 continue
             # everything else is a candidate relation, not a merge
-            if judgement.reason == DEFERRED:
+            if judgement.relation == "distinct" or (
+                judgement.relation == "unknown" and judgement.reason == DEFERRED
+            ):
                 result.pending.append(self._pending(left, right, judgement, "unknown", judgement.reason))
                 continue
             verdict = self._computed_relation(left, right)
@@ -761,9 +763,11 @@ class Reconciler:
                 judgement = by_pair.get((a, b)) or by_pair.get((b, a))
                 if judgement is None:
                     continue
-                if judgement.relation == "disjoint":
+                if judgement.relation == "disjoint" or (
+                    judgement.relation == "distinct" and judgement.evidence_verified
+                ):
                     return (
-                        "the cluster contains a disjoint pair ("
+                        f"the cluster contains a {judgement.relation} pair ("
                         + a
                         + ", "
                         + b

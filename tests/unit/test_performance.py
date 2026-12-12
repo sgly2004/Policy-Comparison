@@ -193,3 +193,94 @@ def test_global_candidate_cache_distinguishes_k0_and_alignment_limits(tmp_path):
     assert len(build.candidates["1"]) == 2
     assert len(align.candidates["1"]) == 1
     assert build.stats["identity"] != align.stats["identity"]
+
+
+def test_grouped_binding_restarts_from_disk_and_scope_change_invalidates(tmp_path):
+    from policy_comparison.canonicalize.judge import RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.canonicalize.service import Canonicalizer
+    from policy_comparison.core.records import LocalBundle
+    from policy_comparison.core.types import BOOL_TYPE, ParamSpec, Side, Signature, SourceRef
+
+    quote = "the authority approves the application"
+    source = SourceRef(doc_id="fixture", item_id="b", quote=quote)
+    b = concept("b", "approval").model_copy(update={
+        "role": "B", "scope": "internal",
+        "signature": Signature(params=(ParamSpec(name="file", type=BOOL_TYPE),
+                                       ParamSpec(name="authority", type=BOOL_TYPE))),
+        "source_refs": (source,),
+    })
+    a = CanonicalConcept(
+        id="K:a", kind=ConceptKind.PREDICATE, name="approval", scope="internal",
+        signature=Signature(params=(ParamSpec(name="purchaser", type=BOOL_TYPE),
+                                    ParamSpec(name="application", type=BOOL_TYPE))),
+        source_refs=(source,),
+    )
+    snapshot = KnowledgeSnapshot(canonical_symbols=(a,))
+    bundle = LocalBundle(item_id="b", role="B", side=Side.INTERNAL, status="complete", concepts=(b,))
+    expected = {"file": "application", "authority": "purchaser"}
+
+    class GroupReply:
+        calls = 0
+
+        def chat(self, messages, **kwargs):
+            self.calls += 1
+            return {"parsed": {"groups": [{"representative": "K:a", "members": [
+                {"id": "b", "evidence_quote": quote, "argument_mapping": expected}
+            ]}]}}
+
+    reply = GroupReply()
+
+    def canonicalizer(store):
+        judge = RelationJudge(reply)
+        judge.grouped = True
+        model = ControlledVectors(EncoderSettings(), tmp_path / "vectors")
+        return Canonicalizer(generator=CandidateGenerator(semantic_client=model, store=store),
+                             judge=judge, reconciler=Reconciler(), store=store)
+
+    directory = tmp_path / "run"
+    store = RunStore(directory, fingerprint=Fingerprint(), run_id="perf-bindings")
+    alignment = canonicalizer(store).extend_readonly(snapshot, [bundle])
+    assert alignment.mapping == {"b": "K:a"}
+    assert alignment.argument_mappings == {"b": expected}
+    assert alignment.evidence["b"][0]["quote"] == quote
+    store.close()
+
+    restarted = RunStore(directory, create=False)
+    service = canonicalizer(restarted)
+    again = service.extend_readonly(snapshot, [bundle], publish=False)
+    assert again.stats["reused"] and again.argument_mappings == alignment.argument_mappings
+    assert reply.calls == 1
+    changed = snapshot.model_copy(update={"canonical_symbols": (a.model_copy(update={"scope": "other"}),)})
+    invalidated = service.extend_readonly(changed, [bundle], publish=False)
+    assert invalidated.mapping == {"b": None} and reply.calls == 2
+    assert restarted.read_artifact("alignment", "alignment.json")["snapshot_hash"] == snapshot.hash()
+    restarted.close()
+
+
+def test_grouped_distinct_meanings_block_transitive_merge_without_asserting_disjoint():
+    from policy_comparison.canonicalize.judge import RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.core.types import SourceRef
+
+    quote = "the two duties are defined separately"
+    choices = {key: concept(key, "authority").model_copy(update={
+        "source_refs": (SourceRef(doc_id="fixture", item_id=key, quote=quote),)
+    }) for key in ("a", "b", "c")}
+
+    class GroupReply:
+        def chat(self, messages, **kwargs):
+            return {"parsed": {
+                "groups": [{"representative": "b", "members": [
+                    {"id": "a", "evidence_quote": quote}, {"id": "c", "evidence_quote": quote},
+                ]}],
+                "conflicts": [{"a": "a", "b": "c", "kind": "distinct", "evidence_quote": quote}],
+            }}
+
+    judge = RelationJudge(GroupReply())
+    judge.grouped = True
+    out = judge.judge([[("a", "b"), ("b", "c")], [("a", "c")]], choices, {})
+    assert {row.relation for row in out} == {"equivalent", "distinct"}
+    result = Reconciler().reconcile(out, choices)
+    assert len(result.merges) == 3
+    assert all(relation.kind.value != "disjoint" for relation in result.relations)

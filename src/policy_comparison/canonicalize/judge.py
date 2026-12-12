@@ -65,7 +65,7 @@ JUDGE_SYSTEM = """你是业务概念关系判定器。你看到一组候选概�
 }"""
 
 
-GROUP_PROMPT_VERSION = "pc-judge-groups/1"
+GROUP_PROMPT_VERSION = "pc-judge-groups/2"
 GROUP_INPUT_BUDGET = 32_000
 
 DEFERRED = "candidate retained for evidence-driven investigation"
@@ -73,9 +73,9 @@ DEFERRED = "candidate retained for evidence-driven investigation"
 GROUP_SYSTEM = """在给定语义邻域中识别有原文证据支持的无条件等价概念组。
 只输出 JSON，格式为 {"groups":[{"representative":"id","members":[{"id":"id",
 "argument_mapping":{"成员参数":"代表参数"},"evidence_quote":"准确原文","reason":"依据"}]}],
-"conflicts":[{"a":"id","b":"id","evidence_quote":"准确原文","reason":"互斥或异义证据"}]}。
+"conflicts":[{"a":"id","b":"id","kind":"distinct|disjoint","evidence_quote":"准确原文","reason":"依据"}]}。
 成员与代表必须是一条 candidate_pairs 候选边；不得通过名称或描述相同推断等价。
-作用域、角色、参数含义、单位和同名异义必须检查。一个组内若有矛盾，报告冲突。
+作用域、角色、参数含义、单位和同名异义必须检查。两个概念含义不同用 distinct，明确不能同时成立才用 disjoint。
 只输出有证据的等价和冲突；其他包含、蕴含与未决边由后续受影响的核验调查。"""
 
 
@@ -320,7 +320,7 @@ class RelationJudge:
                     evidence_verified=verified, cluster=identity,
                 )
                 old = decisions.get(key)
-                if old is None or (verified and (not old.evidence_verified or relation == "disjoint")):
+                if old is None or (verified and (not old.evidence_verified or relation in {"distinct", "disjoint"})):
                     decisions[key] = proposal
 
             groups = response.get("groups")
@@ -334,7 +334,9 @@ class RelationJudge:
             conflicts = response.get("conflicts")
             for conflict in conflicts if isinstance(conflicts, list) else ():
                 if isinstance(conflict, dict):
-                    add(conflict.get("a"), conflict.get("b"), conflict, "disjoint")
+                    kind = conflict.get("kind")
+                    if kind in ("distinct", "disjoint"):
+                        add(conflict.get("a"), conflict.get("b"), conflict, kind)
             if self.store is not None:
                 self.store.write_artifact("judge", "group." + identity + ".json", {
                     "members": members, "edges": edges,

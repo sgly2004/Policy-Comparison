@@ -1601,3 +1601,41 @@ def test_a_diagnosed_formalisation_error_is_not_postponed_by_the_analysis():
     assert schedule[0]["action"] != "defer"
     assert issue.id in [entry["issue_id"] for entry in schedule]
     assert issue.id in [entry.id for entry in queue]
+
+
+def test_sensitivity_applies_a_new_permutation_to_the_same_bound_symbol():
+    from policy_comparison.core.records import LocalConcept
+
+    signature = Signature(params=(ParamSpec(name="x", type=ENTITY), ParamSpec(name="y", type=ENTITY)))
+    approved = _concept("K:approve", "审批").model_copy(update={"signature": signature})
+    independent = LocalConcept(
+        local_id="i1|B|c0", item_id="i1", role="B", kind=ConceptKind.PREDICATE,
+        name="审批", signature=signature,
+    )
+    binders = (Binder(name="x", type=ENTITY), Binder(name="y", type=ENTITY))
+    rule_a = _rule("i1|A|r0", side=Side.INTERNAL, activation=_true(),
+                   consequent=_apply(approved.id, _var("x"), _var("y"))).model_copy(update={"binders": binders})
+    rule_b = _rule("i1|B|r0", side=Side.INTERNAL, activation=_true(),
+                   consequent=_apply(independent.local_id, _var("x"), _var("y"))).model_copy(update={"binders": binders})
+    bundle_a = LocalBundle(item_id="i1", side=Side.INTERNAL, role="A", status="complete", rules=(rule_a,))
+    bundle_b = LocalBundle(item_id="i1", side=Side.INTERNAL, role="B", status="complete",
+                           concepts=(independent,), rules=(rule_b,))
+    snapshot = _snapshot(concepts=(approved,), i_norms=(rule_a,))
+    verifier = Verifier()
+    verifier.set_role_a([bundle_a])
+    mapping = {independent.local_id: approved.id}
+    maps = {independent.local_id: {"x": "x", "y": "y"}}
+    verifier.set_alignment(mapping, maps, snapshot, [bundle_b])
+    baseline = verifier.check_equivalence(snapshot, [bundle_b], mapping=mapping, argument_maps=maps)
+    assert baseline[0].disposition == "equivalent"
+
+    sensitivity = SensitivityAnalyzer()
+    trial = sensitivity._trial_verifier(verifier, "fidelity", snapshot)
+    results, error = sensitivity._solve(
+        snapshot, baseline, trial, "fidelity",
+        {independent.local_id: (approved.id, {"x": "y", "y": "x"})},
+    )
+    assert not error
+    assert results[baseline[0].query_id].disposition != "equivalent"
+    assert trial.solver.calls > 0
+    assert verifier.argument_maps == maps

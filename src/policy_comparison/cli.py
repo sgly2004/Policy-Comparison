@@ -76,7 +76,7 @@ def _source_state() -> dict:
 
 def _fingerprint(config: RunConfig) -> Fingerprint:
     from .formalize.prompts import prompt_hash
-    from .canonicalize.judge import JUDGE_PROMPT_VERSION, GROUP_PROMPT_VERSION
+    from .canonicalize.judge import JUDGE_PROMPT_VERSION, REPRESENTATIVE_PROMPT_VERSION
     from .canonicalize.embedding import encoder_identity
 
     state = _source_state()
@@ -86,7 +86,7 @@ def _fingerprint(config: RunConfig) -> Fingerprint:
         input_manifest_hash="",
         config_hash=content_hash(config.model_dump(mode="json")),
         model_ids=(config.role_a.model_name, config.role_b.model_name, config.judge.model_name),
-        prompt_hashes=(prompt_hash(), GROUP_PROMPT_VERSION if config.encoder.backend == "global" else JUDGE_PROMPT_VERSION),
+        prompt_hashes=(prompt_hash(), REPRESENTATIVE_PROMPT_VERSION if config.encoder.backend == "global" else JUDGE_PROMPT_VERSION),
         schema_version="pc-logic/2.1",
         encoder=encoder_identity(config.encoder),
         split=config.name,

@@ -202,10 +202,10 @@ class CandidateGenerator:
 
     # -- public ---------------------------------------------------------
 
-    def build(self, symbols: Sequence[LocalConcept], *, queries=None, documents=None) -> CandidateSet:
+    def build(self, symbols: Sequence[LocalConcept], *, queries=None, documents=None, require_cached=False) -> CandidateSet:
         if self.global_retrieval:
             return self._build_global(symbols, queries if queries is not None else symbols,
-                                      documents if documents is not None else symbols)
+                                      documents if documents is not None else symbols, require_cached=require_cached)
         return self._build_legacy(symbols)
 
     def _build_legacy(self, symbols: Sequence[LocalConcept]) -> CandidateSet:
@@ -365,7 +365,7 @@ class CandidateGenerator:
         }
         return result
 
-    def _build_global(self, symbols, queries, documents) -> CandidateSet:
+    def _build_global(self, symbols, queries, documents, *, require_cached=False) -> CandidateSet:
         """Use the global corpus for BM25 and cosine, with B→canonical alignment."""
         started = time.perf_counter()
         by_id = {c.local_id: c for c in symbols}
@@ -394,6 +394,9 @@ class CandidateGenerator:
                 },
                 stats={**cached["stats"], "reused": True, "elapsed_s": time.perf_counter() - started},
             )
+
+        if require_cached:
+            raise SemanticServiceUnavailable("the inherited global candidate artifact failed identity verification")
 
         pairs: dict = {}
         channels: dict = {}

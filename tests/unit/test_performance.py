@@ -284,3 +284,100 @@ def test_grouped_distinct_meanings_block_transitive_merge_without_asserting_disj
     result = Reconciler().reconcile(out, choices)
     assert len(result.merges) == 3
     assert all(relation.kind.value != "disjoint" for relation in result.relations)
+
+
+def test_representative_round_eliminates_three_future_judgements():
+    import json
+
+    from policy_comparison.canonicalize.candidates import Candidate, CandidateSet
+    from policy_comparison.canonicalize.judge import RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.core.types import SourceRef
+
+    quote = "same evidenced duty"
+    concepts = {
+        key: concept(key, key).model_copy(update={
+            "source_refs": (SourceRef(doc_id="d", item_id=key, quote=quote),),
+        })
+        for key in "abcde"
+    }
+    raw = [("a", "b"), *((source,target) for source in "ab" for target in "cde")]
+    candidates = CandidateSet(candidates={key:[] for key in concepts}, symbols=list(concepts.values()))
+    for a,b in raw:
+        candidates.candidates[a].append(Candidate(a,b,scores={"semantic_name":1.0}))
+
+    class Client:
+        requests = []
+
+        def chat(self, messages, **kwargs):
+            pairs = json.loads(messages[-1]["content"])["candidate_pairs"]
+            self.requests.append(pairs)
+            if pairs == [["a","b"]]:
+                return {"parsed":{"groups":[{"representative":"b","members":[{"id":"a","evidence_quote":quote}]}]}}
+            return {"parsed":{}}
+
+    reconciler = Reconciler()
+    reconciler.begin(concepts)
+    client = Client()
+    _, stats = RelationJudge(client).iterate(candidates,concepts,{},reconciler)
+    representative = reconciler.union.find("a")
+    assert client.requests[0] == [["a","b"]]
+    assert client.requests[1] == [sorted((representative,k)) for k in "cde"]
+    assert len(client.requests) == 2
+    assert stats["duplicate_judgements_eliminated"] == 3
+    assert sum(map(len,candidates.candidates.values())) == 7
+    assert stats["sent_edges"] == 4
+
+
+def test_representative_parameter_paths_compose_and_reject_conflicting_cycle():
+    from policy_comparison.canonicalize.judge import Judgement
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.core.types import BOOL_TYPE, ParamSpec, Signature
+
+    params = {"a":("x","y"),"b":("u","v"),"c":("i","j")}
+    concepts = {local:concept(local,local).model_copy(update={"signature":Signature(
+        params=tuple(ParamSpec(name=p,type=BOOL_TYPE) for p in pair))})
+        for local,pair in params.items()}
+    def proposal(a,b,mapping):
+        return Judgement(a,b,"equivalent",argument_mapping=mapping,evidence_verified=True)
+
+    reconciler = Reconciler()
+    reconciler.begin(concepts)
+    assert len(reconciler.apply([proposal("a","b",{"x":"v","y":"u"})])) == 1
+    assert len(reconciler.apply([proposal("b","c",{"u":"i","v":"j"})])) == 1
+    assert reconciler.apply([proposal("a","c",{"x":"i","y":"j"})]) == []
+    result = reconciler.finish()
+    assert len(result.merges) == 1
+    assert result.merges[0].argument_mappings["a"] == {"x":"j","y":"i"}
+    assert "existing equivalence path" in result.rejected[-1]["reason"]
+
+
+def test_iterative_alignment_keeps_two_accepted_competitors_unbound(tmp_path):
+    from policy_comparison.canonicalize.judge import RelationJudge
+    from policy_comparison.canonicalize.reconcile import Reconciler
+    from policy_comparison.canonicalize.service import Canonicalizer
+    from policy_comparison.core.records import LocalBundle
+    from policy_comparison.core.types import Side, SourceRef
+
+    ref = SourceRef(doc_id="fixture",item_id="b", quote="same evidenced duty")
+    local = concept("b","approval").model_copy(update={"role":"B","source_refs":(ref,)})
+    snapshot = KnowledgeSnapshot(canonical_symbols=tuple(
+        CanonicalConcept(id=key,kind=ConceptKind.PREDICATE,name="approval",source_refs=(ref,))
+        for key in ("K:one","K:two")
+    ))
+    bundle = LocalBundle(item_id="b",role="B",side=Side.INTERNAL,status="complete",concepts=(local,))
+
+    class Client:
+        def chat(self, messages, **kwargs):
+            return {"parsed":{"groups":[{"representative":"b","members":[{"id":key,"evidence_quote":ref.quote}
+                         for key in ("K:one","K:two")]}]}}
+
+    judge = RelationJudge(Client())
+    judge.iterative = True
+    model = ControlledVectors(EncoderSettings(),tmp_path)
+    service = Canonicalizer(generator=CandidateGenerator(semantic_client=model),
+                            judge=judge,reconciler=Reconciler())
+    alignment = service.extend_readonly(snapshot,[bundle])
+    assert alignment.mapping == {"b":None}
+    assert {value["canonical_id"] for value in alignment.pending[0].candidate_interpretations} == {"K:one","K:two"}
+    assert len(snapshot.canonical_symbols) == 2

@@ -712,6 +712,7 @@ class Pipeline:
             store=self.store,
         )
         judge.grouped = generator.global_retrieval
+        judge.iterative = generator.global_retrieval
         reconciler = Reconciler(store=self.store)
         canonicalizer = Canonicalizer(
             generator=generator,
@@ -912,6 +913,57 @@ class Pipeline:
             "snapshot": snapshot.hash() if snapshot else "",
         }
 
+    def _candidate_hypotheses(self, snapshot, issues):
+        """Materialize retained neighbors only when a verifier issue connects them."""
+        from .canonicalize.reconcile import scope_conflict, signature_compatible
+        from .core.records import PendingSemantic
+        from .core.rewrite import rule_symbol_refs
+
+        identity = (self.snapshot_k0.provenance.get("candidate_stats",{}).get("identity")
+                    if self.snapshot_k0 else None)
+        if not identity or not issues:
+            return []
+        payload = self.store.read_artifact("candidates", identity + ".json")
+        if payload is None:
+            return []
+        rules = {r.rule_id:r for r in (*snapshot.i_norms,*snapshot.e_norms,*snapshot.unsupported_norms)}
+        linked = {}
+        for issue in issues:
+            symbols = set(issue.symbol_ids)
+            for rule_id in issue.rule_ids:
+                rule = rules.get(rule_id)
+                if rule:
+                    symbols.update(rule_symbol_refs(rule))
+            for a in symbols:
+                linked.setdefault(a,set()).update(symbols-{a})
+        canonical = {c.id:c for c in snapshot.canonical_symbols}
+        local_to_current = {m.local_id:m.canonical_id for m in snapshot.local_to_canonical}
+        already = {tuple(sorted(p.symbol_ids)) for p in snapshot.pending_semantics if len(p.symbol_ids)==2}
+        out = []
+        for source, rows in payload["candidates"].items():
+            lhs = local_to_current.get(source)
+            if lhs not in linked or lhs not in canonical:
+                continue
+            for row in rows:
+                rhs = local_to_current.get(row["target_local_id"])
+                if rhs not in linked[lhs] or rhs not in canonical or not row["kind_compatible"]:
+                    continue
+                key = tuple(sorted((lhs,rhs)))
+                if key in already:
+                    continue
+                left, right = canonical[key[0]],canonical[key[1]]
+                if scope_conflict(left,right) or not signature_compatible(left.signature,right.signature):
+                    continue
+                already.add(key)
+                out.append(PendingSemantic(
+                    id="pend:candidate:"+content_hash(key)[:20], kind="equivalent", symbol_ids=key,
+                    candidate_interpretations=({"kind":"equivalent","lhs":key[0],"rhs":key[1],
+                                                "reason":"unconfirmed retrieval hypothesis"},),
+                    evidence=tuple(dict.fromkeys((*left.source_refs,*right.source_refs))),
+                    depends_on=("candidates/"+identity+".json",),
+                ))
+        return out
+
     def stage_optimize(self, phase: str) -> dict:
         from .optimize.service import Optimizer
         from .optimize.sensitivity import SensitivityAnalyzer
@@ -946,13 +998,14 @@ class Pipeline:
             store=self.store,
         )
         pending_bindings = self.alignment.pending if self.alignment and phase == "fidelity" else ()
+        supplemental_pending = [*pending_bindings, *self._candidate_hypotheses(snapshot, issues)]
         outcomes = sensitivity.analyse(
             snapshot,
             snapshot.pending_semantics,
             previous,
             verifier=verifier,
             phase=phase,
-            alignment_pending=pending_bindings,
+            alignment_pending=supplemental_pending,
         )
         self.sensitivity_outcomes.extend(outcomes)
         new_snapshot, decisions, checks = optimizer.run_round(
@@ -963,7 +1016,7 @@ class Pipeline:
             verifier=verifier,
             sensitivity=outcomes,
             previous_results=previous,
-            alignment_pending=pending_bindings,
+            alignment_pending=supplemental_pending,
         )
         self.patches.extend(decisions)
         self.rounds.extend(checks)

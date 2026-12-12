@@ -22,7 +22,9 @@ else stays a pending semantic.
 """
 from __future__ import annotations
 
+import heapq
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional, Sequence
@@ -66,6 +68,7 @@ JUDGE_SYSTEM = """你是业务概念关系判定器。你看到一组候选概�
 
 
 GROUP_PROMPT_VERSION = "pc-judge-groups/2"
+REPRESENTATIVE_PROMPT_VERSION = "pc-judge-representatives/1"
 GROUP_INPUT_BUDGET = 32_000
 
 DEFERRED = "candidate retained for evidence-driven investigation"
@@ -244,6 +247,7 @@ class RelationJudge:
         self.store = store
         self.batches: list = []
         self.grouped = False
+        self.iterative = False
 
     def judge(
         self,
@@ -287,63 +291,7 @@ class RelationJudge:
             return []
 
         def classify(group):
-            members, edges = group
-            payload = {"concepts": [blocks[i] for i in members], "candidate_pairs": edges}
-            identity = content_hash(payload)
-            result = self.client.chat(
-                [{"role": "system", "content": GROUP_SYSTEM},
-                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                temperature=0.0, schema=GROUP_PROMPT_VERSION, subject="judge.group." + identity[:20],
-            )
-            response = result.get("parsed")
-            response = response if isinstance(response, dict) else {}
-            declared = set(edges)
-            decisions = {}
-
-            def add(a, b, item, relation):
-                if not isinstance(a, str) or not isinstance(b, str) or a == b:
-                    return
-                key = tuple(sorted((a, b)))
-                if key not in declared:
-                    return
-                quote = str(item.get("evidence_quote") or "")
-                verified = self._verify_quote(quote, [concepts[a], concepts[b]], exact=True)
-                mapping = item.get("argument_mapping")
-                mapping = mapping if isinstance(mapping, dict) else {}
-                if not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
-                    return
-                proposal = Judgement(
-                    a=a, b=b, relation=relation,
-                    direction=str(item.get("direction") or "symmetric"),
-                    guard=str(item.get("guard") or ""), argument_mapping=mapping,
-                    evidence_quote=quote, reason=str(item.get("reason") or ""),
-                    evidence_verified=verified, cluster=identity,
-                )
-                old = decisions.get(key)
-                if old is None or (verified and (not old.evidence_verified or relation in {"distinct", "disjoint"})):
-                    decisions[key] = proposal
-
-            groups = response.get("groups")
-            for cluster in groups if isinstance(groups, list) else ():
-                if not isinstance(cluster, dict):
-                    continue
-                members_out = cluster.get("members")
-                for member in members_out if isinstance(members_out, list) else ():
-                    if isinstance(member, dict):
-                        add(member.get("id"), cluster.get("representative"), member, "equivalent")
-            conflicts = response.get("conflicts")
-            for conflict in conflicts if isinstance(conflicts, list) else ():
-                if isinstance(conflict, dict):
-                    kind = conflict.get("kind")
-                    if kind in ("distinct", "disjoint"):
-                        add(conflict.get("a"), conflict.get("b"), conflict, kind)
-            if self.store is not None:
-                self.store.write_artifact("judge", "group." + identity + ".json", {
-                    "members": members, "edges": edges,
-                    "judgements": [j.to_dict() for j in decisions.values()],
-                    "replayed": bool(result.get("replayed")), "usage": result.get("usage", {}),
-                })
-            return decisions, result
+            return self._classify_group(group, blocks, concepts, GROUP_PROMPT_VERSION)
 
         with ThreadPoolExecutor(max_workers=max(1, min(4, len(groups)))) as executor:
             results = list(executor.map(classify, groups))
@@ -379,6 +327,262 @@ class RelationJudge:
                 "elapsed_s": time.perf_counter() - started,
             })
         return out
+
+    def _classify_group(self, group, blocks, concepts, schema):
+        members, edges = group
+        payload = {"concepts": [blocks[i] for i in members], "candidate_pairs": edges}
+        identity = content_hash(payload)
+        result = self.client.chat(
+            [{"role": "system", "content": GROUP_SYSTEM},
+             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+            temperature=0.0, schema=schema, subject="judge.group." + identity[:20],
+        )
+        decisions = self.group_proposals(edges, concepts, result.get("parsed"), identity)
+        if self.store is not None:
+            self.store.write_artifact("judge", "group." + identity + ".json", {
+                "members": members, "edges": edges,
+                "judgements": [j.to_dict() for j in decisions.values()],
+                "replayed": bool(result.get("replayed")), "usage": result.get("usage", {}),
+            })
+        return decisions, result
+
+
+    def group_proposals(self, edges, concepts, response, identity):
+        """Validate grouped output against the actual requested edges and evidence."""
+        response = response if isinstance(response, dict) else {}
+        declared = set(edges)
+        decisions = {}
+
+        def add(a, b, item, relation):
+            if not isinstance(a, str) or not isinstance(b, str) or a == b:
+                return
+            key = tuple(sorted((a, b)))
+            if key not in declared:
+                return
+            quote = str(item.get("evidence_quote") or "")
+            verified = self._verify_quote(quote, [concepts[a], concepts[b]], exact=True)
+            mapping = item.get("argument_mapping")
+            mapping = mapping if isinstance(mapping, dict) else {}
+            if not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+                return
+            proposal = Judgement(
+                a=a, b=b, relation=relation,
+                direction=str(item.get("direction") or "symmetric"),
+                guard=str(item.get("guard") or ""), argument_mapping=mapping,
+                evidence_quote=quote, reason=str(item.get("reason") or ""),
+                evidence_verified=verified, cluster=identity,
+            )
+            old = decisions.get(key)
+            if old is None or (verified and (not old.evidence_verified or relation in {"distinct", "disjoint"})):
+                decisions[key] = proposal
+
+        groups = response.get("groups")
+        for cluster in groups if isinstance(groups, list) else ():
+            if not isinstance(cluster, dict):
+                continue
+            members_out = cluster.get("members")
+            for member in members_out if isinstance(members_out, list) else ():
+                if isinstance(member, dict):
+                    add(member.get("id"), cluster.get("representative"), member, "equivalent")
+        conflicts = response.get("conflicts")
+        for conflict in conflicts if isinstance(conflicts, list) else ():
+            if isinstance(conflict, dict):
+                kind = conflict.get("kind")
+                if kind in ("distinct", "disjoint"):
+                    add(conflict.get("a"), conflict.get("b"), conflict, kind)
+        return decisions
+
+    def iterate(self, candidates, concepts, texts, reconciler, *, inherited=(), sources=None,
+                settle=None, section="K0"):
+        """Send disjoint neighborhoods of the current representatives one round at a time."""
+        started = time.perf_counter()
+        adjacency = {k: {} for k in concepts}
+        strong = set()
+        for source, entries in candidates.candidates.items():
+            for row in entries:
+                target, score = row.target_local_id, row.fused()
+                if not row.kind_compatible or score <= 0 or source == target:
+                    continue
+                if sources is not None and (source not in sources or target in sources):
+                    continue
+                score = max(score, adjacency[source].get(target, 0))
+                adjacency[source][target] = adjacency[target][source] = score
+                key = tuple(sorted((source, target)))
+                if row.same_name or {"lexical_definition", "semantic_definition"} <= row.scores.keys():
+                    strong.add(key)
+
+        initial_edges = sum(map(len, adjacency.values())) // 2
+        remaining = initial_edges
+        inspected, attempted, blocks, sizes = set(), set(), {}, {}
+        priorities = []
+        versions = {}
+        counters = {"original_edges": initial_edges, "new_batches": 0, "replayed_batches": 0,
+                    "new_prompt_tokens": 0, "new_completion_tokens": 0, "replayed_prompt_tokens": 0,
+                    "replayed_completion_tokens": 0, "concept_rows_sent": 0, "new_concept_rows": 0,
+                    "inherited_proposals": len(inherited), "inherited_edges_inspected": 0,
+                    "duplicate_judgements_eliminated": 0, "internal_edges_resolved": 0,
+                    "sent_edges": 0, "settled_bindings": 0, "rounds": 0}
+
+        def remove(a, b):
+            nonlocal remaining
+            if b in adjacency[a]:
+                del adjacency[a][b]
+                del adjacency[b][a]
+                remaining -= 1
+
+        def contract(keep, drop, changed):
+            nonlocal remaining
+            if drop in adjacency[keep]:
+                remove(keep, drop)
+                counters["internal_edges_resolved"] += 1
+            for other, score in list(adjacency[drop].items()):
+                key = tuple(sorted((keep, other)))
+                provenance = tuple(sorted((drop, other)))
+                old = adjacency[keep].get(other)
+                remove(drop, other)
+                if old is not None or key in attempted:
+                    counters["duplicate_judgements_eliminated"] += 1
+                if old is not None or key not in attempted:
+                    remaining += old is None
+                    adjacency[keep][other] = adjacency[other][keep] = max(old or 0, score)
+                    if provenance in strong:
+                        strong.add(key)
+                changed.add(other)
+            if drop in inspected:
+                inspected.add(keep)
+            changed.update((keep, drop))
+
+        def refresh(nodes):
+            keys = {tuple(sorted((a, b))) for a in nodes for b in adjacency[a]}
+            for key in keys:
+                a, b = key
+                d = len(adjacency[a].keys() & adjacency[b].keys())
+                serial = versions.get(key, 0) + 1
+                versions[key] = serial
+                heapq.heappush(priorities, (-adjacency[a][b] * (1+d), a, b, serial, d))
+            if len(priorities) > max(1024, 3 * remaining):
+                priorities[:] = [entry for entry in priorities
+                                 if entry[2] in adjacency[entry[1]]
+                                 and versions[(entry[1],entry[2])] == entry[3]]
+                heapq.heapify(priorities)
+
+        def eligible(a, b, overlap):
+            return (a not in inspected or b not in inspected or overlap > 0
+                    or (a,b) in strong)
+
+        def block(local_id):
+            if local_id not in blocks:
+                concept = concepts[local_id]
+                row = _concept_block(concept, texts)
+                row["role"] = concept.role
+                row["signature"] = concept.signature.model_dump(mode="json") if concept.signature else None
+                row["evidence_quotes"] = list(dict.fromkeys(row["evidence_quotes"]))
+                blocks[local_id] = row
+                sizes[local_id] = len(json.dumps(row, ensure_ascii=False)) + 2
+            return sizes[local_id]
+
+        if inherited:
+            for j in inherited:
+                key = tuple(sorted((j.a,j.b)))
+                if j.b in adjacency.get(j.a,{}) and j.evidence_verified and not j.guard:
+                    remove(j.a,j.b)
+                    attempted.add(key)
+                    inspected.update(key)
+                    counters["inherited_edges_inspected"] += 1
+            for keep, drop in reconciler.apply(inherited):
+                contract(keep, drop, set())
+
+        refresh(adjacency)
+        decisions = list(inherited)
+        while priorities:
+            jobs, occupied, skipped = [], set(), []
+            while priorities and len(jobs) < 4:
+                entry = heapq.heappop(priorities)
+                _, a, b, serial, d = entry
+                if b not in adjacency[a] or versions[(a,b)] != serial or (a,b) in attempted:
+                    continue
+                if a in occupied or b in occupied:
+                    skipped.append(entry)
+                    continue
+                if not eligible(a,b,d):
+                    continue
+                anchor = (a if a in sources else b) if sources is not None else a
+                anchors = (anchor,) if sources is not None else (a,b)
+                neighbors = []
+                for src in anchors:
+                    for dst, sim in adjacency[src].items():
+                        pair = tuple(sorted((src,dst)))
+                        if pair == (a,b) or dst in occupied or pair in attempted:
+                            continue
+                        overlap = len(adjacency[src].keys() & adjacency[dst].keys())
+                        if (sources is not None or (eligible(*pair,overlap) and 2*overlap >= d)):
+                            neighbors.append((-sim*(1+overlap),pair))
+                members, edges = {a,b}, [(a,b)]
+                size = 64 + block(a) + block(b) + len(json.dumps((a,b),ensure_ascii=False))+2
+                for _, pair in sorted(set(neighbors)):
+                    fresh = set(pair) - members
+                    added = sum(block(k) for k in fresh) + len(json.dumps(pair,ensure_ascii=False))+2
+                    if len(members)+len(fresh) <= self.cluster_size and size+added <= GROUP_INPUT_BUDGET:
+                        members.update(fresh)
+                        edges.append(pair)
+                        size += added
+                jobs.append((sorted(members),sorted(edges)))
+                occupied.update(members)
+            for entry in skipped:
+                heapq.heappush(priorities,entry)
+            if not jobs:
+                break
+
+            def classify(job):
+                return self._classify_group(job, blocks, concepts, REPRESENTATIVE_PROMPT_VERSION)
+
+            with ThreadPoolExecutor(max_workers=len(jobs)) as executor:
+                completed = list(executor.map(classify,jobs))
+            current, changed = [], set()
+            for (members, edges), (proposals,result) in zip(jobs,completed):
+                mode = "replayed" if result.get("replayed") else "new"
+                counters[mode+"_batches"] += 1
+                for field in ("prompt_tokens","completion_tokens"):
+                    counters[mode+"_"+field] += int(result.get("usage",{}).get(field) or 0)
+                counters["concept_rows_sent"] += len(members)
+                if mode == "new":
+                    counters["new_concept_rows"] += len(members)
+                counters["sent_edges"] += len(edges)
+                inspected.update(members)
+                for a,b in edges:
+                    attempted.add((a,b))
+                    remove(a,b)
+                    changed.update((a,b))
+                current.extend(proposals.values())
+                if settle is not None:
+                    source = next(node for node in members if node in sources)
+                    if settle(source, current, set(adjacency[source])):
+                        counters["settled_bindings"] += 1
+                        for other in list(adjacency[source]):
+                            remove(source,other)
+                            changed.add(other)
+            decisions.extend(current)
+            if reconciler is not None:
+                for keep,drop in reconciler.apply(current):
+                    contract(keep,drop,changed)
+            refresh(changed)
+            counters["rounds"] += 1
+            counters["representatives"] = len(reconciler.members) if reconciler is not None else len(concepts)
+            counters["remaining_edges"] = remaining
+            if self.store is not None:
+                self.store.event("judge.representative_round", section, {
+                    **counters, "average_input_repeats": counters["concept_rows_sent"]/max(1,len(blocks)),
+                    "elapsed_s":time.perf_counter()-started,
+                })
+        counters["remaining_edges"] = remaining
+        counters["representatives"] = len(reconciler.members) if reconciler is not None else len(concepts)
+        counters["elapsed_s"] = time.perf_counter()-started
+        if self.store is not None:
+            self.store.write_artifact("judge", f"representatives.{section}.json", {
+                "stats":counters, "attempted_pairs":sorted(attempted),
+                "remaining_pairs":sorted((a,b) for a in adjacency for b in adjacency[a] if a < b),
+            })
+        return decisions,counters
 
     def judge_cluster(self, cluster_id: str, members: Sequence, texts: dict, candidate_pairs: Sequence) -> JudgementBatch:
         payload = {

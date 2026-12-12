@@ -26,7 +26,7 @@ a same name with a different meaning is never bound automatically.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional, Sequence
 
 from ..core.logic import Definition
@@ -46,7 +46,7 @@ from ..core.validate import admit_rules, symbol_table
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
 from .definitions import defined_symbol_of, definition_specs_of
-from .judge import GROUP_PROMPT_VERSION, JUDGE_PROMPT_VERSION, RelationJudge
+from .judge import GROUP_PROMPT_VERSION, JUDGE_PROMPT_VERSION, REPRESENTATIVE_PROMPT_VERSION, Judgement, RelationJudge
 from .reconcile import (
     Reconciler,
     UnionFind,
@@ -166,19 +166,45 @@ class Canonicalizer:
                     continue
                 symbols.append(concept)
         concepts = {c.local_id: c for c in symbols}
-        candidates = self.generator.build(symbols)
+        iterative = getattr(self.judge, "iterative", False)
+        lineage = self.store.read_artifact("manifest", "representative-lineage.json") if iterative and self.store else None
+        if lineage:
+            candidates = self.generator.build(symbols, require_cached=True)
+        else:
+            candidates = self.generator.build(symbols)
         if self.generator.semantic is not None and candidates.blockers:
             raise SemanticServiceUnavailable("; ".join(candidates.blockers))
-        clusters = self._clusters(candidates)
-        judgements = self.judge.judge(clusters, concepts, texts)
         definitions = self._definition_specs(bundles, role="A")
         background = self._background_formulas(bundles, role="A")
         self._install_checker(concepts, definitions, background)
-        reconciliation = self.reconciler.reconcile(
-            judgements, concepts, definitions=definitions
-        )
+        work = {}
+        if iterative:
+            self.reconciler.begin(concepts, definitions=definitions)
+            seed = self.store.read_artifact("judge", "inherited-proposals.json") if self.store else None
+            inherited = []
+            for raw in seed or ():
+                judgement = Judgement(**raw)
+                if (judgement.a in concepts and judgement.b in concepts and
+                    judgement.relation in ("equivalent", "distinct", "disjoint")):
+                    judgement.evidence_verified = self.judge._verify_quote(
+                        judgement.evidence_quote, [concepts[judgement.a],concepts[judgement.b]], exact=True,
+                    )
+                    inherited.append(judgement)
+            judgements, work = self.judge.iterate(candidates, concepts, texts, self.reconciler,
+                                                 inherited=inherited)
+            reconciliation = self.reconciler.finish()
+            clusters = ()
+        else:
+            clusters = self._clusters(candidates)
+            judgements = self.judge.judge(clusters, concepts, texts)
+            reconciliation = self.reconciler.reconcile(judgements, concepts, definitions=definitions)
         canonical, mapping, argument_maps = self._canonical_symbols(reconciliation, concepts)
-        rules_by_side = self._rewrite_rules(bundles, mapping, argument_maps)
+        names = {concept.id: concept.signature.param_names() for concept in canonical if concept.signature}
+        permutations = {
+            local_id: {i: names[mapping[local_id]].index(target) for i, target in enumerate(args.values())}
+            for local_id, args in argument_maps.items()
+        }
+        rules_by_side = self._rewrite_rules(bundles, mapping, permutations)
         # The admission: a rule that does not type check does not enter
         # the shared knowledge base as a valid rule.  It is kept and
         # marked, so that the gap stays visible, and the solver and the
@@ -193,7 +219,7 @@ class Canonicalizer:
         definitions_out, facts, relations, index = self._background(
             reconciliation, usable_by_side, mapping, definitions
         )
-        pending = self._canonical_pending(reconciliation.pending, mapping)
+        pending = self._canonical_pending(reconciliation.pending, mapping, argument_maps)
         blockers = list(candidates.blockers)
         snapshot = KnowledgeSnapshot(
             revision=0,
@@ -225,6 +251,7 @@ class Canonicalizer:
                 "candidate_blockers": blockers,
                 "clusters": len(clusters),
                 "judgements": len(judgements),
+                "representative_work": work,
                 "reconciliation": reconciliation.stats,
                 "relation_checker": self._checker_name(),
                 "definitions": index["definitions"],
@@ -258,12 +285,13 @@ class Canonicalizer:
         role_b = _role_symbols(bundles, "B")
         proxies = [_proxy_of(concept) for concept in snapshot.canonical_symbols]
         grouped = getattr(self.judge, "grouped", False)
+        iterative = getattr(self.judge, "iterative", False)
         client = getattr(self.judge, "client", None)
         basis = content_hash({
             "snapshot": alignment_basis(snapshot),
             "quote_fallbacks": [(c.local_id, texts.get(c.item_id, "")[:200])
                                 for c in role_b + proxies if not c.source_refs],
-            "judge": [GROUP_PROMPT_VERSION if grouped else JUDGE_PROMPT_VERSION,
+            "judge": [REPRESENTATIVE_PROMPT_VERSION if iterative else GROUP_PROMPT_VERSION if grouped else JUDGE_PROMPT_VERSION,
                       getattr(self.judge, "cluster_size", None), getattr(client, "provider", None),
                       getattr(client, "model", None), getattr(client, "endpoint", None)],
             "solver_timeout_ms": self.solver_timeout_ms,
@@ -303,27 +331,79 @@ class Canonicalizer:
         }
         if not self.generator.global_retrieval:
             targets_by_symbol = {key: ids[:self.generator.top_k] for key, ids in targets_by_symbol.items()}
-        pairs = [(source, target) for source, targets in targets_by_symbol.items() for target in targets]
-        judgements = self.judge.judge([pairs], by_id, texts)
+        role_b_definitions = self._definition_specs(bundles, role="B")
+        canonical_definitions = _canonical_definition_specs(snapshot)
+        dependencies = {sid: _symbols_of_expr(spec.formula) - {sid}
+                        for sid,spec in role_b_definitions.items()}
+        checker = self._relation_checker_for_alignment(snapshot, canonical_definitions)
+        mapping: dict = {}
+        checked = {}
+        work = {}
+
+        def verify_binding(source, target, proposal):
+            left, right = role_b_definitions.get(source), canonical_definitions.get(target)
+            if left is None or right is None:
+                return None
+            if proposal.argument_mapping and by_id[source].signature and by_id[target].signature:
+                order = tuple(proposal.argument_mapping.get(p) for p in by_id[source].signature.param_names())
+                if order != by_id[target].signature.param_names():
+                    return RelationVerdict("unknown", detail="unverified binder permutation for formal definitions")
+            context = {sid:mapping.get(sid) for sid in dependencies[source]}
+            key = (source, target, tuple(sorted(context.items())))
+            if key not in checked:
+                checked[key] = self._alignment_verdict(left,right,context,checker)
+            return checked[key]
+
+        if iterative:
+            def settle(source, proposals, remaining):
+                rows = [_oriented(j, source) for j in proposals if source in (j.a,j.b)]
+                viable = []
+                for row in rows:
+                    target = by_id[row.b]
+                    if _binding_problem(by_id[source],target,row):
+                        continue
+                    verdict = verify_binding(source,row.b,row)
+                    if verdict is None or verdict.kind == "equivalent":
+                        viable.append(row.b)
+                if len(set(viable)) != 1:
+                    return False
+                winner = viable[0]
+                options = {row.target_local_id:row for row in candidates.candidates[source]}
+                better = options[winner].fused()
+                collision = any(options[k].same_name or options[k].fused() >= better for k in remaining)
+                competition = {j.b for j in rows if j.b != winner and not (
+                    j.evidence_verified and j.relation in ("distinct","disjoint") and not j.guard
+                )}
+                strong = {k for k in competition if options[k].same_name or options[k].fused() >= better}
+                if collision or strong:
+                    return False
+                mapping[source] = winner
+                return True
+
+            judgements, work = self.judge.iterate(candidates, by_id, texts, None,
+                sources={c.local_id for c in role_b}, settle=settle, section="alignment."+basis)
+        else:
+            pairs = [(source,target) for source,targets in targets_by_symbol.items() for target in targets]
+            judgements = self.judge.judge([pairs], by_id, texts)
         by_pair: dict = {}
         for judgement in judgements:
             by_pair.setdefault((judgement.a, judgement.b), judgement)
             by_pair.setdefault((judgement.b, judgement.a), judgement)
         alignment = Alignment(snapshot_hash=snapshot.hash())
-        mapping: dict = {}
         argument_mappings: dict = {}
         evidence: dict = {}
         new_symbols: list = []
         pending: list = []
-        role_b_definitions = self._definition_specs(bundles, role="B")
         for concept in role_b:
             targets = targets_by_symbol[concept.local_id]
             interpretations: list = []
             bound: Optional[tuple] = None
+            viable: list = []
             for target in targets:
                 judgement = by_pair.get((concept.local_id, target))
                 if judgement is None:
                     continue
+                judgement = _oriented(judgement, concept.local_id)
                 canonical = by_id[target]
                 problem = _binding_problem(concept, canonical, judgement)
                 interpretation = {
@@ -341,12 +421,10 @@ class Canonicalizer:
                     interpretation["refused"] = problem
                     interpretations.append(interpretation)
                     continue
-                if bound is not None:
+                if bound is not None and not iterative:
                     interpretations.append(interpretation)
                     continue
-                verdict = self._alignment_verdict(
-                    concept, canonical, snapshot, mapping, role_b_definitions
-                )
+                verdict = verify_binding(concept.local_id,target,judgement)
                 if verdict is not None:
                     interpretation["proved"] = verdict.kind
                     interpretation["proved_detail"] = verdict.detail[:300]
@@ -355,9 +433,19 @@ class Canonicalizer:
                         interpretations.append(interpretation)
                         continue
                 bound = (target, judgement)
+                viable.append(bound)
                 interpretations.append(interpretation)
                 if not self.generator.global_retrieval:
                     break
+            if iterative:
+                bound = viable[0] if len(viable)==1 else None
+                if bound:
+                    option = next(row for row in candidates.candidates[concept.local_id] if row.target_local_id==bound[0])
+                    # A competitive, unexamined binding cannot be assumed distinct.
+                    if any(row.target_local_id != bound[0] and (row.same_name or row.fused() >= option.fused())
+                           and (concept.local_id,row.target_local_id) not in by_pair
+                           for row in candidates.candidates[concept.local_id] if row.target_local_id in targets):
+                        bound = None
             if bound is not None:
                 target, judgement = bound
                 mapping[concept.local_id] = target
@@ -410,6 +498,7 @@ class Canonicalizer:
             "unbound": sum(1 for v in mapping.values() if not v),
             "pending": len(pending),
             "candidate_blockers": list(candidates.blockers),
+            "representative_work": work,
             "relation_checker": self._checker_name(),
         }
         self._alignment_cache[basis] = alignment.to_dict()
@@ -663,95 +752,56 @@ class Canonicalizer:
             {"definitions": definition_index, "relations": relation_index, "unresolved": unresolved},
         )
 
-    def _canonical_pending(self, pending: Sequence[PendingSemantic], mapping: dict) -> list:
-        """Rewrite the pending semantics into the canonical id space."""
-        out: list = []
+    def _canonical_pending(self, pending, mapping, argument_maps) -> list:
+        """Reuse a representative hypothesis while retaining its local evidence."""
+        out = {}
         for item in pending:
             symbol_ids = tuple(mapping.get(sid, sid) for sid in item.symbol_ids)
-            interpretations: list = []
+            if len(set(symbol_ids)) == 1 and item.kind == "equivalent":
+                continue
             for raw in item.candidate_interpretations:
                 data = dict(raw)
+                lhs, rhs = raw.get("lhs"),raw.get("rhs")
+                left, right = argument_maps.get(lhs, {}),argument_maps.get(rhs, {})
+                if "argument_mapping" in raw:
+                    data["argument_mapping"] = {left.get(a,a):right.get(b,b) for a,b in raw["argument_mapping"].items()}
                 for side in ("lhs", "rhs", "canonical_id"):
-                    if side in data and data[side]:
-                        data[side + "_local"] = data[side]
+                    if data.get(side):
                         data[side] = mapping.get(data[side], data[side])
-                interpretations.append(data)
-            out.append(
-                item.model_copy(
-                    update={
-                        "symbol_ids": symbol_ids,
-                        "candidate_interpretations": tuple(interpretations),
-                    }
-                )
-            )
-        return out
+                identity = content_hash([symbol_ids,item.kind,item.scope,{
+                    k:v for k,v in data.items() if k not in {"reason","solver","proved_detail"}
+                }])
+                previous = out.get(identity)
+                evidence = tuple(dict.fromkeys((*(previous.evidence if previous else ()),*item.evidence)))
+                origins = tuple(dict.fromkeys((*(previous.depends_on if previous else ()),*item.depends_on,item.id)))
+                data["lhs_local"] = lhs
+                data["rhs_local"] = rhs
+                if previous and previous.candidate_interpretations:
+                    data = previous.candidate_interpretations[0]
+                out[identity] = item.model_copy(update={
+                    "id":"pend:"+identity[:24],"symbol_ids":symbol_ids,
+                    "candidate_interpretations":(data,), "argument_mapping":_argument_mapping_of((data,)),
+                    "evidence":evidence,"depends_on":origins,
+                })
+        return list(out.values())
 
-    def _alignment_verdict(
-        self,
-        concept: LocalConcept,
-        canonical: LocalConcept,
-        snapshot: KnowledgeSnapshot,
-        mapping: dict,
-        role_b_definitions: dict,
-    ) -> Optional[RelationVerdict]:
-        """Decide a binding mathematically, when it can be decided.
-
-        The definition of the symbol of the second formalisation is
-        rewritten into the canonical space and compared with the
-        definition of the canonical symbol.  When the definition cannot
-        be expressed in the canonical space yet, no verdict is returned:
-        the judgement of the model then decides.
-        """
-        spec = role_b_definitions.get(concept.local_id)
-        if spec is None:
-            return None
-        canonical_definition = None
-        for definition in snapshot.definitions:
-            if definition.symbol_id == canonical.local_id:
-                canonical_definition = definition
-                break
-        if canonical_definition is None:
-            return None
-        symbol_map: dict = {}
-        for symbol_id in _symbols_of_expr(spec.formula):
-            target = mapping.get(symbol_id)
-            if not target:
-                return None
-            symbol_map[symbol_id] = target
-        formula = substitute_symbols(spec.formula, symbol_map)
+    def _relation_checker_for_alignment(self, snapshot, definitions):
         checker = Z3RelationChecker(
-            timeout_ms=self.solver_timeout_ms,
-            artifact_dir=self._solver_dir(),
-            store=self.store,
+            timeout_ms=self.solver_timeout_ms, artifact_dir=self._solver_dir(), store=self.store,
         )
-        checker.bind(
-            symbols={c.id: c for c in snapshot.canonical_symbols},
-            definitions=_canonical_definition_specs(snapshot),
-            background=[],
-        )
-        left = DefinitionSpec(
-            symbol_id=canonical.local_id,
-            formula=formula,
-            direction=spec.direction,
-            scope=spec.scope,
-            binders=spec.binders,
-            source_refs=spec.source_refs,
-            local_id=concept.local_id,
-            item_id=spec.item_id,
-            rule_id=spec.rule_id,
-        )
-        right = DefinitionSpec(
-            symbol_id=canonical.local_id,
-            formula=canonical_definition.formula,
-            direction=canonical_definition.direction,
-            scope=canonical_definition.scope,
-            binders=tuple(canonical_definition.binders),
-            source_refs=tuple(canonical_definition.source_refs),
-            local_id=canonical.local_id,
-            item_id=canonical_definition.item_id,
-            rule_id=canonical_definition.id,
-        )
-        return checker.check(left, right)
+        checker.bind(symbols={c.id:c for c in snapshot.canonical_symbols}, definitions=definitions,
+                     background=[fact.expr for fact in snapshot.b_facts if fact.status == "validated"])
+        return checker
+
+    @staticmethod
+    def _alignment_verdict(left, right, dependencies, checker):
+        if any(value is None for value in dependencies.values()):
+            return RelationVerdict("unknown", detail="another symbol in the definition is unbound")
+        mapping = {**dependencies, left.symbol_id:right.symbol_id}
+        formula = substitute_symbols(left.formula, mapping)
+        binders = tuple(binder.model_copy(update={"concept_id":mapping.get(binder.concept_id,binder.concept_id)})
+                        for binder in left.binders)
+        return checker.check(replace(left, symbol_id=right.symbol_id, formula=formula, binders=binders), right)
 
 
 def _canonical_definition_specs(snapshot: KnowledgeSnapshot) -> dict:
@@ -769,6 +819,13 @@ def _canonical_definition_specs(snapshot: KnowledgeSnapshot) -> dict:
             rule_id=definition.id,
         )
     return specs
+
+
+def _oriented(proposal, source):
+    if proposal.a == source:
+        return proposal
+    return replace(proposal, a=proposal.b, b=proposal.a,
+                   argument_mapping={v:k for k,v in proposal.argument_mapping.items()})
 
 
 def _binding_problem(

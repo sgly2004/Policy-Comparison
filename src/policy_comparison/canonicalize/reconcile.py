@@ -232,12 +232,12 @@ class UnionFind:
             self.parent[item], item = root, self.parent[item]
         return root
 
-    def union(self, left: str, right: str) -> str:
+    def union(self, left: str, right: str, *, preferred: str = "") -> str:
         a = self.find(left)
         b = self.find(right)
         if a == b:
             return a
-        if self.rank[a] < self.rank[b]:
+        if preferred == b or (not preferred and self.rank[a] < self.rank[b]):
             a, b = b, a
         self.parent[b] = a
         if self.rank[a] == self.rank[b]:
@@ -332,201 +332,211 @@ class Reconciler:
         snapshot: object = None,
         prefix: str = "K",
     ) -> Reconciliation:
-        """Reconcile the judged relations into merges, relations and pending.
+        """Apply one batch through the same merge state used by iterative M2."""
+        self.begin(concepts, definitions=definitions, snapshot=snapshot)
+        self.apply(judgements)
+        return self.finish(prefix)
 
-        definitions maps a local symbol id to the DefinitionSpec of its
-        explicit formal definition.  A pair whose two sides both carry
-        one is decided by the relation checker, not by the model.
-
-        snapshot is the canonical snapshot of the run; it is the second
-        place where a definitional formula is looked up, when a concept
-        does not carry one itself.
-        """
-        result = Reconciliation()
+    def begin(self, concepts, *, definitions=None, snapshot=None):
+        self.concepts = concepts
         self._definitions = dict(definitions or {})
         self._snapshot = snapshot
         self._verdicts = {}
-        union = UnionFind()
-        for local_id in concepts:
-            union.add(local_id)
-        equivalences: dict = {}
-        for judgement in judgements:
-            a = judgement.a
-            b = judgement.b
-            if a not in concepts or b not in concepts:
+        self.union = UnionFind()
+        self.members = {}
+        self.arguments = {}
+        self.conflicts = {}
+        self.accepted = {}
+        self.units = {}
+        self.result = Reconciliation()
+        for local_id, concept in concepts.items():
+            self.union.add(local_id)
+            self.members[local_id] = {local_id}
+            self.arguments[local_id] = {p.name: p.name for p in concept.signature.params} if concept.signature else {}
+            self.conflicts[local_id] = set()
+            self.accepted[local_id] = []
+            signature = concept.signature
+            self.units[local_id] = (
+                {param.name: param.type.unit for param in signature.params if param.type.unit},
+                signature.returns.unit if signature else None,
+            ) if signature else ({}, None)
+
+    def _reject(self, judgement, reason, verdict=None):
+        a, b = judgement.a, judgement.b
+        self.result.rejected.append({"a": a, "b": b, "relation": judgement.relation, "reason": reason})
+        self.result.pending.append(self._pending(self.concepts[a], self.concepts[b], judgement,
+                                                  judgement.relation, reason, verdict))
+
+    def _forbid(self, a, b):
+        left, right = self.union.find(a), self.union.find(b)
+        if left == right:
+            return
+        self.conflicts[left].add(right)
+        self.conflicts[right].add(left)
+
+    def apply(self, judgements):
+        """Return root contractions in order, after checking batch-wide conflicts."""
+        ready = []
+        provisional = UnionFind()
+        for j in judgements:
+            a, b = j.a, j.b
+            if a not in self.concepts or b not in self.concepts or a == b:
                 continue
-            left = concepts[a]
-            right = concepts[b]
-            if judgement.relation == "equivalent":
-                verdict = self._computed_relation(left, right)
-                problem = self._merge_problem(left, right, judgement, verdict)
+            left, right = self.concepts[a], self.concepts[b]
+            if j.relation == "equivalent":
+                problem = ""
+                if left.role != right.role:
+                    problem = "the independent formalisation roles are different"
+                if not problem and j.argument_mapping and left.signature and right.signature:
+                    target_order = tuple(j.argument_mapping.get(k) for k in left.signature.param_names())
+                    if (target_order != right.signature.param_names() and
+                        spec_of(left, self._definitions, self._snapshot) and
+                        spec_of(right, self._definitions, self._snapshot)):
+                        problem = "the shared definition check has no verified binder correspondence for this permutation"
+                verdict = self._computed_relation(left, right) if not problem else None
+                problem = problem or self._merge_problem(left, right, j, verdict)
                 if problem:
-                    result.rejected.append(
-                        {
-                            "a": a,
-                            "b": b,
-                            "relation": judgement.relation,
-                            "reason": problem,
-                        }
-                    )
-                    result.pending.append(
-                        self._pending(
-                            left, right, judgement, "equivalent", problem, verdict
-                        )
-                    )
+                    self._reject(j, problem, verdict)
                     if verdict is not None and verdict.proven and verdict.kind != EQUIVALENT:
-                        result.relations.append(
-                            self._relation(left, right, judgement, verdict)
-                        )
+                        self.result.relations.append(self._relation(left, right, j, verdict))
+                        if verdict.kind == DISJOINT:
+                            self._forbid(a, b)
                     continue
-                union.union(a, b)
-                equivalences[(a, b)] = judgement
-                equivalences[(b, a)] = judgement
+                ra, rb = self.union.find(a), self.union.find(b)
+                provisional.add(ra)
+                provisional.add(rb)
+                provisional.union(ra, rb)
+                ready.append(j)
                 continue
-            # everything else is a candidate relation, not a merge
-            if judgement.relation == "distinct" or (
-                judgement.relation == "unknown" and judgement.reason == DEFERRED
-            ):
-                result.pending.append(self._pending(left, right, judgement, "unknown", judgement.reason))
+            if j.relation in ("distinct", "disjoint") and j.evidence_verified and not j.guard:
+                self._forbid(a, b)
+            if j.relation == "distinct" or (j.relation == "unknown" and j.reason == DEFERRED):
+                self.result.pending.append(self._pending(left, right, j, "unknown", j.reason))
                 continue
             verdict = self._computed_relation(left, right)
-            result.pending.append(
-                self._pending(
-                    left, right, judgement, judgement.relation, judgement.reason, verdict
-                )
-            )
-            result.relations.append(
-                self._relation(left, right, judgement, verdict)
-            )
-        groups = union.groups()
-        # the cluster level conflict check: a cluster that contains a
-        # contradiction is not merged at all.  Every symbol of it keeps
-        # its own identity and the conflict stays a pending semantic.
-        refused: dict = {}
-        for root, members in sorted(groups.items()):
-            if len(members) < 2:
+            if verdict is not None and verdict.proven and verdict.kind == DISJOINT:
+                self._forbid(a, b)
+            self.result.pending.append(self._pending(left, right, j, j.relation, j.reason, verdict))
+            self.result.relations.append(self._relation(left, right, j, verdict))
+
+        refused = set()
+        for a in provisional.parent:
+            root = provisional.find(a)
+            if any(b in provisional.parent and provisional.find(b) == root for b in self.conflicts[a]):
+                refused.add(root)
+        contractions = []
+        for j in ready:
+            if provisional.find(self.union.find(j.a)) in refused:
+                self._reject(j, "the equivalence cluster contains a distinct or disjoint pair")
                 continue
-            conflict = self._cluster_conflict(members, concepts, judgements)
-            if conflict:
-                refused[root] = conflict
-                result.rejected.append(
-                    {"cluster": members, "relation": "equivalent", "reason": conflict}
-                )
-                for member in members:
-                    others = [m for m in members if m != member]
-                    for other in others:
-                        result.pending.append(
-                            PendingSemantic(
-                                id="pend:" + member + ":" + other,
-                                kind="cluster_conflict",
-                                symbol_ids=(member, other),
-                                candidate_interpretations=(
-                                    {
-                                        "interpretation": "separate",
-                                        "reason": conflict,
-                                    },
-                                ),
-                                evidence=tuple(
-                                    ref
-                                    for symbol in (concepts[member], concepts[other])
-                                    for ref in symbol.source_refs
-                                ),
-                                status="pending",
-                                note="the cluster contains a conflict; the merge was refused",
-                            )
-                        )
-        # the final clusters: a refused cluster is split, so that every
-        # symbol of it keeps its own identity
-        clusters: list = []
-        for root, members in sorted(groups.items()):
-            if root in refused:
-                for member in members:
-                    clusters.append((member, [member], "unresolved", refused[root]))
-            elif len(members) > 1:
-                clusters.append((root, members, "merged", ""))
-            else:
-                clusters.append((root, members, "canonical", ""))
-        merged_count = 0
-        for root, members, status, reason in clusters:
+            contraction = self._join(j)
+            if contraction is not None:
+                contractions.append(contraction)
+        return contractions
+
+    def _join(self, judgement):
+        a, b = judgement.a, judgement.b
+        left, right = self.union.find(a), self.union.find(b)
+        sig_a, sig_b = self.concepts[a].signature, self.concepts[b].signature
+        names_a = sig_a.param_names() if sig_a else ()
+        names_b = sig_b.param_names() if sig_b else ()
+        if len(names_a) != len(names_b):
+            self._reject(judgement, "the parameter mapping cannot be composed without both signatures")
+            return None
+        edge = judgement.argument_mapping or dict(zip(names_a, names_b))
+        if set(edge) != set(names_a) or set(edge.values()) != set(names_b):
+            self._reject(judgement, "the parameter mapping is not a bijection")
+            return None
+        try:
+            transform = {root_param: self.arguments[b][edge[param]]
+                         for param, root_param in self.arguments[a].items()}
+            if set(transform) != set(self.arguments[left]) or set(transform.values()) != set(self.arguments[right]):
+                raise KeyError("parameter domain")
+        except KeyError:
+            self._reject(judgement, "the parameter mapping cannot be composed")
+            return None
+        if left == right:
+            if any(k != v for k, v in transform.items()):
+                self._reject(judgement, "the parameter mapping disagrees with the existing equivalence path")
+            return None
+        lconcept, rconcept = self.concepts[left], self.concepts[right]
+        lhs_units, lhs_return = self.units[left]
+        rhs_units, rhs_return = self.units[right]
+        units_conflict = lhs_return and rhs_return and lhs_return != rhs_return
+        units_conflict = units_conflict or any(
+            p in lhs_units and q in rhs_units and lhs_units[p] != rhs_units[q]
+            for p,q in transform.items()
+        )
+        if (right in self.conflicts[left] or scope_conflict(lconcept, rconcept) or units_conflict
+            or not kind_compatible(lconcept.kind.value, rconcept.kind.value)
+            or not signature_compatible(lconcept.signature, rconcept.signature, transform)):
+            self._reject(judgement, "the representative classes contain distinct or incompatible concepts")
+            return None
+        if (left, right) != (a, b):
+            verdict = self._computed_relation(lconcept, rconcept)
+            if verdict is not None and verdict.consulted and verdict.kind != EQUIVALENT:
+                self._reject(judgement, "the representative definitions are not proved equivalent", verdict)
+                return None
+        # Prefer a declared scope, then a formal definition, then the existing
+        # evidence-bearing concept. Its signature is also the rewrite target.
+        def rank(root):
+            concept = self.concepts[root]
+            signature = concept.signature
+            constrained = sum(bool(p.type.unit) for p in signature.params) + bool(signature.returns.unit) if signature else 0
+            return (bool(concept.scope.strip()), root in self._definitions, constrained,
+                    bool(concept.source_refs), len(concept.definition), root)
+        keep, drop = sorted((left, right), key=rank, reverse=True)
+        if keep == left:
+            transform = {v: k for k, v in transform.items()}
+        self.union.union(left, right, preferred=keep)
+        drop_units, drop_return = self.units.pop(drop)
+        keep_units, keep_return = self.units[keep]
+        keep_units.update({transform[k]:v for k,v in drop_units.items()})
+        self.units[keep] = (keep_units, keep_return or drop_return)
+        for member in self.members.pop(drop):
+            self.members[keep].add(member)
+            self.arguments[member] = {p: transform[q] for p, q in self.arguments[member].items()}
+        for other in self.conflicts.pop(drop):
+            self.conflicts[other].discard(drop)
+            self.conflicts[other].add(keep)
+            self.conflicts[keep].add(other)
+        self.accepted[keep].extend(self.accepted.pop(drop))
+        self.accepted[keep].append(judgement)
+        return keep, drop
+
+    def finish(self, prefix="K"):
+        result = self.result
+        for root, members in sorted(self.members.items()):
+            representative = self.concepts[root]
+            ordered = [root] + sorted(members - {root})
+            mappings = {member: self.arguments[member] for member in ordered if self.arguments[member]}
             canonical_id = prefix + ":" + root
-            judgements_of_cluster = []
-            mappings: dict = {}
-            for member in members:
-                for other in members:
-                    judgement = equivalences.get((member, other))
-                    if judgement is not None and judgement not in judgements_of_cluster:
-                        judgements_of_cluster.append(judgement)
-                        for source, target in judgement.argument_mapping.items():
-                            mappings.setdefault(member, {})[source] = target
-            representative = concepts[members[0]]
-            name = representative.name
-            definition = representative.definition
-            for member in members:
-                if len(concepts[member].definition) > len(definition):
-                    definition = concepts[member].definition
-                    name = concepts[member].name
-            refs = []
-            for member in members:
-                refs.extend(concepts[member].source_refs)
-            result.merges.append(
-                MergeRecord(
-                    canonical_id=canonical_id,
-                    members=members,
-                    judgements=judgements_of_cluster,
-                    argument_mappings=mappings,
-                    definition=definition,
-                    name=name,
-                    source_refs=refs,
-                )
-            )
-            if status == "merged":
-                merged_count += len(members)
-            for member in members:
-                if status == "merged":
-                    member_status = "merged"
-                    member_reason = "an unconditional equivalence was judged and verified"
-                elif status == "unresolved":
-                    member_status = "unresolved"
-                    member_reason = (
-                        "the cluster contains a conflict, so the merge was refused: " + reason
-                    )
-                else:
-                    member_status = "canonical"
-                    member_reason = (
-                        "no unconditional equivalence was established, so the symbol "
-                        "keeps its own identity"
-                    )
-                result.local_to_canonical.append(
-                    LocalToCanonical(
-                        local_id=member,
-                        canonical_id=canonical_id,
-                        status=member_status,
-                        argument_mapping=_argument_mapping(mappings.get(member)),
-                        evidence=tuple(concepts[member].source_refs),
-                        reason=member_reason,
-                    )
-                )
+            status = "merged" if len(members) > 1 else "canonical"
+            result.merges.append(MergeRecord(
+                canonical_id=canonical_id, members=ordered,
+                judgements=self.accepted[root], argument_mappings=mappings,
+                definition=representative.definition, name=representative.name,
+                source_refs=[ref for member in ordered for ref in self.concepts[member].source_refs],
+            ))
+            for member in ordered:
+                result.local_to_canonical.append(LocalToCanonical(
+                    local_id=member, canonical_id=canonical_id, status=status,
+                    argument_mapping=_argument_mapping(mappings.get(member)),
+                    evidence=tuple(self.concepts[member].source_refs),
+                    reason=("an unconditional equivalence was judged and verified" if status == "merged"
+                            else "no unconditional equivalence was established"),
+                ))
         result.stats = {
-            "symbols": len(concepts),
-            "clusters": len(groups),
-            "canonical_symbols": len(clusters),
-            "merged_symbols": merged_count,
-            "unresolved_symbols": sum(
-                1 for m in result.local_to_canonical if m.status == "unresolved"
-            ),
-            "pending": len(result.pending),
-            "rejected": len(result.rejected),
-            "relations": len(result.relations),
-            "validated_relations": sum(
-                1 for r in result.relations if r.status == "validated"
-            ),
-            "definitions": len(self._definitions),
-            "computed_relations": len(self._verdicts),
+            "symbols": len(self.concepts), "clusters": len(self.members),
+            "canonical_symbols": len(self.members),
+            "merged_symbols": sum(len(m) for m in self.members.values() if len(m) > 1),
+            "unresolved_symbols": 0, "pending": len(result.pending),
+            "rejected": len(result.rejected), "relations": len(result.relations),
+            "validated_relations": sum(r.status == "validated" for r in result.relations),
+            "definitions": len(self._definitions), "computed_relations": len(self._verdicts),
         }
-        result.verdicts = [
-            dict({"lhs": lhs, "rhs": rhs}, **verdict.to_dict())
-            for (lhs, rhs), verdict in sorted(self._verdicts.items())
-        ]
+        result.verdicts = [dict({"lhs": a, "rhs": b}, **verdict.to_dict())
+                           for (a, b), verdict in sorted(self._verdicts.items())]
         return result
 
     # -- internals ------------------------------------------------------
@@ -752,38 +762,6 @@ class Reconciler:
             scope=left.scope,
             status=status,
         )
-
-    def _cluster_conflict(self, members: Sequence, concepts: dict, judgements) -> str:
-        """Check the whole cluster, not only the adjacent pairs."""
-        by_pair: dict = {}
-        for judgement in judgements:
-            by_pair[(judgement.a, judgement.b)] = judgement
-        for i, a in enumerate(members):
-            for b in members[i + 1 :]:
-                judgement = by_pair.get((a, b)) or by_pair.get((b, a))
-                if judgement is None:
-                    continue
-                if judgement.relation == "disjoint" or (
-                    judgement.relation == "distinct" and judgement.evidence_verified
-                ):
-                    return (
-                        f"the cluster contains a {judgement.relation} pair ("
-                        + a
-                        + ", "
-                        + b
-                        + "); the merge was refused"
-                    )
-                if judgement.relation == "equivalent":
-                    verdict = self._computed_relation(concepts[a], concepts[b])
-                    if verdict is not None and verdict.kind == DISJOINT:
-                        return (
-                            "the definitions of "
-                            + a
-                            + " and "
-                            + b
-                            + " are disjoint although the judgement says equivalent"
-                        )
-        return ""
 
     def _pending(
         self,

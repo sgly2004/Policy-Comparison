@@ -548,7 +548,11 @@ class RelationJudge:
                 for keep,drop in reconciler.apply(proposals):
                     contract(keep,drop)
 
+        math_started=time.perf_counter()
         apply(inherited)
+        counters["inherited_reconciliation_s"]=time.perf_counter()-math_started
+        math_started=time.perf_counter()
+        mathematical, mathematical_pairs = [], set()
         # Probe at most one supported formal neighbor per defined representative.
         if reconciler is not None:
             for a in sorted(reconciler._definitions):
@@ -559,7 +563,7 @@ class RelationJudge:
                     continue
                 b=max(eligible,key=lambda b:(adjacency[a][b],b))
                 pair=tuple(sorted((a,b)))
-                if pair in compared:
+                if pair in mathematical_pairs:
                     continue
                 left,right=concepts[a],concepts[b]
                 if left.scope != right.scope or not (left.source_refs and right.source_refs):
@@ -567,17 +571,27 @@ class RelationJudge:
                 if (left.signature is None or right.signature is None
                     or left.signature.param_names()!=right.signature.param_names()):
                     continue
-                compared.add(pair)
+                mathematical_pairs.add(pair)
                 verdict=reconciler._computed_relation(left,right)
                 counters["mathematical_checks"]+=1
                 if verdict is None or not verdict.proven:
                     continue
-                proposal=Judgement(a,b,verdict.kind,direction="symmetric",evidence_verified=True,
+                compared.add(pair)
+                if verdict.kind != "equivalent":
+                    known.add(pair)
+                    remove(*pair)
+                if verdict.kind not in ("equivalent","disjoint","implies"):
+                    continue
+                proposal=Judgement(a,b,verdict.kind,direction=verdict.direction,evidence_verified=True,
                                    evidence_quote=left.source_refs[0].quote,
                                    reason="shared solver established the relation")
                 previous=len(reconciler.members)
                 apply([proposal])
+                mathematical.append(proposal)
                 counters["mathematical_merges"]+=previous-len(reconciler.members)
+
+        counters["deterministic_math_s"]=time.perf_counter()-math_started
+        counters["reconciliation_s"]=0.0
 
         def priority(a,b):
             return adjacency[a][b]*(1+len(adjacency[a].keys() & adjacency[b].keys()))
@@ -671,6 +685,10 @@ class RelationJudge:
             plan={"initial_representatives":len(root_ids()),"primary_groups":len(jobs),
                   "cross_groups_if_no_new_merges":len(cross),"cross_anchors_if_no_new_merges":sum(len(j[2]) for j in cross),
                   "preserved_candidate_edges":len(original_edges),
+                  "inherited_reconciliation_s":counters["inherited_reconciliation_s"],
+                  "deterministic_math_s":counters["deterministic_math_s"],
+                  "mathematical_checks":counters["mathematical_checks"],
+                  "mathematical_merges":counters["mathematical_merges"],
                   "planned_prompt_characters":sum(len(json.dumps(self._assignment_payload(j[0],j[2],blocks)[0],ensure_ascii=False,separators=(",",":"))) for j in jobs+cross)}
             primary.clear()
             return plan
@@ -694,7 +712,7 @@ class RelationJudge:
             counters["planning_s"]=time.perf_counter()-started
             started=time.perf_counter()
 
-        decisions=list(inherited)
+        decisions=[*inherited,*mathematical]
         terminal={}
         previous_primary = 0
         cross_remaining = 0
@@ -789,6 +807,7 @@ class RelationJudge:
                             terminal.pop(anchor)
                     current=[j for j in current if j.relation!="equivalent"
                              or not any(terminal.get(c)=="ambiguous" for c in (j.a,j.b) if c in targets)]
+                checks_started=time.perf_counter()
                 apply(current)
                 if settle is not None:
                     for anchor in targets:
@@ -798,6 +817,7 @@ class RelationJudge:
                         elif rest and any(j.evidence_verified and j.relation=="equivalent" and anchor in (j.a,j.b)
                                           for j in current):
                             terminal[anchor]="ambiguous"
+                counters["reconciliation_s"]+=time.perf_counter()-checks_started
             counters["rounds"]+=1
             checkpoint(phase)
 

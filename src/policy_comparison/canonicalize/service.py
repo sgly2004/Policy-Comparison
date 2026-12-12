@@ -41,7 +41,7 @@ from ..core.records import (
     PendingSemantic,
 )
 from ..core.rewrite import rewrite_rules, rule_symbol_refs, substitute_symbols
-from ..core.types import ConceptKind, RelationKind, RuleKind
+from ..core.types import ConceptKind, RelationKind, RuleKind, Side
 from ..core.validate import admit_rules, symbol_table
 from ..io.clients import SemanticServiceUnavailable
 from .candidates import CandidateGenerator
@@ -53,7 +53,7 @@ from .reconcile import (
     scope_conflict,
     signature_compatibility,
 )
-from .relations import DefinitionSpec, RelationVerdict, Z3RelationChecker
+from .relations import DefinitionSpec, RelationVerdict, Z3RelationChecker, _rule_of
 
 
 @dataclass
@@ -550,15 +550,20 @@ class Canonicalizer:
         return definition_specs_of(bundles, role=role)
 
     def _background_formulas(self, bundles: Sequence[LocalBundle], *, role: str) -> list:
-        """The facts of the run: the independent background of the relations."""
-        out: list = []
+        """Use the internal, unscoped background rules with their original binders."""
+        out = []
         for bundle in bundles:
-            if role and bundle.role != role:
+            if (role and bundle.role != role) or bundle.side is not Side.INTERNAL:
                 continue
             for rule in bundle.rules:
-                if rule.kind is not RuleKind.FACT:
+                if rule.scope_text:
                     continue
-                out.append(rule.formula)
+                if rule.kind is RuleKind.FACT:
+                    out.append(rule)
+                elif rule.kind is RuleKind.DEFINITION:
+                    symbol = _definition_symbol(rule)
+                    if symbol:
+                        out.append(rule.model_copy(update={"defined_symbol":symbol}))
         return out
 
     def _clusters(self, candidates) -> list:
@@ -789,8 +794,11 @@ class Canonicalizer:
         checker = Z3RelationChecker(
             timeout_ms=self.solver_timeout_ms, artifact_dir=self._solver_dir(), store=self.store,
         )
+        background = [fact.expr for fact in snapshot.b_facts if fact.status == "validated" and not fact.scope]
+        background.extend(_rule_of(definitions[d.symbol_id]) for d in snapshot.definitions
+                          if d.status == "validated" and not d.scope and d.symbol_id in definitions)
         checker.bind(symbols={c.id:c for c in snapshot.canonical_symbols}, definitions=definitions,
-                     background=[fact.expr for fact in snapshot.b_facts if fact.status == "validated"])
+                     background=background)
         return checker
 
     @staticmethod

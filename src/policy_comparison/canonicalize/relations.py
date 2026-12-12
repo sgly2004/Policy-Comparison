@@ -11,7 +11,7 @@ The checker answers four questions with the real solver:
   right one?  (SAT(B and L and not R) is unsat)
 * does the right one imply the left one?
 * are the two definitions disjoint?  (SAT(B and L and R) is unsat)
-* is a definition non-empty under B?  (SAT(B and L))
+* is each definition non-empty under B?  (SAT(B and L), SAT(B and R))
 
 The background B is built from the definitions of the *other* symbols and
 from the background facts.  The two definitions under test are excluded
@@ -206,6 +206,8 @@ class Z3RelationChecker:
         #: how many solver sessions this checker opened
         self.calls = 0
         self._solver = None
+        self._snapshot = None
+        self._background_terms = {}
 
     # -- the context ----------------------------------------------------
 
@@ -222,6 +224,8 @@ class Z3RelationChecker:
         if definitions is not None:
             self.definitions = dict(definitions)
         self.background = list(background)
+        self._snapshot = None
+        self._background_terms.clear()
 
     # -- the protocol ---------------------------------------------------
 
@@ -267,27 +271,8 @@ class Z3RelationChecker:
         try:
             lhs_class, rhs_class, backend = self._terms(left, right, left_rule, right_rule)
         except Exception as exc:  # noqa: BLE001 - an unsupported fragment
-            from ..verify.encode import UnsupportedFragment
-
-            reason = ""
-            if isinstance(exc, UnsupportedFragment):
-                reason = (exc.reason + " " + exc.detail).strip()[:200]
-            else:
-                reason = type(exc).__name__ + ": " + str(exc)[:200]
-            return RelationVerdict(
-                UNKNOWN,
-                detail="the definition could not be encoded: " + reason,
-            )
-        # the background: the facts of the run and the definitions of the
-        # symbols that are not under test.  The two definitions under test
-        # are never part of it.
-        background_exprs, background_ids = self._background_of(left, right)
-        shared: list = []
-        for index, expr in enumerate(background_exprs):
-            try:
-                shared.append(("bg:" + str(index), self._encode(expr, left_rule)))
-            except Exception:  # noqa: BLE001 - an unusable background is skipped
-                continue
+            return RelationVerdict(UNKNOWN, detail="definition encoding failed: " + str(exc)[:200])
+        shared, background_ids = self._background_of(left, right)
         if self._solver is None:
             self._solver = Z3Solver(
                 timeout_ms=self.timeout_ms, artifact_dir=self.artifact_dir, store=self.store,
@@ -314,6 +299,7 @@ class Z3RelationChecker:
         backward = run("rhs_to_lhs", z3.And(rhs_class, z3.Not(lhs_class)))
         both = run("disjoint", z3.And(lhs_class, rhs_class))
         non_empty = run("non_empty", lhs_class)
+        rhs_non_empty = run("rhs_non_empty", rhs_class)
         elapsed = round((time.perf_counter() - started) * 1000.0, 2)
         detail = (
             "the solver ran "
@@ -334,13 +320,11 @@ class Z3RelationChecker:
                 queries=tuple(queries),
                 background=tuple(background_ids),
             )
-        if non_empty == "unsat":
+        if non_empty != "sat" or rhs_non_empty != "sat":
             return RelationVerdict(
                 UNKNOWN,
                 detail=detail
-                + "; the definition of "
-                + left.symbol_id
-                + " is empty under the background, so no relation can be proved",
+                + "; non-emptiness was not established on both sides",
                 queries=tuple(queries),
                 background=tuple(background_ids),
             )
@@ -393,47 +377,45 @@ class Z3RelationChecker:
         ) == "equivalent"
 
     def _background_of(self, left, right) -> tuple:
-        """The independent background of one relation question."""
+        """Encode each admissible background rule with its own binders once per bind."""
+        from ..verify.encode import Encoder
+
         excluded = {left.symbol_id, right.symbol_id}
-        exprs: list = list(self.background)
-        ids: list = ["fact:" + str(index) for index in range(len(exprs))]
-        for symbol_id, spec in sorted(self.definitions.items()):
-            if symbol_id in excluded:
+        if not self._background_terms and self.background:
+            rules = [entry for entry in self.background if isinstance(entry, Rule)]
+            encoder = Encoder(self._encoding_snapshot(), rules=rules)
+            for index, entry in enumerate(self.background):
+                key = "bg:" + str(index)
+                if isinstance(entry, Rule):
+                    encoded = encoder.rule_set_constraints([entry])
+                    error = f"background rule {entry.rule_id}: {encoded.omitted[0][1]}" if encoded.omitted else ""
+                    self._background_terms[key] = (entry.defined_symbol, encoded.constraints, error)
+                else:
+                    self._background_terms[key] = (None, ((key, encoder.encode(entry)),), "")
+        shared, ids = [], []
+        for key, (defined, constraints, error) in self._background_terms.items():
+            if defined in excluded:
                 continue
-            exprs.append(spec.formula)
-            ids.append("definition:" + symbol_id)
-        return exprs, ids
+            if error:
+                raise ValueError(error)
+            ids.append(defined or key)
+            shared.extend((f"{key}:{label}", term) for label, term in constraints)
+        return shared, ids
+
+    def _encoding_snapshot(self):
+        if self._snapshot is None:
+            self._snapshot = self._synthetic_snapshot()
+        return self._snapshot
 
     def _terms(self, left, right, left_rule, right_rule) -> tuple:
-        """The two class terms of the relation question.
-
-        The shared encoder is used when it is available; the local
-        encoder of the definition fragment is the fallback, and the
-        verdict says which one was used.
-        """
-        lhs_expr = self._class_of(left)
-        rhs_expr = self._class_of(right)
         from ..verify.encode import Encoder
 
-        snapshot = self._synthetic_snapshot()
-        encoder = Encoder(snapshot, rules=[left_rule, right_rule])
+        encoder = Encoder(self._encoding_snapshot(), rules=[left_rule, right_rule])
         return (
-            encoder.rule_expr(left_rule, lhs_expr),
-            encoder.rule_expr(right_rule, rhs_expr),
+            encoder.rule_expr(left_rule, self._class_of(left)),
+            encoder.rule_expr(right_rule, self._class_of(right)),
             "verify.encode.Encoder",
         )
-
-    def _encode(self, expr: Expr, rule: Optional[Rule] = None):
-        """Encode one background formula.
-
-        The shared encoder is the only encoder of the project.  A
-        fragment it cannot encode is an unknown relation and never an
-        approximation in a second semantics.
-        """
-        from ..verify.encode import Encoder
-
-        encoder = Encoder(self._synthetic_snapshot(), rules=[rule] if rule else [])
-        return encoder.rule_expr(rule, expr) if rule else encoder.encode(expr)
 
     def _class_of(self, spec: DefinitionSpec) -> Expr:
         """The class of a symbol: the condition its definition states.
